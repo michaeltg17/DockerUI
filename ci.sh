@@ -230,13 +230,22 @@ if sonar_enabled; then
     echo "SonarQube Cloud: waiting for the quality gate."
     gate_status=
     for _ in $(seq 1 36); do   # up to ~6 min
-      gate_status=$(curl -sf -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" \
-        | jq -r '.projectStatus.status')
+      # A transient or rejected api response must not kill the pipeline: any failed
+      # or unparsable response reads as undecided and is retried; the reason is
+      # logged so a persistent rejection (plan limits, wrong scope) can be diagnosed.
+      gate_response=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" || printf '\n000')
+      gate_http="${gate_response##*$'\n'}"
+      gate_json="${gate_response%$'\n'*}"
+
+      if [[ "${gate_http}" != "200" ]]; then
+        echo "Quality gate api: HTTP ${gate_http} $(jq -r '.errors[0].message // ""' <<<"${gate_json}" 2>/dev/null || true)" >&2
+      fi
+
+      gate_status=$(jq -r '.projectStatus.status // "UNAVAILABLE"' <<<"${gate_json}" 2>/dev/null || echo UNAVAILABLE)
       case "${gate_status}" in
         OK)
           echo "Quality gate: OK"
-          curl -sf -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" \
-            | jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"'
+          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"' <<<"${gate_json}"
           break
           ;;
         ERROR)
@@ -244,11 +253,10 @@ if sonar_enabled; then
           # The measured values, not just which conditions failed: the branch's own
           # measures are not readable through the API on this plan, so the CI log is
           # where the numbers can be seen.
-          curl -sf -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" \
-            | jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"' >&2
+          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"' <<<"${gate_json}" >&2
           exit 1
           ;;
-        *) sleep 10 ;;   # IN_PROGRESS / UNAVAILABLE
+        *) sleep 10 ;;   # IN_PROGRESS / UNAVAILABLE (incl. failed requests)
       esac
     done
     if [[ "${gate_status}" != "OK" ]]; then

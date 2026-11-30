@@ -42,6 +42,15 @@ through its socket.
   references in csproj files.
 - The API response interceptor in the UI unwraps `response.data`; use the
   `http.get/post` helpers from `ui/src/lib/api-client.ts` for typed calls.
+- The first observation is a baseline, never an action: the app-newness baseline
+  (`SettingsStore.SaveAppNewness` seeding `DockerUI:KnownApps`) and the settings-file
+  watch (`AppStateMonitor.RefreshConfigurationIfChanged`, its `DateTimeOffset.MinValue`
+  sentinel) both treat their first observation as the baseline and act only on later
+  changes. `DockerUI:KnownApps` grows on purpose — pruning it would re-tag a
+  redeployed stack as new.
+- The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any address
+  a docker/kubernetes app or an existing shortcut already opens, and drops an existing
+  `lan` shortcut once a runtime starts exposing its address.
 
 ## Code standards
 

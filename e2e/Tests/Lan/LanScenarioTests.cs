@@ -34,6 +34,10 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
     const string TitlelessTitle = "E2E Titleless Printer";
 
+    const string MetaIp = "172.30.0.7";
+
+    const string MetaTitle = "E2E Meta Panel";
+
     [Fact]
     public async Task Scan_lan_adds_the_discovered_service_as_a_lan_card()
     {
@@ -64,7 +68,7 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
         await apps.ScanLanAsync(Subnet);
         await apps.ScanCompleteNotification
-            .GetByText("Found 4 services and added 1 new.", new LocatorGetByTextOptions { Exact = true })
+            .GetByText("Found 5 services and added 1 new.", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         var app = await WaitForLanAppAsync(ServiceIp);
@@ -80,11 +84,11 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
 
         await apps.ScanLanAsync(Subnet);
-        // The scan finds all four services but adds nothing new: the demo and the titleless
-        // one are already lan shortcuts, the exposed one is Docker-reachable, and the nas is
-        // a manual shortcut.
+        // The scan finds all five services but adds nothing new: the demo, the titleless
+        // one, and the meta one are already lan shortcuts, the exposed one is
+        // Docker-reachable, and the nas is a manual shortcut.
         await apps.ScanCompleteNotification
-            .GetByText("Found 4 services and added 0 new.", new LocatorGetByTextOptions { Exact = true })
+            .GetByText("Found 5 services and added 0 new.", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         var appsJson = await GetAppsJsonAsync();
@@ -134,6 +138,26 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
         app.GetProperty("displayName").GetString().Should().Be(TitlelessTitle, "because a titleless page is named by its heading");
         app.GetProperty("url").GetString().Should().Be($"http://{TitlelessIp}", "because the service is discovered on port 80");
+    }
+
+    [Fact]
+    public async Task Scan_lan_names_a_titleless_card_by_its_meta_title()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+
+        // This page carries an og:title meta next to its <h1>, and no <title>: the meta
+        // names the service itself while the heading names a page of it, so the meta wins
+        // over the heading - the order the enricher documents.
+        await DeleteShortcutAsync(MetaIp);
+        await WaitForAppGoneAsync(MetaIp);
+
+        await apps.ScanLanAsync(Subnet);
+        var app = await WaitForLanAppAsync(MetaIp, enrichedTitle: MetaTitle);
+
+        app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
+        app.GetProperty("displayName").GetString().Should().Be(MetaTitle, "because a meta title outranks the page heading");
     }
 
     [Fact]

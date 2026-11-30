@@ -52,6 +52,10 @@ if sonar_enabled; then
       gate_url+="&branch=${SONAR_BRANCH}"
     fi
   fi
+  # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) run
+  # outside the product: no scenario or browser ever executes them, so they are not
+  # coverage-measurable code. They stay analyzed for issues.
+  analysis_args+=("/d:sonar.coverage.exclusions=scripts/**,ui/scripts/**")
   dotnet sonarscanner begin \
     /k:"${SONAR_PROJECT_KEY}" /o:"${SONAR_ORG}" \
     /d:sonar.token="${SONAR_TOKEN}" \
@@ -231,12 +235,17 @@ if sonar_enabled; then
       case "${gate_status}" in
         OK)
           echo "Quality gate: OK"
+          curl -sf -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" \
+            | jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"'
           break
           ;;
         ERROR)
           echo "Quality gate: FAILED" >&2
+          # The measured values, not just which conditions failed: the branch's own
+          # measures are not readable through the API on this plan, so the CI log is
+          # where the numbers can be seen.
           curl -sf -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" \
-            | jq -r '.projectStatus.conditions[] | select(.status=="ERROR") | "  - " + .status + " " + (.metricKey // "?")' >&2
+            | jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"' >&2
           exit 1
           ;;
         *) sleep 10 ;;   # IN_PROGRESS / UNAVAILABLE

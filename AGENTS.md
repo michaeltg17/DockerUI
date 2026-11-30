@@ -147,7 +147,19 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   decorates the PR. The `begin` also imports the e2e coverage reports (#229):
   C# Cobertura from `dotnet-coverage` (`sonar.cs.cobertura.reportsPaths`, not
   `sonar.csharp.*` — the wrong prefix silently imports nothing) and the
-  browser `ui.lcov` (`sonar.javascript.lcov.reportPaths`). The build job's
+  browser `ui.lcov` (`sonar.javascript.lcov.reportPaths`). The scanner logs that it imported a
+  report even when it matched no file: dotnet-coverage writes the image's own
+  build paths (`filename="/src/api/..."`, no `<sources>` root, because
+  Dockerfile.e2e builds from /src), which resolve to nothing on the analysis
+  machine, so the API measures 0% while the reports look fine; ci.sh rewrites
+  them relative to the project base dir (`/src/api/...` -> `api/...`), which
+  is what Sonar matches against. The build/CI helper scripts (`scripts/**`,
+  `ui/scripts/**`: the icon importer, the Lighthouse summarizer) are listed in
+  `sonar.coverage.exclusions` - no scenario or browser can run them; they stay
+  analyzed for issues. ci.sh also prints the gate's measured values:
+  non-main-branch measures are not readable through the Web API on this plan
+  ("Organization is not allowed to access data from non main branches"), so the
+  CI log is where new_coverage can be seen. The build job's
   checkout uses `fetch-depth: 0` so the scanner gets git blame and the main
   ref; a shallow clone makes every line count as new code and skews the
   gate. The project's Automatic Analysis is OFF (project Administration >

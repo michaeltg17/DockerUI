@@ -1,12 +1,17 @@
-# The dashboard and four demo web services share a private /28 so the on-demand LAN scan has
+# The dashboard and five demo web services share a private /28 so the on-demand LAN scan has
 # a known subnet to probe. lan-demo is discovered and surfaced as a 'lan' card; lan-dedup
 # publishes the port the scenario's BaseUrl host (its own address) is probed on, so the scan
 # must skip it (the Docker flow already exposes it); lan-nas is already a manual shortcut
 # under its own name ('E2E NAS' -> http://172.30.0.5), so the scan must not add a second,
 # ip-named card for the same address; lan-titleless serves a page with no <title>, so its
-# card must be named by the page's first heading instead of the ip. The dashboard hides its
-# own compose project, so only the scanned shortcuts (172.30.0.2 and 172.30.0.6) and the
-# manual shortcut show up on the grid.
+# card must be named by the page's first heading instead of the ip; lan-meta adds an
+# og:title meta to the same titleless+<h1> page, and a meta title outranks a heading, so
+# its card must take the meta content. The Shortcuts section also carries a scheme-less
+# url (hand-edited settings, which never pass the api's validation): the scan's
+# already-exposed check must survive it instead of faulting on the unparsable url. The
+# dashboard hides its own compose project, so only the scanned shortcuts (172.30.0.2,
+# 172.30.0.6 and 172.30.0.7), the scheme-less one, and the manual shortcut show up on the
+# grid.
 networks:
   lan_net:
     ipam:
@@ -35,6 +40,7 @@ services:
       - lan-dedup
       - lan-nas
       - lan-titleless
+      - lan-meta
     networks:
       lan_net:
         ipv4_address: 172.30.0.3
@@ -89,3 +95,15 @@ services:
     networks:
       lan_net:
         ipv4_address: 172.30.0.6
+
+  # Same as lan-titleless but with an og:title meta: a meta title names the service better
+  # than the page's heading does, so the card must take 'E2E Meta Panel', not the <h1>.
+  lan-meta:
+    image: busybox:1.36
+    container_name: e2e-lan-meta
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "mkdir -p /www && echo '<!doctype html><html><head><meta property=\"og:title\" content=\"E2E Meta Panel\"></head><body><h1>Meta Panel Heading</h1></body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
+    networks:
+      lan_net:
+        ipv4_address: 172.30.0.7

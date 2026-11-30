@@ -2,8 +2,10 @@ using AwesomeAssertions;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
+using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace E2E.Tests.Basic;
@@ -610,6 +612,45 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
                 throw new TimeoutException("The default dashboard name was not removed from appsettings.");
 
             await Task.Delay(200, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task Settings_reload_survives_a_truncated_settings_file()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
+        var original = await File.ReadAllTextAsync(appSettingsPath, cancellationToken);
+
+        const string ReloadedName = "E2E Reloaded";
+
+        try
+        {
+            // A truncated file is what a reload racing an in-place save hits: the document
+            // is unparsable (InvalidDataException), not only locked. The monitor must
+            // swallow that, keep the last good settings, and leave the new write time
+            // unrecorded so the next cycle retries the reload.
+            await File.WriteAllTextAsync(appSettingsPath, original[..(original.Length / 2)], cancellationToken);
+
+            // More than one monitor cycle (the default PollIntervalSeconds is 5), so the
+            // failed reload above has certainly been attempted before the retry is written.
+            await Task.Delay(TimeSpan.FromSeconds(12), cancellationToken);
+
+            (await GetDashboardNameAsync(cancellationToken))
+                .Should().Be("Docker UI", "because a failed reload leaves the last good settings in place");
+
+            var settings = JsonNode.Parse(original)!.AsObject();
+            settings["DockerUI"]!["Name"] = ReloadedName;
+            await File.WriteAllTextAsync(appSettingsPath, settings.ToJsonString() + Environment.NewLine, cancellationToken);
+
+            await WaitForDashboardNameAsync(ReloadedName, "The settings written after the truncated file were never applied", cancellationToken);
+        }
+        finally
+        {
+            // Restore the scenario's settings and wait for that reload too, so no later
+            // test runs against a renamed dashboard.
+            await File.WriteAllTextAsync(appSettingsPath, original, cancellationToken);
+            await WaitForDashboardNameAsync("Docker UI", "The restored appsettings were never reloaded", cancellationToken);
         }
     }
 
@@ -1534,6 +1575,49 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     }
 
     [Fact]
+    public async Task Shortcut_name_suggests_the_matching_icon()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        // 'Radarr' is an app the built-in icon catalog knows, so the picker's 'Auto' button
+        // offers its icon from the typed name alone - nothing is searched or clicked.
+        const string name = "Radarr";
+        await apps.CreateShortcutWithSuggestedIconAsync(name, "https://example.com/suggest", "radarr");
+        await apps.WaitForAppAsync(name);
+
+        (await apps.CardIconImage(name).GetAttributeAsync("src"))
+            .Should().Be("/icons/radarr.svg", "because the suggested icon is the one stored with the shortcut");
+
+        await apps.DeleteShortcutAsync(name);
+    }
+
+    [Fact]
+    public async Task Shortcut_with_a_relative_url_is_rejected()
+    {
+        // The UI only offers absolute urls, so the api's own guard is checked against the
+        // endpoint directly: a scheme-less url must be refused, not stored and later 404 on.
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        using var client = new HttpClient();
+        using var body = new StringContent(
+            """{"name":"E2E Relative Url","url":"example.com/relative"}""",
+            Encoding.UTF8,
+            "application/json");
+
+        using var response = await client.PostAsync(new Uri(environment.BaseUrl, "api/shortcuts"), body, cancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "because a scheme-less url is not an absolute URL");
+        (await response.Content.ReadAsStringAsync(cancellationToken))
+            .Should().Contain("absolute URL", "because the problem details tell the caller what to fix");
+
+        (await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
+            .Should().NotContain(app => app.Name == "E2E Relative Url", "because a rejected shortcut is never stored");
+    }
+
+    [Fact]
     public async Task Shortcut_is_persisted_to_appsettings()
     {
         await using var context = await browser.NewContextAsync(environment);
@@ -2445,6 +2529,27 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         using var document = JsonDocument.Parse(json);
         return document.RootElement.GetProperty("name").GetString() ?? string.Empty;
+    }
+
+    /// <summary>
+    /// Waits for the settings api to report <paramref name="name"/>: a settings-file edit
+    /// only takes effect once the app-state monitor reloads it, one poll cycle later.
+    /// </summary>
+    async Task WaitForDashboardNameAsync(string name, string waitedFor, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+
+        while (true)
+        {
+            var current = await GetDashboardNameAsync(cancellationToken);
+            if (current == name)
+                return;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"{waitedFor}; the name is still '{current}'.");
+
+            await Task.Delay(500, cancellationToken);
+        }
     }
 
     async Task<JsonElement> GetShortcutAsync(string name, CancellationToken cancellationToken)

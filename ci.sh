@@ -59,6 +59,7 @@ if sonar_enabled; then
   echo
   analysis_args=()
   gate_url="https://sonarcloud.io/api/qualitygates/project_status?projectKey=${SONAR_PROJECT_KEY}"
+  analyses_url="https://sonarcloud.io/api/project_analyses?project=${SONAR_PROJECT_KEY}"
   if [[ "${SONAR_EVENT}" == "pull_request" ]]; then
     echo "SonarQube Cloud: starting PR analysis of #${SONAR_PULL_REQUEST_KEY} (${SONAR_PULL_REQUEST_BRANCH} -> ${SONAR_PULL_REQUEST_BASE}, michaeltg17/${SONAR_PROJECT_KEY})."
     analysis_args+=(
@@ -67,11 +68,13 @@ if sonar_enabled; then
       "/d:sonar.pullrequest.base=${SONAR_PULL_REQUEST_BASE}"
     )
     gate_url+="&pullRequest=${SONAR_PULL_REQUEST_KEY}"
+    analyses_url+="&pullRequest=${SONAR_PULL_REQUEST_KEY}"
   else
     echo "SonarQube Cloud: starting analysis of branch ${SONAR_BRANCH} (michaeltg17/${SONAR_PROJECT_KEY})."
     if [[ "${SONAR_BRANCH}" != "main" ]]; then
       analysis_args+=("/d:sonar.branch.name=${SONAR_BRANCH}")
       gate_url+="&branch=${SONAR_BRANCH}"
+      analyses_url+="&branch=${SONAR_BRANCH}"
     fi
   fi
   # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) and the
@@ -248,6 +251,7 @@ if sonar_enabled; then
   echo "SonarQube Cloud: uploading analysis results."
   sonar_end_log="$(mktemp)"
   sonar_skipped=0
+  upload_started_epoch="$(date +%s)"
   if ! dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}" 2>&1 | tee "${sonar_end_log}"; then
     if grep -q "Automatic Analysis is enabled" "${sonar_end_log}"; then
       # The GitHub app's Automatic Analysis owns this project, so SonarCloud
@@ -263,6 +267,21 @@ if sonar_enabled; then
 
   if [[ "${sonar_skipped}" -eq 0 ]]; then
     echo
+    # The gate api answers from the latest *processed* analysis: right after an
+    # upload it still reports the previous run's verdict (measured values and
+    # all). Wait until this upload shows up in the analysis history before
+    # reading any verdict.
+    echo "SonarQube Cloud: waiting for the analysis to be processed."
+    for _ in $(seq 1 30); do   # up to ~5 min
+      analyses_json="$(curl -s -H "Authorization: Bearer ${SONAR_TOKEN}" "${analyses_url}" || true)"
+      latest_date="$(jq -r '.analyses[0].date // empty' <<<"${analyses_json}" 2>/dev/null || true)"
+      latest_epoch="$(date -d "${latest_date}" +%s 2>/dev/null || echo 0)"
+      if [[ "${latest_epoch}" -gt "${upload_started_epoch}" ]]; then
+        break
+      fi
+      sleep 10
+    done
+
     echo "SonarQube Cloud: waiting for the quality gate."
     gate_status=
     gate_forbidden=0

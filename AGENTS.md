@@ -150,15 +150,16 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   via the step's `env:`, never expanded inside the `run:` block): `ci.sh`
   wraps the builds in `dotnet sonarscanner begin`/`end` (scanner + JRE + jq
   baked into `Dockerfile.ci`) and then polls the quality gate, failing on
-  ERROR. Push runs analyze the branch (`sonar.branch.name` for non-main, and
-  for non-main branches the new-code baseline is pinned to the `origin/main`
-  merge-base via `sonar.newCode.previousVersion.date` — a branch's default
-  "previous version" is its own last analysis, so a same-day re-push would
-  measure new code as just the last commit's diff and the PR check would
-  vanish);
-  pull_request runs analyze the PR (`sonar.pullrequest.key/branch/base`, with
-  the QG polled for `pullRequest=<key>`), and the SonarCloud GitHub app
-  decorates the PR. The `begin` also imports the e2e coverage reports (#229):
+  ERROR. A push to a branch with an open PR analyzes that PR (ci.sh looks it up
+  through the GitHub API with the workflow's GITHUB_TOKEN, then passes
+  `sonar.pullrequest.key/branch/base`, with the QG polled for
+  `pullRequest=<key>`): a branch's own new-code period is relative to its own
+  last analysis, so a branch push measured as new code only the last commit's
+  diff (0 coverable lines) and the PR's coverage check disappeared instead of
+  improving; the PR analysis scopes new code to the PR diff by definition, and
+  the SonarCloud GitHub app decorates the PR. Branch pushes without an open PR
+  fall back to plain branch analysis (`sonar.branch.name` for non-main).
+  The `begin` also imports the e2e coverage reports (#229):
   C# Cobertura from `dotnet-coverage` (`sonar.cs.cobertura.reportsPaths`, not
   `sonar.csharp.*` — the wrong prefix silently imports nothing) and the
   browser `ui.lcov` (`sonar.javascript.lcov.reportPaths`). The fixture recycles

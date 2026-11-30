@@ -54,7 +54,12 @@ jobs:
           SONAR_PULL_REQUEST_KEY: ${{ github.event.pull_request.number }}
           SONAR_PULL_REQUEST_BRANCH: ${{ github.head_ref }}
           SONAR_PULL_REQUEST_BASE: ${{ github.base_ref }}
-        run: docker run --rm --network host -w "$WORKSPACE" -v "$WORKSPACE:$WORKSPACE" -v /var/run/docker.sock:/var/run/docker.sock -e SONAR_TOKEN -e SONAR_EVENT -e SONAR_BRANCH -e SONAR_PULL_REQUEST_KEY -e SONAR_PULL_REQUEST_BRANCH -e SONAR_PULL_REQUEST_BASE docker-ui-ci:latest
+          # Push runs have no PR context; GITHUB_TOKEN lets ci.sh find the open
+          # PR whose head is this branch (pushes analyze the PR itself, so the
+          # new-code scope - and the PR coverage check - is the PR diff).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: docker run --rm --network host -w "$WORKSPACE" -v "$WORKSPACE:$WORKSPACE" -v /var/run/docker.sock:/var/run/docker.sock -e SONAR_TOKEN -e SONAR_EVENT -e SONAR_BRANCH -e SONAR_PULL_REQUEST_KEY -e SONAR_PULL_REQUEST_BRANCH -e SONAR_PULL_REQUEST_BASE -e GITHUB_TOKEN -e GITHUB_REPOSITORY docker-ui-ci:latest
 
       - name: Upload Lighthouse audit results
         # The reports ci.sh left in the mounted checkout (assertion log + JSON

@@ -23,6 +23,28 @@ SONAR_PULL_REQUEST_BASE="${SONAR_PULL_REQUEST_BASE:-}"
 git config --global --add safe.directory "$(pwd)" >/dev/null 2>&1 || true
 SONAR_BRANCH="${SONAR_BRANCH:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)}"
 
+# A push to a branch that has an open PR analyzes that PR, not (just) the
+# branch: a branch's own new-code period is relative to its own last analysis,
+# so the second push of a day would measure new code as one commit's diff and
+# the PR's coverage check would silently vanish. A PR analysis scopes new code
+# to the PR diff by definition. The workflow's GITHUB_TOKEN looks the open PR
+# up through the GitHub API; without it (local runs) this falls back to plain
+# branch analysis.
+if [[ "${SONAR_EVENT}" != "pull_request" && -n "${SONAR_BRANCH}" && "${SONAR_BRANCH}" != "HEAD" \
+      && "${SONAR_BRANCH}" != "main" && -z "${SONAR_PULL_REQUEST_KEY}" \
+      && -n "${GITHUB_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+  pr_head="$(jq -rn --arg head "${GITHUB_REPOSITORY%%/*}:${SONAR_BRANCH}" '$head|@uri')"
+  pr="$(curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+        "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${pr_head}" 2>/dev/null \
+        | jq -r '.[0] | "\(.number) \(.base.ref)"' 2>/dev/null || true)"
+  if [[ "${pr}" =~ ^([0-9]+)\ (.+)$ ]]; then
+    SONAR_EVENT="pull_request"
+    SONAR_PULL_REQUEST_KEY="${BASH_REMATCH[1]}"
+    SONAR_PULL_REQUEST_BRANCH="${SONAR_BRANCH}"
+    SONAR_PULL_REQUEST_BASE="${BASH_REMATCH[2]}"
+  fi
+fi
+
 sonar_enabled() {
   [[ -n "${SONAR_TOKEN}" ]] && {
     if [[ "${SONAR_EVENT}" == "pull_request" ]]; then
@@ -50,16 +72,6 @@ if sonar_enabled; then
     if [[ "${SONAR_BRANCH}" != "main" ]]; then
       analysis_args+=("/d:sonar.branch.name=${SONAR_BRANCH}")
       gate_url+="&branch=${SONAR_BRANCH}"
-      # A branch's default "previous version" new-code baseline is its own last
-      # analysis, so a second push on the same day would measure new code as just
-      # the last commit's diff. Pin the baseline to where the branch forked from
-      # main instead: the new-code window is then exactly the changes the PR
-      # introduces (what the PR's coverage check must pass).
-      fork_point="$(git merge-base origin/main HEAD 2>/dev/null || true)"
-      if [[ -n "${fork_point}" ]]; then
-        fork_date="$(git show -s --date=format:%Y-%m-%dT%H:%M:%S%z --format=%ad "${fork_point}")"
-        analysis_args+=("/d:sonar.newCode.previousVersion.date=${fork_date}")
-      fi
     fi
   fi
   # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) and the

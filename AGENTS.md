@@ -159,29 +159,30 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   improving; the PR analysis scopes new code to the PR diff by definition, and
   the SonarCloud GitHub app decorates the PR. Branch pushes without an open PR
   fall back to plain branch analysis (`sonar.branch.name` for non-main).
-  The `begin` also imports the e2e coverage reports (#229):
-  C# Cobertura from `dotnet-coverage` (`sonar.cs.cobertura.reportsPaths`, not
-  `sonar.csharp.*` — the wrong prefix silently imports nothing) and the
-  browser `ui.lcov` (`sonar.javascript.lcov.reportPaths`). The fixture recycles
+  The `begin` also imports the e2e coverage reports (#229): the C#
+  `dotnet-coverage` hits ride the same generic lcov channel as the browser
+  `ui.lcov` - both through `sonar.javascript.lcov.reportPaths`. Do not import
+  them through the C# Cobertura importer: it resolves report paths against the
+  C# module's base dir, and dotnet-coverage writes the image's build paths
+  (`filename="/src/api/..."`, no `<sources>` root, because Dockerfile.e2e
+  builds from /src) - neither those nor repo-relative rewrites ever match, and
+  it imports 0% while logging "Parsing the Cobertura report"; the generic lcov
+  sensor resolves repo-relative `SF:` paths for any language. ci.sh merges the
+  sessions into `e2e/coverage/api.lcov` with
+  `e2e/coverage/cobertura-to-lcov.mjs`. The fixture recycles
   each scenario's dashboard per test class (compose down after every class
   flushes that collector session), so a shared Cobertura sink would keep only
   the last session's hits: the collector entrypoint (`e2e/coverage/
   collect.entrypoint.sh`, set as ENTRYPOINT in `Dockerfile.e2e`) stamps every
   collector run with its own file under the scenario's `coverage/` mount
   (`COVERAGE_OUTPUT=session-N.cobertura.xml` per fixture instance from
-  `ScenarioEnvironment`, plus an epoch+pid suffix per run — the dashboard's
+  `ScenarioEnvironment`, plus an epoch+pid suffix per run - the dashboard's
   self-restart test restarts its own container, and a second collector run must
-  neither overwrite the first run's report nor reuse its dotnet-coverage session
-  id, which would leave the restarted run tracing nothing; the scenario compose
-  files give the flush `stop_grace_period: 30s` because the default 10s is not
-  enough on slow local filesystems), and ci.sh collects them all. The scanner
-  logs that it imported a
-  report even when it matched no file: dotnet-coverage writes the image's own
-  build paths (`filename="/src/api/..."`, no `<sources>` root, because
-  Dockerfile.e2e builds from /src), which resolve to nothing on the analysis
-  machine, so the API measures 0% while the reports look fine; ci.sh rewrites
-  them relative to the project base dir (`/src/api/...` -> `api/...`), which
-  is what Sonar matches against. The build/CI helper scripts (`scripts/**`,
+  neither overwrite the first run's report nor reuse its dotnet-coverage
+  session id, which would leave the restarted run tracing nothing; the
+  scenario compose files give the flush `stop_grace_period: 30s` because the
+  default 10s is not enough on slow local filesystems), and ci.sh collects
+  them all. The build/CI helper scripts (`scripts/**`,
   `ui/scripts/**`: the icon importer, the Lighthouse summarizer) and the UI
   build/lint configs (`ui/eslint.config.mjs`, `ui/vite.config.ts`), and the e2e test project (`e2e/**`, the measurement apparatus - its own code no collector executes) are listed in
   `sonar.coverage.exclusions` - no scenario or browser can run them; they stay

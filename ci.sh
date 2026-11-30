@@ -86,8 +86,7 @@ if sonar_enabled; then
     /k:"${SONAR_PROJECT_KEY}" /o:"${SONAR_ORG}" \
     /d:sonar.token="${SONAR_TOKEN}" \
     /d:sonar.exclusions="ui/node_modules/**,ui/dist/**,ui/coverage/**,e2e/coverage/**,e2e/scenarios/*/coverage/**,**/bin/**,**/obj/**" \
-    /d:sonar.cs.cobertura.reportsPaths="e2e/coverage/api/*.cobertura.xml" \
-    /d:sonar.javascript.lcov.reportPaths=e2e/coverage/ui.lcov \
+    /d:sonar.javascript.lcov.reportPaths="e2e/coverage/ui.lcov,e2e/coverage/api.lcov" \
     "${analysis_args[@]}"
 else
   echo
@@ -169,13 +168,15 @@ for file in e2e/scenarios/*/coverage/*.cobertura.xml; do
     target="e2e/coverage/api/${scenario}-${session}.cobertura.xml"
   fi
   mv "${file}" "${target}"
-  # The paths in the report are the e2e image's build directory (Dockerfile.e2e
-  # builds the API from /src) and dotnet-coverage writes no <sources> root, so
-  # SonarCloud cannot resolve them to the files it analyzed and imports no C#
-  # coverage at all. The analysis runs with the checkout as its base directory, so
-  # make the paths relative to that: /src/api/Features/... -> api/Features/...
-  sed -i 's|filename="/src/|filename="|g' "${target}"
 done
+# Feed the C# hits to Sonar as lcov: dotnet-coverage writes the image's build
+# paths (/src/...) with no <sources> root, and the C# Cobertura importer
+# resolves report paths against the C# project's own base dir - neither the raw
+# nor a rewritten path ever matches, so the API imported 0% coverage through it.
+# The generic lcov sensor resolves repo-relative SF: paths for any language
+# (that is how ui.lcov lands), so merge the Cobertura sessions into api.lcov.
+node e2e/coverage/cobertura-to-lcov.mjs e2e/coverage/api e2e/coverage/api.lcov \
+  || echo "E2E: C# coverage conversion failed; continuing without api.lcov." >&2
 
 if docker image inspect docker-ui-local:latest > /dev/null 2>&1; then
   # The source maps from the very artifact the tests ran against.

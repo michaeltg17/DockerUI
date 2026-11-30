@@ -150,7 +150,12 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   via the step's `env:`, never expanded inside the `run:` block): `ci.sh`
   wraps the builds in `dotnet sonarscanner begin`/`end` (scanner + JRE + jq
   baked into `Dockerfile.ci`) and then polls the quality gate, failing on
-  ERROR. Push runs analyze the branch (`sonar.branch.name` for non-main);
+  ERROR. Push runs analyze the branch (`sonar.branch.name` for non-main, and
+  for non-main branches the new-code baseline is pinned to the `origin/main`
+  merge-base via `sonar.newCode.previousVersion.date` — a branch's default
+  "previous version" is its own last analysis, so a same-day re-push would
+  measure new code as just the last commit's diff and the PR check would
+  vanish);
   pull_request runs analyze the PR (`sonar.pullrequest.key/branch/base`, with
   the QG polled for `pullRequest=<key>`), and the SonarCloud GitHub app
   decorates the PR. The `begin` also imports the e2e coverage reports (#229):

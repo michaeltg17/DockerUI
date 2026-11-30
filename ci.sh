@@ -50,6 +50,16 @@ if sonar_enabled; then
     if [[ "${SONAR_BRANCH}" != "main" ]]; then
       analysis_args+=("/d:sonar.branch.name=${SONAR_BRANCH}")
       gate_url+="&branch=${SONAR_BRANCH}"
+      # A branch's default "previous version" new-code baseline is its own last
+      # analysis, so a second push on the same day would measure new code as just
+      # the last commit's diff. Pin the baseline to where the branch forked from
+      # main instead: the new-code window is then exactly the changes the PR
+      # introduces (what the PR's coverage check must pass).
+      fork_point="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+      if [[ -n "${fork_point}" ]]; then
+        fork_date="$(git show -s --date=format:%Y-%m-%dT%H:%M:%S%z --format=%ad "${fork_point}")"
+        analysis_args+=("/d:sonar.newCode.previousVersion.date=${fork_date}")
+      fi
     fi
   fi
   # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) and the

@@ -88,5 +88,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 # by the e2e fixture) names the sink file so each container's session lands in
 # its own report: test classes recycle their scenario's container, and one shared
 # file would keep only the last session's hits.
-COPY --chmod=0755 e2e/coverage/collect.entrypoint.sh /opt/collect.entrypoint.sh
-ENTRYPOINT ["/opt/collect.entrypoint.sh"]
+# Invoked through /bin/sh rather than an exec bit or COPY --chmod: the e2e
+# fixture's build runs on whatever builder the runner has, and --chmod is a
+# BuildKit-only directive (the legacy builder rejects the Dockerfile outright).
+COPY e2e/coverage/collect.entrypoint.sh /opt/collect.entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/opt/collect.entrypoint.sh"]

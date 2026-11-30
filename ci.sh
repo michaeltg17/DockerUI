@@ -77,8 +77,11 @@ if sonar_enabled; then
   # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) and the
   # UI build/lint configs (eslint.config.mjs, vite.config.ts) run outside the product:
   # no scenario or browser ever executes them, so they are not coverage-measurable
-  # code. They stay analyzed for issues.
-  analysis_args+=("/d:sonar.coverage.exclusions=scripts/**,ui/scripts/**,ui/eslint.config.mjs,ui/vite.config.ts")
+  # code. The e2e test project is the measurement apparatus itself: its code drives
+  # the scenarios but no runner ever executes it under a collector, so counting it
+  # as uncovered new code measures the test suite's size, not the product's coverage.
+  # None of it is excluded from issue analysis.
+  analysis_args+=("/d:sonar.coverage.exclusions=scripts/**,ui/scripts/**,ui/eslint.config.mjs,ui/vite.config.ts,e2e/**")
   dotnet sonarscanner begin \
     /k:"${SONAR_PROJECT_KEY}" /o:"${SONAR_ORG}" \
     /d:sonar.token="${SONAR_TOKEN}" \
@@ -283,16 +286,27 @@ if sonar_enabled; then
       case "${gate_status}" in
         OK)
           echo "Quality gate: OK"
-          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"' <<<"${gate_json}"
+          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actualValue) (needs \(.comparator) \(.errorThreshold))"' <<<"${gate_json}"
           break
           ;;
         ERROR)
-          echo "Quality gate: FAILED" >&2
-          # The measured values, not just which conditions failed: the branch's own
-          # measures are not readable through the API on this plan, so the CI log is
-          # where the numbers can be seen.
-          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actual) (needs \(.comparator) \(.threshold))"' <<<"${gate_json}" >&2
-          exit 1
+          # An ERROR whose failing conditions carry no measured value is not a
+          # verdict: the report has not been computed through yet - a first PR
+          # analysis in particular reads like this for a minute after upload,
+          # with the gate's conditions present but every measure null.
+          if [[ "$(jq -r '[.projectStatus.conditions[]
+                          | select(.status == "ERROR" and .actualValue == null)] | length' \
+                    <<<"${gate_json}" 2>/dev/null || echo 1)" != "0" ]]; then
+            gate_status=IN_PROGRESS
+            sleep 10
+          else
+            echo "Quality gate: FAILED" >&2
+            # The measured values, not just which conditions failed: the branch's own
+            # measures are not readable through the API on this plan, so the CI log is
+            # where the numbers can be seen.
+            jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actualValue) (needs \(.comparator) \(.errorThreshold))"' <<<"${gate_json}" >&2
+            exit 1
+          fi
           ;;
         *) sleep 10 ;;   # IN_PROGRESS / UNAVAILABLE (incl. failed requests)
       esac

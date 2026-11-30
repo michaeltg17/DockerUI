@@ -183,7 +183,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   them relative to the project base dir (`/src/api/...` -> `api/...`), which
   is what Sonar matches against. The build/CI helper scripts (`scripts/**`,
   `ui/scripts/**`: the icon importer, the Lighthouse summarizer) and the UI
-  build/lint configs (`ui/eslint.config.mjs`, `ui/vite.config.ts`) are listed in
+  build/lint configs (`ui/eslint.config.mjs`, `ui/vite.config.ts`), and the e2e test project (`e2e/**`, the measurement apparatus - its own code no collector executes) are listed in
   `sonar.coverage.exclusions` - no scenario or browser can run them; they stay
   analyzed for issues. ci.sh also prints the gate's measured values - the org
   is now on the free OSS plan, which reads branch data through the Web API

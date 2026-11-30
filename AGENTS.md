@@ -165,10 +165,14 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   is what Sonar matches against. The build/CI helper scripts (`scripts/**`,
   `ui/scripts/**`: the icon importer, the Lighthouse summarizer) are listed in
   `sonar.coverage.exclusions` - no scenario or browser can run them; they stay
-  analyzed for issues. ci.sh also prints the gate's measured values:
-  non-main-branch measures are not readable through the Web API on this plan
-  ("Organization is not allowed to access data from non main branches"), so the
-  CI log is where new_coverage can be seen. The build job's
+  analyzed for issues. ci.sh also prints the gate's measured values - but
+  the Cloud Free plan rejects every non-main-branch read ("Organization is
+  not allowed to access data from non main branches" on measures, 403 on the
+  branch gate), so push runs of non-main branches skip the gate check with a
+  warning and the numbers are only on the branch's SonarQube page. The free
+  OSS plan (open-source orgs, public repos) is the exception - unlimited
+  branch/PR analysis; self-hosting does not help either way (Community Build
+  is main-branch only too). The build job's
   checkout uses `fetch-depth: 0` so the scanner gets git blame and the main
   ref; a shallow clone makes every line count as new code and skews the
   gate. The project's Automatic Analysis is OFF (project Administration >

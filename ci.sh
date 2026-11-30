@@ -229,6 +229,7 @@ if sonar_enabled; then
     echo
     echo "SonarQube Cloud: waiting for the quality gate."
     gate_status=
+    gate_forbidden=0
     for _ in $(seq 1 36); do   # up to ~6 min
       # A transient or rejected api response must not kill the pipeline: any failed
       # or unparsable response reads as undecided and is retried; the reason is
@@ -239,6 +240,11 @@ if sonar_enabled; then
 
       if [[ "${gate_http}" != "200" ]]; then
         echo "Quality gate api: HTTP ${gate_http} $(jq -r '.errors[0].message // ""' <<<"${gate_json}" 2>/dev/null || true)" >&2
+
+        if [[ "${gate_http}" == "403" ]]; then
+          gate_forbidden=1
+          break   # a plan-level rejection will not lift within the wait window
+        fi
       fi
 
       gate_status=$(jq -r '.projectStatus.status // "UNAVAILABLE"' <<<"${gate_json}" 2>/dev/null || echo UNAVAILABLE)
@@ -260,8 +266,16 @@ if sonar_enabled; then
       esac
     done
     if [[ "${gate_status}" != "OK" ]]; then
-      echo "Quality gate: still ${gate_status:-unknown} after the wait window" >&2
-      exit 1
+      # Plans that cannot read non-main-branch data (Cloud Free) reject branch
+      # gate requests with 403: the analysis and its new-code measures are still
+      # computed and shown on the branch's SonarQube page, but the gate cannot
+      # be read from CI - push runs of such branches warn instead of failing.
+      if [[ "${gate_forbidden}" -eq 1 && "${SONAR_EVENT}" == "push" && "${SONAR_BRANCH}" != "main" ]]; then
+        echo "Quality gate: not readable through the api for branch ${SONAR_BRANCH} on this plan; see the branch's New Code page in SonarQube." >&2
+      else
+        echo "Quality gate: still ${gate_status:-unknown} after the wait window" >&2
+        exit 1
+      fi
     fi
   fi
 fi

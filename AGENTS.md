@@ -156,23 +156,39 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   decorates the PR. The `begin` also imports the e2e coverage reports (#229):
   C# Cobertura from `dotnet-coverage` (`sonar.cs.cobertura.reportsPaths`, not
   `sonar.csharp.*` — the wrong prefix silently imports nothing) and the
-  browser `ui.lcov` (`sonar.javascript.lcov.reportPaths`). The scanner logs that it imported a
+  browser `ui.lcov` (`sonar.javascript.lcov.reportPaths`). The fixture recycles
+  each scenario's dashboard per test class (compose down after every class
+  flushes that collector session), so a shared Cobertura sink would keep only
+  the last session's hits: the collector entrypoint (`e2e/coverage/
+  collect.entrypoint.sh`, set as ENTRYPOINT in `Dockerfile.e2e`) stamps every
+  collector run with its own file under the scenario's `coverage/` mount
+  (`COVERAGE_OUTPUT=session-N.cobertura.xml` per fixture instance from
+  `ScenarioEnvironment`, plus an epoch+pid suffix per run — the dashboard's
+  self-restart test restarts its own container, and a second collector run must
+  neither overwrite the first run's report nor reuse its dotnet-coverage session
+  id, which would leave the restarted run tracing nothing; the scenario compose
+  files give the flush `stop_grace_period: 30s` because the default 10s is not
+  enough on slow local filesystems), and ci.sh collects them all. The scanner
+  logs that it imported a
   report even when it matched no file: dotnet-coverage writes the image's own
   build paths (`filename="/src/api/..."`, no `<sources>` root, because
   Dockerfile.e2e builds from /src), which resolve to nothing on the analysis
   machine, so the API measures 0% while the reports look fine; ci.sh rewrites
   them relative to the project base dir (`/src/api/...` -> `api/...`), which
   is what Sonar matches against. The build/CI helper scripts (`scripts/**`,
-  `ui/scripts/**`: the icon importer, the Lighthouse summarizer) are listed in
+  `ui/scripts/**`: the icon importer, the Lighthouse summarizer) and the UI
+  build/lint configs (`ui/eslint.config.mjs`, `ui/vite.config.ts`) are listed in
   `sonar.coverage.exclusions` - no scenario or browser can run them; they stay
-  analyzed for issues. ci.sh also prints the gate's measured values - but
-  the Cloud Free plan rejects every non-main-branch read ("Organization is
-  not allowed to access data from non main branches" on measures, 403 on the
-  branch gate), so push runs of non-main branches skip the gate check with a
-  warning and the numbers are only on the branch's SonarQube page. The free
-  OSS plan (open-source orgs, public repos) is the exception - unlimited
-  branch/PR analysis; self-hosting does not help either way (Community Build
-  is main-branch only too). The build job's
+  analyzed for issues. ci.sh also prints the gate's measured values - the org
+  is now on the free OSS plan, which reads branch data through the Web API
+  (on the regular Cloud Free plan every non-main-branch read is rejected:
+  "Organization is not allowed to access data from non main branches" on measures, 403 on the
+  branch gate), and such a rejected gate check is treated like that - a warning,
+  not a failure. On the OSS plan the values do print in the CI log; the plan is
+  only selectable when creating an open-source organization ('Get SonarQube for
+  OSS' in the signup), not from an existing Free org's plan page - SonarSource
+  support can convert one. Self-hosting would not help either way: SonarQube
+  Community Build is main-branch only too. The build job's
   checkout uses `fetch-depth: 0` so the scanner gets git blame and the main
   ref; a shallow clone makes every line count as new code and skews the
   gate. The project's Automatic Analysis is OFF (project Administration >

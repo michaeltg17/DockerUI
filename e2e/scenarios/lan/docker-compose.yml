@@ -22,6 +22,7 @@ services:
   docker-ui:
     image: docker-ui-local:latest
     container_name: docker-ui-e2e-lan
+    stop_grace_period: 30s
     ports:
       - "5013:8080"
     volumes:

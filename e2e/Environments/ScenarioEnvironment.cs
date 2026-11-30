@@ -21,6 +21,15 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
 
     static readonly ConcurrentDictionary<string, SemaphoreSlim> ScenarioLocks = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Per-scenario counter naming each dashboard container's Cobertura sink
+    /// (session-N.cobertura.xml). Test classes recycle their scenario's container
+    /// (compose down after each class flushes that collector session), so every
+    /// session needs its own file or the last container would overwrite the
+    /// earlier sessions' hits. Incremented under the scenario's bring-up lock.
+    /// </summary>
+    static readonly ConcurrentDictionary<string, int> CoverageSessions = new(StringComparer.OrdinalIgnoreCase);
+
     static readonly SemaphoreSlim ImageBuildLock = new(1, 1);
 
     public Uri BaseUrl => Scenario.BaseUrl;
@@ -50,8 +59,11 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
     {
         await using var _ = await AcquireScenarioLockAsync(Scenario.Name);
         await EnsureDashboardImageAsync();
-        await BringUpAsync(Scenario);
+        await BringUpAsync(Scenario, CoverageOutput);
     }
+
+    /// <summary>The Cobertura sink this instance's dashboard container writes on stop.</summary>
+    string CoverageOutput { get; } = $"session-{CoverageSessions.AddOrUpdate(Scenario.Name, 1, static (_, n) => n + 1)}.cobertura.xml";
 
 #pragma warning disable CA1816 // Fixture without a finalizer; disposal is driven by the test runner.
     public async ValueTask DisposeAsync()
@@ -88,7 +100,7 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         }
     }
 
-    static async Task BringUpAsync(Scenario scenario)
+    static async Task BringUpAsync(Scenario scenario, string coverageOutput)
     {
         if (scenario.PrepareAsync is { } prepare)
             await prepare(scenario, CancellationToken.None);
@@ -96,7 +108,12 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         foreach (var stackDirectory in scenario.StackDirectories)
             await DockerCli.EnsureSucceededAsync(stackDirectory, ["compose", "up", "-d"]);
 
-        await DockerCli.EnsureSucceededAsync(scenario.DashboardDirectory, ["compose", "up", "-d"]);
+        // The dashboard runs under the coverage collector: name its sink so this
+        // container's session is a file of its own (see CoverageSessions).
+        await DockerCli.EnsureSucceededAsync(
+            scenario.DashboardDirectory,
+            ["compose", "up", "-d"],
+            new Dictionary<string, string> { ["COVERAGE_OUTPUT"] = coverageOutput });
 
         if (scenario.SetupAsync is { } setup)
             await setup(scenario, CancellationToken.None);

@@ -84,5 +84,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD curl -fsS http://127.0.0.1:8080/health/live || exit 1
 # The dashboard process runs under the coverage collector: SIGTERM from compose
 # down reaches the collector (PID 1), which cancels the app, flushes the Cobertura
-# report to /app/coverage and exits.
-ENTRYPOINT ["/opt/dotnet-coverage/dotnet-coverage", "collect", "--session-id", "dockerui-e2e", "--output-format", "cobertura", "--output", "/app/coverage/coverage.cobertura.xml", "--nologo", "--", "dotnet", "Api.dll"]
+# report to /app/coverage and exits. COVERAGE_OUTPUT (set per scenario dashboard
+# by the e2e fixture) names the sink file so each container's session lands in
+# its own report: test classes recycle their scenario's container, and one shared
+# file would keep only the last session's hits.
+COPY --chmod=0755 e2e/coverage/collect.entrypoint.sh /opt/collect.entrypoint.sh
+ENTRYPOINT ["/opt/collect.entrypoint.sh"]

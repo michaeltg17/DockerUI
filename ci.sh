@@ -52,10 +52,11 @@ if sonar_enabled; then
       gate_url+="&branch=${SONAR_BRANCH}"
     fi
   fi
-  # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) run
-  # outside the product: no scenario or browser ever executes them, so they are not
-  # coverage-measurable code. They stay analyzed for issues.
-  analysis_args+=("/d:sonar.coverage.exclusions=scripts/**,ui/scripts/**")
+  # The build/CI helper scripts (the icon importer, the Lighthouse summarizer) and the
+  # UI build/lint configs (eslint.config.mjs, vite.config.ts) run outside the product:
+  # no scenario or browser ever executes them, so they are not coverage-measurable
+  # code. They stay analyzed for issues.
+  analysis_args+=("/d:sonar.coverage.exclusions=scripts/**,ui/scripts/**,ui/eslint.config.mjs,ui/vite.config.ts")
   dotnet sonarscanner begin \
     /k:"${SONAR_PROJECT_KEY}" /o:"${SONAR_ORG}" \
     /d:sonar.token="${SONAR_TOKEN}" \
@@ -107,6 +108,8 @@ for scenario in basic settings error lan kubernetes; do
   mkdir -p "e2e/scenarios/${scenario}/coverage"
 done
 find e2e/scenarios -type d -name coverage -exec chown 1000:1000 {} +
+# Session reports from an earlier local run must not leak into this one.
+find e2e/scenarios -path '*/coverage/*' -name '*.cobertura.xml' -delete
 
 echo
 echo "E2E: detecting the daemon socket's group."
@@ -126,13 +129,20 @@ echo
 echo "E2E: collecting coverage reports."
 # The scenario dashboards run under the dotnet-coverage collector (Dockerfile.e2e),
 # which flushes a Cobertura report into each scenario's ./coverage mount on
-# compose down; the browser dumps the suite wrote land under e2e/coverage/.
+# compose down - one session-N file per dashboard container, since test classes
+# recycle their scenario's environment; the browser dumps the suite wrote land
+# under e2e/coverage/.
 # Coverage collection is diagnostics: failures warn but never fail the pipeline.
 mkdir -p e2e/coverage/api
-for file in e2e/scenarios/*/coverage/coverage.cobertura.xml; do
+for file in e2e/scenarios/*/coverage/*.cobertura.xml; do
   [[ -e "${file}" ]] || continue
   scenario="$(basename "$(dirname "$(dirname "${file}")")")"
-  target="e2e/coverage/api/${scenario}.cobertura.xml"
+  session="$(basename "${file}" .cobertura.xml)"
+  if [[ "${session}" == "coverage" ]]; then
+    target="e2e/coverage/api/${scenario}.cobertura.xml"
+  else
+    target="e2e/coverage/api/${scenario}-${session}.cobertura.xml"
+  fi
   mv "${file}" "${target}"
   # The paths in the report are the e2e image's build directory (Dockerfile.e2e
   # builds the API from /src) and dotnet-coverage writes no <sources> root, so

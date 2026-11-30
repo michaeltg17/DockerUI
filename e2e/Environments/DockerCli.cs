@@ -5,7 +5,8 @@ namespace E2E.Environments;
 /// <summary>
 /// Runs Docker CLI commands with captured output. Compose commands are executed from the
 /// stack's own directory so the default project name and relative paths resolve as expected.
-/// The tool overloads run other container-adjacent CLIs (kind, kubectl) the same way.
+/// The tool overloads run other container-adjacent CLIs (kind, kubectl) the same way; the
+/// environment overloads set variables for the command (compose interpolation).
 /// </summary>
 public static class DockerCli
 {
@@ -13,34 +14,70 @@ public static class DockerCli
         string workingDirectory,
         string[] arguments,
         CancellationToken cancellationToken = default)
-        => RunToolAsync("docker", workingDirectory, arguments, cancellationToken);
+        => RunProcessAsync("docker", workingDirectory, arguments, null, cancellationToken);
+
+    public static Task<DockerResult> RunAsync(
+        string workingDirectory,
+        string[] arguments,
+        IReadOnlyDictionary<string, string> environment,
+        CancellationToken cancellationToken = default)
+        => RunProcessAsync("docker", workingDirectory, arguments, environment, cancellationToken);
 
     public static Task<DockerResult> RunToolAsync(
         string tool,
         string workingDirectory,
         string[] arguments,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(arguments);
+        => RunProcessAsync(tool, workingDirectory, arguments, null, cancellationToken);
 
-        return RunProcessAsync(tool, workingDirectory, arguments, cancellationToken);
-    }
+    public static Task<DockerResult> RunToolAsync(
+        string tool,
+        string workingDirectory,
+        string[] arguments,
+        IReadOnlyDictionary<string, string> environment,
+        CancellationToken cancellationToken = default)
+        => RunProcessAsync(tool, workingDirectory, arguments, environment, cancellationToken);
 
     /// <summary>Runs the command and throws with the captured output if it fails.</summary>
     public static Task<DockerResult> EnsureSucceededAsync(
         string workingDirectory,
         string[] arguments,
         CancellationToken cancellationToken = default)
-        => EnsureSucceededToolAsync("docker", workingDirectory, arguments, cancellationToken);
+        => EnsureSucceededCoreAsync("docker", workingDirectory, arguments, null, cancellationToken);
 
     /// <summary>Runs the command and throws with the captured output if it fails.</summary>
-    public static async Task<DockerResult> EnsureSucceededToolAsync(
+    public static Task<DockerResult> EnsureSucceededAsync(
+        string workingDirectory,
+        string[] arguments,
+        IReadOnlyDictionary<string, string> environment,
+        CancellationToken cancellationToken = default)
+        => EnsureSucceededCoreAsync("docker", workingDirectory, arguments, environment, cancellationToken);
+
+    /// <summary>Runs the command and throws with the captured output if it fails.</summary>
+    public static Task<DockerResult> EnsureSucceededToolAsync(
         string tool,
         string workingDirectory,
         string[] arguments,
         CancellationToken cancellationToken = default)
+        => EnsureSucceededCoreAsync(tool, workingDirectory, arguments, null, cancellationToken);
+
+    /// <summary>Runs the command and throws with the captured output if it fails.</summary>
+    public static Task<DockerResult> EnsureSucceededToolAsync(
+        string tool,
+        string workingDirectory,
+        string[] arguments,
+        IReadOnlyDictionary<string, string> environment,
+        CancellationToken cancellationToken = default)
+        => EnsureSucceededCoreAsync(tool, workingDirectory, arguments, environment, cancellationToken);
+
+    static async Task<DockerResult> EnsureSucceededCoreAsync(
+        string tool,
+        string workingDirectory,
+        string[] arguments,
+        IReadOnlyDictionary<string, string>? environment,
+        CancellationToken cancellationToken)
     {
-        var result = await RunToolAsync(tool, workingDirectory, arguments, cancellationToken);
+        var result = await RunProcessAsync(tool, workingDirectory, arguments, environment, cancellationToken);
 
         return result.Succeeded
             ? result
@@ -54,8 +91,11 @@ public static class DockerCli
         string fileName,
         string workingDirectory,
         string[] arguments,
+        IReadOnlyDictionary<string, string>? environment,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(arguments);
+
         using var process = new Process
         {
             StartInfo =
@@ -68,6 +108,12 @@ public static class DockerCli
                 CreateNoWindow = true,
             },
         };
+
+        if (environment is not null)
+        {
+            foreach (var (name, value) in environment)
+                process.StartInfo.Environment[name] = value;
+        }
 
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);

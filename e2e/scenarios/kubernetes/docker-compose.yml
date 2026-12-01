@@ -1,0 +1,29 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-kubernetes
+    stop_grace_period: 30s
+    ports:
+      - "5016:8080"
+    networks:
+      # Only the kind network: the mounted kubeconfig addresses the API server as
+      # dockerui-e2e-k8s-control-plane:6443 (the cluster exists before compose-up).
+      # The service deliberately joins no project network - a container on two
+      # bridge networks whose dynamic subnets overlap black-holes its traffic,
+      # and this service needs no other network.
+      - kind
+    volumes:
+      - ./appsettings.json:/app/appsettings.json
+      - ./kubeconfig.container.yaml:/app/kubeconfig.yaml:ro
+      - ./coverage:/app/coverage
+    environment:
+      # The e2e fixture passes a unique COVERAGE_OUTPUT per container: test classes
+      # recycle the scenario's dashboard (each container's collector session flushes
+      # on compose down), and with one shared sink the last session would overwrite
+      # every earlier session's hits.
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
+
+networks:
+  kind:
+    external: true
+    name: kind

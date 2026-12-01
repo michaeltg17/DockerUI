@@ -160,16 +160,19 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   the SonarCloud GitHub app decorates the PR. Branch pushes without an open PR
   fall back to plain branch analysis (`sonar.branch.name` for non-main).
   The `begin` also imports the e2e coverage reports (#229): the C#
-  `dotnet-coverage` hits ride the same generic lcov channel as the browser
-  `ui.lcov` - both through `sonar.javascript.lcov.reportPaths`. Do not import
-  them through the C# Cobertura importer: it resolves report paths against the
-  C# module's base dir, and dotnet-coverage writes the image's build paths
-  (`filename="/src/api/..."`, no `<sources>` root, because Dockerfile.e2e
-  builds from /src) - neither those nor repo-relative rewrites ever match, and
-  it imports 0% while logging "Parsing the Cobertura report"; the generic lcov
-  sensor resolves repo-relative `SF:` paths for any language. ci.sh merges the
-  sessions into `e2e/coverage/api.lcov` with
-  `e2e/coverage/cobertura-to-lcov.mjs`. The fixture recycles
+  `dotnet-coverage` sessions through `sonar.cs.cobertura.reportsPaths`, the
+  browser `ui.lcov` through `sonar.javascript.lcov.reportPaths`. The Cobertura
+  importer resolves each `<class filename>` as a real filesystem path on the
+  analysis machine - dotnet-coverage writes the e2e image's build paths
+  (`filename="/src/api/..."`, because Dockerfile.e2e builds from /src), and
+  relative paths - even correct module-relative ones - match nothing (verified
+  against a local SonarQube: only absolute paths import; the scanner logs
+  "Parsing the Cobertura report" even when it matches 0 files). ci.sh therefore
+  rewrites the filenames to `${PWD}/api/...` (the analysis runs with the
+  checkout as its base dir) when collecting the session reports. Do not route
+  the C# hits through the lcov sensor instead: `sonar.javascript.lcov.reportPaths`
+  only resolves JS/TS files, so the `.cs` `SF:` paths sit in its
+  "Could not resolve N file paths" warning. The fixture recycles
   each scenario's dashboard per test class (compose down after every class
   flushes that collector session), so a shared Cobertura sink would keep only
   the last session's hits: the collector entrypoint (`e2e/coverage/

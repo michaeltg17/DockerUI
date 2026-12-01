@@ -59,7 +59,7 @@ if sonar_enabled; then
   echo
   analysis_args=()
   gate_url="https://sonarcloud.io/api/qualitygates/project_status?projectKey=${SONAR_PROJECT_KEY}"
-  analyses_url="https://sonarcloud.io/api/project_analyses?project=${SONAR_PROJECT_KEY}"
+  analyses_url="https://sonarcloud.io/api/project_analyses/search?project=${SONAR_PROJECT_KEY}"
   if [[ "${SONAR_EVENT}" == "pull_request" ]]; then
     echo "SonarQube Cloud: starting PR analysis of #${SONAR_PULL_REQUEST_KEY} (${SONAR_PULL_REQUEST_BRANCH} -> ${SONAR_PULL_REQUEST_BASE}, michaeltg17/${SONAR_PROJECT_KEY})."
     analysis_args+=(
@@ -89,7 +89,8 @@ if sonar_enabled; then
     /k:"${SONAR_PROJECT_KEY}" /o:"${SONAR_ORG}" \
     /d:sonar.token="${SONAR_TOKEN}" \
     /d:sonar.exclusions="ui/node_modules/**,ui/dist/**,ui/coverage/**,e2e/coverage/**,e2e/scenarios/*/coverage/**,**/bin/**,**/obj/**" \
-    /d:sonar.javascript.lcov.reportPaths="e2e/coverage/ui.lcov,e2e/coverage/api.lcov" \
+    /d:sonar.cs.cobertura.reportsPaths="e2e/coverage/api/*.cobertura.xml" \
+    /d:sonar.javascript.lcov.reportPaths=e2e/coverage/ui.lcov \
     "${analysis_args[@]}"
 else
   echo
@@ -171,15 +172,14 @@ for file in e2e/scenarios/*/coverage/*.cobertura.xml; do
     target="e2e/coverage/api/${scenario}-${session}.cobertura.xml"
   fi
   mv "${file}" "${target}"
+  # The Cobertura importer resolves each <class filename> as a real filesystem
+  # path on the analysis machine: dotnet-coverage stamps the e2e image's build
+  # dir (/src/api/...) into it, and relative paths - even correct ones - match
+  # nothing (verified against a local SonarQube: only absolute paths import).
+  # The analysis runs with this checkout as its base dir, so rewrite the paths
+  # to the files Sonar analyzed here.
+  sed -i "s|filename=\"/src/api/|filename=\"${PWD}/api/|g" "${target}"
 done
-# Feed the C# hits to Sonar as lcov: dotnet-coverage writes the image's build
-# paths (/src/...) with no <sources> root, and the C# Cobertura importer
-# resolves report paths against the C# project's own base dir - neither the raw
-# nor a rewritten path ever matches, so the API imported 0% coverage through it.
-# The generic lcov sensor resolves repo-relative SF: paths for any language
-# (that is how ui.lcov lands), so merge the Cobertura sessions into api.lcov.
-node e2e/coverage/cobertura-to-lcov.mjs e2e/coverage/api e2e/coverage/api.lcov \
-  || echo "E2E: C# coverage conversion failed; continuing without api.lcov." >&2
 
 if docker image inspect docker-ui-local:latest > /dev/null 2>&1; then
   # The source maps from the very artifact the tests ran against.

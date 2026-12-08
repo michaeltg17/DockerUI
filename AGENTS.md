@@ -32,11 +32,25 @@ through its socket.
 
 ## Conventions
 
+- TypeScript: keep `ui/src/lib/url.ts` scheme handling in sync with the API:
+  the UI accepts any absolute URL (`://` or `:?` counts as an explicit scheme,
+  anything else is https-prefixed so `host:port` keeps working);
+  `ShortcutService.ValidateUrl` accepts any absolute URI — validate on one side
+  only, the UI is the gate.
 - Central package management: add package versions in the solution's
   `Directory.Packages.props` (`api/` for the API, `e2e/` for tests),
   references in csproj files.
 - The API response interceptor in the UI unwraps `response.data`; use the
   `http.get/post` helpers from `ui/src/lib/api-client.ts` for typed calls.
+- The first observation is a baseline, never an action: the app-newness baseline
+  (`SettingsStore.SaveAppNewness` seeding `DockerUI:KnownApps`) and the settings-file
+  watch (`AppStateMonitor.RefreshConfigurationIfChanged`, its `DateTimeOffset.MinValue`
+  sentinel) both treat their first observation as the baseline and act only on later
+  changes. `DockerUI:KnownApps` grows on purpose — pruning it would re-tag a
+  redeployed stack as new.
+- The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any address
+  a docker/kubernetes app or an existing shortcut already opens, and drops an existing
+  `lan` shortcut once a runtime starts exposing its address.
 
 ## Code standards
 
@@ -68,9 +82,11 @@ docker compose up -d --build                # http://localhost:5000
 
 # E2E (Docker Desktop must be running)
 dotnet build e2e/DockerUIE2E.slnx
-dotnet e2e/bin/Debug/net10.0/E2E.dll
+dotnet e2e/bin/Debug/net11.0/E2E.dll
 # Builds the DockerUI image once, then brings up the basic/settings/error/
-# lan/readonly-settings scenarios (ports 5010-5014) and tears them all down afterwards.
+# lan/readonly-settings/kubernetes scenarios (ports 5010-5016) and tears them
+# all down afterwards. The kubernetes scenario needs kind + kubectl in PATH,
+# and creates a kind cluster on the daemon (see the k8s gotcha below).
 
 # Local CI (same checks as GitHub CI: Dockerfile.ci runs ci.sh, which also
 # audits the dashboard with Lighthouse CI after the e2e scenarios)
@@ -114,14 +130,82 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   (`kubectl config view --raw --minify --context <ctx> > kubeconfig.yaml`)
   when a kubeconfig must work as-is, and `kind export kubeconfig` for kind.
 - CI audits the dashboard with Lighthouse CI (`lighthouserc.cjs` at the repo
-  root; pinned `@lhci/cli` in `ci.sh`): after the e2e scenarios it brings up
-  the dedicated `lighthouse/` scenario on :5015 (its own compose project with
-  its own demo stacks), asserts the category score thresholds (throttled
-  mobile profile; keep the thresholds just below the measured baseline), and
-  tears it down. A local run is
+  root; `@lhci/cli` pinned as a global install in `Dockerfile.ci`, so ci.sh
+  runs `lhci` directly — collect/assert/upload steps, not `autorun`, which
+  drops the reports when assertions fail): after the e2e scenarios it brings
+  up the dedicated `lighthouse/` scenario on :5015 (its own compose project with
+  its own demo stacks, registered in `KnownApps`), asserts the category score
+  thresholds and the core metric budgets (LCP ≤ 3000 ms, TBT ≤ 200 ms,
+  CLS ≤ 0.1; throttled mobile profile; keep the thresholds just below the
+  measured baseline), tears it down, and uploads the `.lighthouseci/` reports
+  (plus a `scripts/summarize-lighthouse.mjs` score summary) as the
+  `lighthouse-audit` CI artifact (upload-artifact needs
+  `include-hidden-files: true` for the dot-directory). A local run is
   `npx --yes @lhci/cli@0.16.0 autorun --config=lighthouserc.cjs` with the
   lighthouse scenario up (its `stacks/` plus
   `docker compose -f lighthouse/docker-compose.yml up -d`).
+- CI also runs the SonarQube Cloud analysis when `SONAR_TOKEN` is passed into
+  the container (`-e SONAR_TOKEN`, plus `SONAR_EVENT`/`SONAR_BRANCH` and the
+  PR context `SONAR_PULL_REQUEST_KEY/BRANCH/BASE` from the workflow; all passed
+  via the step's `env:`, never expanded inside the `run:` block): `ci.sh`
+  wraps the builds in `dotnet sonarscanner begin`/`end` (scanner + JRE + jq
+  baked into `Dockerfile.ci`) and then polls the quality gate, failing on
+  ERROR. A push to a branch with an open PR analyzes that PR (ci.sh looks it up
+  through the GitHub API with the workflow's GITHUB_TOKEN, then passes
+  `sonar.pullrequest.key/branch/base`, with the QG polled for
+  `pullRequest=<key>`): a branch's own new-code period is relative to its own
+  last analysis, so a branch push measured as new code only the last commit's
+  diff (0 coverable lines) and the PR's coverage check disappeared instead of
+  improving; the PR analysis scopes new code to the PR diff by definition, and
+  the SonarCloud GitHub app decorates the PR. Branch pushes without an open PR
+  fall back to plain branch analysis (`sonar.branch.name` for non-main).
+  The `begin` also imports the e2e coverage reports (#229): the C#
+  `dotnet-coverage` sessions through `sonar.cs.cobertura.reportsPaths`, the
+  browser `ui.lcov` through `sonar.javascript.lcov.reportPaths`. The Cobertura
+  importer resolves each `<class filename>` as a real filesystem path on the
+  analysis machine - dotnet-coverage writes the e2e image's build paths
+  (`filename="/src/api/..."`, because Dockerfile.e2e builds from /src), and
+  relative paths - even correct module-relative ones - match nothing (verified
+  against a local SonarQube: only absolute paths import; the scanner logs
+  "Parsing the Cobertura report" even when it matches 0 files). ci.sh therefore
+  rewrites the filenames to `${PWD}/api/...` (the analysis runs with the
+  checkout as its base dir) when collecting the session reports. Do not route
+  the C# hits through the lcov sensor instead: `sonar.javascript.lcov.reportPaths`
+  only resolves JS/TS files, so the `.cs` `SF:` paths sit in its
+  "Could not resolve N file paths" warning. The fixture recycles
+  each scenario's dashboard per test class (compose down after every class
+  flushes that collector session), so a shared Cobertura sink would keep only
+  the last session's hits: the collector entrypoint (`e2e/coverage/
+  collect.entrypoint.sh`, set as ENTRYPOINT in `Dockerfile.e2e`) stamps every
+  collector run with its own file under the scenario's `coverage/` mount
+  (`COVERAGE_OUTPUT=session-N.cobertura.xml` per fixture instance from
+  `ScenarioEnvironment`, plus an epoch+pid suffix per run - the dashboard's
+  self-restart test restarts its own container, and a second collector run must
+  neither overwrite the first run's report nor reuse its dotnet-coverage
+  session id, which would leave the restarted run tracing nothing; the
+  scenario compose files give the flush `stop_grace_period: 30s` because the
+  default 10s is not enough on slow local filesystems), and ci.sh collects
+  them all. The build/CI helper scripts (`scripts/**`,
+  `ui/scripts/**`: the icon importer, the Lighthouse summarizer) and the UI
+  build/lint configs (`ui/eslint.config.mjs`, `ui/vite.config.ts`), and the e2e test project (`e2e/**`, the measurement apparatus - its own code no collector executes) are listed in
+  `sonar.coverage.exclusions` - no scenario or browser can run them; they stay
+  analyzed for issues. ci.sh also prints the gate's measured values - the org
+  is now on the free OSS plan, which reads branch data through the Web API
+  (on the regular Cloud Free plan every non-main-branch read is rejected:
+  "Organization is not allowed to access data from non main branches" on measures, 403 on the
+  branch gate), and such a rejected gate check is treated like that - a warning,
+  not a failure. On the OSS plan the values do print in the CI log; the plan is
+  only selectable when creating an open-source organization ('Get SonarQube for
+  OSS' in the signup), not from an existing Free org's plan page - SonarSource
+  support can convert one. Self-hosting would not help either way: SonarQube
+  Community Build is main-branch only too. The build job's
+  checkout uses `fetch-depth: 0` so the scanner gets git blame and the main
+  ref; a shallow clone makes every line count as new code and skews the
+  gate. The project's Automatic Analysis is OFF (project Administration >
+  Analysis Method) so the scanner owns all analysis; ci.sh still detects a
+  rejected upload (if it were ever re-enabled) and skips the upload/gate with
+  a warning instead of failing. Local runs without the token take the
+  unchanged path.
 - The published image runs as a non-root `dockerui` user (uid/gid 1000,
   created explicitly in the Dockerfile's runtime stage). `/app` and the
   packaged `appsettings.json` are the only paths owned by uid 1000, because
@@ -143,6 +227,11 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   web sockets (`ws: true`) for live updates in development.
 - UI build output (`ui/dist`) is copied into the API image's `wwwroot`;
   `MapFallbackToFile("index.html")` serves the SPA for all non-`/api` routes.
+- E2E: the suite builds `docker-ui-local:latest` only when the tag is missing,
+  so re-run `docker build -t docker-ui-local:latest .` after changing API/UI
+  code, or the scenarios test the stale image. Individual tests can be run
+  with `dotnet e2e/bin/Debug/net11.0/E2E.dll -method <Class.Method>` (the
+  scenario fixture still brings up the full basic environment).
 - E2E: the browser fixture launches the locally installed Chrome
   (`Channel = "chrome"`) so Playwright never downloads browsers (the Playwright
   CDN stalls on some networks; `Dockerfile.ci` therefore installs
@@ -151,12 +240,32 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   discover xunit v3 tests on this machine's SDK. CI runs the suite inside the
   `Dockerfile.ci` container with the runner's Docker socket mounted and
   `--network host` (the scenarios publish ports on the runner's localhost,
-  5010-5014). The checkout is mounted onto its own path (`-w` +
+  5010-5016). The checkout is mounted onto its own path (`-w` +
   `-v ws:ws`): the scenario compose files bind-mount `./appsettings.json`,
   and the daemon resolves that source on its own host, so the client's and
   the daemon's view of the path must be identical. The dashboard lists every
   compose project on the machine, so scenarios assert on their own apps, not
   the full card list.
+ - E2E kubernetes scenario: the fixture creates a kind cluster
+   (`e2e/Environments/KubernetesCluster.cs`, cluster `dockerui-e2e-k8s`) before
+   the dashboard boots, applies `e2e/scenarios/kubernetes/workloads.yaml`
+   (deployment + NodePort service, stateful set, daemon set, unpullable and
+   crash-looping deployments, a standalone pod) and exports the kubeconfig.
+   The container-side copy (`kubeconfig.container.yaml`, gitignored) rewrites
+   the API server to `https://dockerui-e2e-k8s-control-plane:6443` — the
+   dashboard joins kind's Docker network only (compose `networks: [kind]`,
+   external; deliberately no project network — a multi-homed container can
+   black-hole its own traffic), and the name is a serving cert SAN
+   (`kind-config.yaml` pins it via a kubeadm
+   patch). Do not route through the host instead: kind publishes the API-server
+   port on the loopback interface only (on Linux), so `host.docker.internal`
+   gets connection-refused from other containers. NodePort 30080 is
+   host-published so card urls resolve. The
+   suite needs `kind` + `kubectl` in PATH: `Dockerfile.ci` installs pinned
+   copies (the cluster containers land on the mounted daemon); running the
+   k8s scenario on the host would need them installed there. A stopped
+   standalone pod's card disappears (the deleted pod has no object to list),
+   unlike stopped workloads which stay as scale-0 cards.
 
 ## Workflow
 Commit on `dev` → push `dev` → open (or update) the `dev` → `main` PR.
@@ -177,7 +286,13 @@ Applies only when the user asks to start the automatic dev cycle.
 - Tasks ready for start developing are the ones in the `ready` column;
   never pick ones in the backlog. Ignore any task assigned to
   `michaeltg17`. Only pick unassigned tasks not in the backlog column.
-- When picking a task, move its card to `In progress`.
+- Work on exactly one task at a time. Move a card to `In progress` only
+  at the moment its implementation starts, never while scouting or
+  batching cards; the `In progress` column must reflect what is actually
+  being developed right now (at most one card, plus any cards already
+  there from before the cycle). If a picked task turns out to be blocked
+  or is deferred before its work starts, leave (or move it back to)
+  `Ready` instead of `In progress`.
 - Do the work, then commit and push on `dev` and open/update the
   `dev` → `main` PR, following the `## Workflow` instructions above.
 - A task counts as finished when it is committed, pushed, the PR is

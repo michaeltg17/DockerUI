@@ -194,7 +194,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   (on the regular Cloud Free plan every non-main-branch read is rejected:
   "Organization is not allowed to access data from non main branches" on measures, 403 on the
   branch gate), and such a rejected gate check is treated like that - a warning,
-  not a failure. On the OSS plan the values do print in the CI log; the plan is
+  not a failure. A gate that answers `NONE` with an empty `conditions` array is the other non-verdict: a scope's *first* analysis has no new-code baseline in front of it, so every new-code condition (the whole Sonar way gate) is unmeasurable and the API lists none; that analysis becomes the baseline, so the next one is gated normally and CI warns instead of failing (the first push to `main` read exactly this way - SonarCloud's main branch for this project is named `master`, reached only because ci.sh omits `sonar.branch.name` for `main`). On the OSS plan the values do print in the CI log; the plan is
   only selectable when creating an open-source organization ('Get SonarQube for
   OSS' in the signup), not from an existing Free org's plan page - SonarSource
   support can convert one. Self-hosting would not help either way: SonarQube

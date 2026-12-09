@@ -272,11 +272,15 @@ if sonar_enabled; then
     # all). Wait until this upload shows up in the analysis history before
     # reading any verdict.
     echo "SonarQube Cloud: waiting for the analysis to be processed."
+    analysis_recorded=0
+    analyses_total=0
     for _ in $(seq 1 30); do   # up to ~5 min
       analyses_json="$(curl -s -H "Authorization: Bearer ${SONAR_TOKEN}" "${analyses_url}" || true)"
       latest_date="$(jq -r '.analyses[0].date // empty' <<<"${analyses_json}" 2>/dev/null || true)"
       latest_epoch="$(date -d "${latest_date}" +%s 2>/dev/null || echo 0)"
       if [[ "${latest_epoch}" -gt "${upload_started_epoch}" ]]; then
+        analysis_recorded=1
+        analyses_total="$(jq -r '.paging.total // 0' <<<"${analyses_json}" 2>/dev/null || echo 0)"
         break
       fi
       sleep 10
@@ -285,6 +289,7 @@ if sonar_enabled; then
     echo "SonarQube Cloud: waiting for the quality gate."
     gate_status=
     gate_forbidden=0
+    gate_conditions=-1
     for _ in $(seq 1 36); do   # up to ~6 min
       # A transient or rejected api response must not kill the pipeline: any failed
       # or unparsable response reads as undecided and is retried; the reason is
@@ -303,6 +308,9 @@ if sonar_enabled; then
       fi
 
       gate_status=$(jq -r '.projectStatus.status // "UNAVAILABLE"' <<<"${gate_json}" 2>/dev/null || echo UNAVAILABLE)
+      # The last response's condition count decides an undecided gate below, so
+      # every poll overwrites it.
+      gate_conditions=$(jq -r '(.projectStatus.conditions // []) | length' <<<"${gate_json}" 2>/dev/null || echo -1)
       case "${gate_status}" in
         OK)
           echo "Quality gate: OK"
@@ -338,6 +346,14 @@ if sonar_enabled; then
       # be read from CI - push runs of such branches warn instead of failing.
       if [[ "${gate_forbidden}" -eq 1 && "${SONAR_EVENT}" == "push" && "${SONAR_BRANCH}" != "main" ]]; then
         echo "Quality gate: not readable through the api for branch ${SONAR_BRANCH} on this plan; see the branch's New Code page in SonarQube." >&2
+      elif [[ "${gate_status}" == "NONE" && "${gate_conditions}" == "0" && "${analysis_recorded}" -eq 1 ]]; then
+        # The gate's verdict is built from its conditions; when the api returns
+        # none at all, there is nothing to measure. That is the state of a
+        # scope's first analysis: the new-code period has no baseline before it,
+        # so every new-code condition (the whole Sonar way gate) is unmeasurable,
+        # and the analysis itself becomes that baseline. An unevaluable gate is
+        # not a failed one: the next analysis of this scope is gated as usual.
+        echo "Quality gate: no conditions to evaluate for this analysis - it is the scope's first (analyses so far: ${analyses_total}), so no new-code baseline exists to measure against. This analysis is that baseline; the next one gets a gate verdict. See the project's New Code page in SonarQube." >&2
       else
         echo "Quality gate: still ${gate_status:-unknown} after the wait window" >&2
         exit 1

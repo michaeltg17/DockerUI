@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "skills": [
-    "https://raw.githubusercontent.com/michaeltg17/opencode-skills/v2/skills/github-projects/"
+    "https://raw.githubusercontent.com/michaeltg17/opencode-skills/v3/skills/github-projects/"
   ]
 }

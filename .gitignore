@@ -430,3 +430,7 @@ e2e/scenarios/kubernetes/kubeconfig*.yaml
 # Local operator settings (see appsettings.example.json)
 /appsettings.json
 /opencode.json
+
+# The MCP client wiring is per-machine (which skill catalog to opt into, server paths, LAN
+# addresses). What this repo used is recoverable from the file's history: git log -- opencode.jsonc
+/opencode.jsonc

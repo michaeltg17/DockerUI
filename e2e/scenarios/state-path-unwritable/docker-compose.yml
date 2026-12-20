@@ -1,0 +1,15 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-state-path-unwritable
+    ports:
+      - "5026:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Writable on purpose: the settings probe would otherwise shadow the failure this
+      # scenario is about - a state directory the dashboard's user cannot write into.
+      - ./appsettings.json:/app/appsettings.json
+    # The non-root dashboard reaches the socket through group access; ci.sh
+    # exports the socket's gid (0/root covers Docker Desktop's root:root).
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

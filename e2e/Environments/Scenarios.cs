@@ -215,6 +215,45 @@ public static class Scenarios
     };
 
     /// <summary>
+    /// A deployment that names its state directory: 'DataPath' points at a volume the image
+    /// pre-creates, so the session key ring and the app state live there instead of next to the
+    /// application. The volume is the point - it is what survives a recreate.
+    /// </summary>
+    public static readonly Scenario StatePath = new()
+    {
+        Name = "state-path",
+        BaseUrl = new Uri("http://localhost:5025"),
+        Dashboard = "scenarios/state-path",
+    };
+
+    /// <summary>
+    /// The same setting naming a directory the dashboard's user cannot write into - a volume that
+    /// was never chowned, a path that does not exist and cannot be created. The state files are
+    /// what the dashboard's continuity is made of, so an unwritable one is a boot error naming the
+    /// path, not a session that quietly stops lasting.
+    /// </summary>
+    public static readonly Scenario StatePathUnwritable = new()
+    {
+        Name = "state-path-unwritable",
+        BaseUrl = new Uri("http://localhost:5026"),
+        Dashboard = "scenarios/state-path-unwritable",
+        ExpectReady = false,
+    };
+
+    /// <summary>
+    /// The state directory configured twice - in the settings file and as an environment variable -
+    /// with two different values. Which one wins is a detail of the configuration system, and a
+    /// mount that satisfies it is invisible in the file, so the boot refuses the pair.
+    /// </summary>
+    public static readonly Scenario StatePathConflict = new()
+    {
+        Name = "state-path-conflict",
+        BaseUrl = new Uri("http://localhost:5027"),
+        Dashboard = "scenarios/state-path-conflict",
+        ExpectReady = false,
+    };
+
+    /// <summary>
     /// The Kubernetes runtime: a kind cluster with demo workloads (deployment with a
     /// NodePort service, stateful set, daemon set, an unstartable deployment and a
     /// standalone pod), watched through the kubeconfig exported by the fixture.
@@ -229,5 +268,10 @@ public static class Scenarios
     };
 
     public static IReadOnlyList<Scenario> All { get; } =
-        [Basic, Settings, Error, Lan, ReadOnlySettings, LegacyCardNames, BrokenCardSettings, AuthPasswordFile, AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential, AuthWeakHash, AuthRateLimited, Kubernetes];
+        [
+            Basic, Settings, Error, Lan, ReadOnlySettings, LegacyCardNames, BrokenCardSettings,
+            StatePath, StatePathUnwritable, StatePathConflict,
+            AuthPasswordFile, AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential,
+            AuthWeakHash, AuthRateLimited, Kubernetes,
+        ];
 }

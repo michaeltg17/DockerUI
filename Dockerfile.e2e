@@ -62,22 +62,27 @@ COPY --from=coverage-tool /opt/dotnet-coverage /opt/dotnet-coverage
 # 'ubuntu' account, which is dropped first (guarded for base images that do not ship
 # it); dockerui is then created fresh, so it inherits no supplementary groups and the
 # build does not depend on a user the base image happens to ship.
-# Only /app and the packaged appsettings.json are handed to the user: settings saves
-# write a .tmp sibling next to the file (needs the directory writable) and copy it
-# over the original in place (needs the file writable); a bind-mounted
-# appsettings.json must be owned by uid 1000 on the host, everything else stays
-# root-owned. The daemon socket is mounted read-only and its owning group depends on
-# the host (root:root on Docker Desktop, root:docker on Linux hosts), so its gid is
-# granted per deployment through the compose files' group_add
-# ("${SOCKET_GROUP_GID:-0}") instead of baking gids into the image.
+# Only /app, the packaged appsettings.json and the state directory are handed to the user:
+# a settings save writes its temporary file in the state directory and copies the bytes over
+# the settings file in place (needs that file writable, not the directory holding it), so a
+# read-only settings mount stays a possible deployment; a bind-mounted appsettings.json must
+# be owned by uid 1000 on the host, everything else stays root-owned. The daemon socket is
+# mounted read-only and its owning group depends on the host (root:root on Docker Desktop,
+# root:docker on Linux hosts), so its gid is granted per deployment through the compose files'
+# group_add ("${SOCKET_GROUP_GID:-0}") instead of baking gids into the image.
+# /var/lib/dockerui is the directory a deployment points 'DockerUI:DataPath' at - where the
+# session key ring and the app state live - and creating it here is load-bearing rather than
+# tidy: a named volume mounted at a path the image never created comes up root-owned, so uid
+# 1000 could write nothing into it, and the state-path scenario asserts that directory is the
+# one the dashboard writes into.
 # /app/coverage (the Cobertura sink the scenario compose files bind-mount) is created
 # here so it exists even when a run skips the mount.
 RUN if getent passwd 1000 >/dev/null; then userdel -r "$(getent passwd 1000 | cut -d: -f1)"; fi \
     && if getent group 1000 >/dev/null; then groupdel "$(getent group 1000 | cut -d: -f1)"; fi \
     && groupadd --gid 1000 dockerui \
     && useradd --uid 1000 --gid dockerui --create-home --shell /usr/sbin/nologin dockerui \
-    && mkdir -p /app/coverage \
-    && chown dockerui:dockerui /app /app/appsettings.json /app/coverage
+    && mkdir -p /app/coverage /var/lib/dockerui \
+    && chown dockerui:dockerui /app /app/appsettings.json /app/coverage /var/lib/dockerui
 USER dockerui
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

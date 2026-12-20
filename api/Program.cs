@@ -62,9 +62,17 @@ internal static class Program
 
         builder.Services.AddSettingsDependencies();
 
+        //The directory this deployment keeps its own files in - the session key ring and the app
+        //state - chosen once here from 'DockerUI:DataPath' and registered, so every writer agrees
+        //on it. A state directory that cannot be written fails the boot naming the path, like the
+        //settings file and the credential file do.
+        var stateLocation = AppStateLocation.Resolve(builder.Configuration, builder.Environment.ContentRootPath);
+        builder.Services.AddSingleton(stateLocation);
+
         //Fail the boot, not the first save: an unwritable settings mount is a
         //deployment error the operator must fix, and the raw exception lands in the
-        //container log where the e2e suite can see it.
+        //container log where the e2e suite can see it. The scratch directory a save
+        //writes into is the state directory, already proven above.
         AppSettingsStore.EnsureWritable(builder.Environment.ContentRootPath);
 
         builder.Services
@@ -73,9 +81,7 @@ internal static class Program
             .AddLanDependencies()
             .AddAuthDependencies(
                 builder.Configuration.GetSection(DockerUISettings.Section).GetSection(nameof(DockerUISettings.Auth)),
-                //The directory the dashboard may write to. The state-path card re-points this at
-                //'DataPath' (default: the same directory), and the session key moves with it.
-                builder.Environment.ContentRootPath);
+                stateLocation.DirectoryName);
 
         builder.Services.AddSignalR();
 
@@ -351,7 +357,7 @@ internal static class Program
         //Built before anything can ask for a session cookie: the data-protection key ring is created
         //on the first sign-in, and a state directory that will not take it should fail the boot with
         //the path named, like the settings file and the credential file do.
-        DataProtectionConfigurator.EnsureKeyRingDirectory(app.Environment.ContentRootPath);
+        DataProtectionConfigurator.EnsureKeyRingDirectory(app.Services.GetRequiredService<AppStateLocation>().DirectoryName);
 
         //Built here, eagerly, like the Docker client is built in AddRuntimeDependencies: a dashboard
         //that asks for a password but cannot read the credential file is a deployment error, and it

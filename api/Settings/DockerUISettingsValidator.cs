@@ -1,4 +1,5 @@
 using Api.Domain;
+using Microsoft.Extensions.Configuration.EnvironmentVariables;
 using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
@@ -58,6 +59,20 @@ namespace Api.Settings
                 !Uri.TryCreate(settings.BaseUrl, UriKind.Absolute, out _))
             {
                 validationErrors.Add($"The '{nameof(DockerUISettings.BaseUrl)}' setting must be an absolute URL, e.g. 'http://192.168.1.46:5000'");
+            }
+
+            // 'DataPath' decides which mount the session keys and the app state are written to, so
+            // it is the settings file's key or nothing - the same rule 'BaseUrl' follows. A second
+            // copy in the environment resolves to whichever provider the configuration system
+            // consults last, and a person reading the file cannot see which one that was; a mount
+            // that satisfies it is also invisible in the file, so the two halves have to be
+            // reviewed together.
+            if (IsSetInFile(nameof(DockerUISettings.DataPath)) && IsSetInEnvironment(nameof(DockerUISettings.DataPath)))
+            {
+                validationErrors.Add(
+                    $"The '{nameof(DockerUISettings.DataPath)}' setting is set in the settings file and as an environment " +
+                    $"variable ('{DockerUISettings.Section}__{nameof(DockerUISettings.DataPath)}'). Keep one: it names the " +
+                    "directory the session keys and the app state are written to, and two values resolve in an order nobody chose.");
             }
 
             if (settings.Lan is { } lan)
@@ -233,6 +248,23 @@ namespace Api.Settings
                 .Select(child => child.Key);
 
         static bool IsListIndex(string key) => key.Length > 0 && key.All(char.IsAsciiDigit);
+
+        /// <summary>
+        /// Whether a settings-file provider (the JSON file, and only that) supplies this setting.
+        /// The bound value cannot tell: it is what the providers merge into. Chained providers are
+        /// deliberately not followed - the host's configuration is chained in and holds the same
+        /// sources again, which would report every setting as set twice.
+        /// </summary>
+        bool IsSetInFile(string setting) =>
+            configuration is IConfigurationRoot root &&
+            root.Providers.OfType<FileConfigurationProvider>().Any(provider => provider.TryGet(Setting(setting), out _));
+
+        /// <summary>Whether the environment supplies this setting (the 'DockerUI__…' form).</summary>
+        bool IsSetInEnvironment(string setting) =>
+            configuration is IConfigurationRoot root &&
+            root.Providers.OfType<EnvironmentVariablesConfigurationProvider>().Any(provider => provider.TryGet(Setting(setting), out _));
+
+        static string Setting(string setting) => string.Join(':', DockerUISettings.Section, setting);
 
         /// <summary>
         /// The message for a per-card section written as a map keyed by card name. Naming the names

@@ -137,12 +137,15 @@ docker compose up -d --build                # http://localhost:5000
 dotnet build e2e/DockerUIE2E.slnx
 dotnet e2e/bin/Debug/net11.0/E2E.dll
 # Builds the DockerUI image once, then brings up the basic/settings/error/
-# lan/readonly-settings/kubernetes scenarios and the auth scenarios
-# (auth-password-file/-hash-file/-open-with-credential/-without-credential/-weak-hash/-rate-limited,
-# ports 5010-5022) and tears them all down afterwards. The kubernetes scenario
-# needs kind + kubectl in PATH, and creates a kind cluster on the daemon (see the
-# k8s gotcha below). The auth boot-failure scenarios never become ready - their
-# fixtures assert the dashboard refuses to start and say why.
+# lan/readonly-settings/kubernetes scenarios, the auth scenarios
+# (auth-password-file/-hash-file/-open-with-credential/-without-credential/-weak-hash/-rate-limited),
+# the settings-file-refusal scenarios (legacy-card-names, broken-card-settings) and
+# the state-directory scenarios (state-path, state-path-unwritable,
+# state-path-conflict), ports 5010-5027, and tears them all down afterwards (the
+# three indexers add 9117/8191/8192). The kubernetes scenario needs kind + kubectl
+# in PATH, and creates a kind cluster on the daemon (see the k8s gotcha below). The
+# scenarios whose name says 'unwritable', 'conflict', 'broken' or 'legacy' never
+# become ready - their fixtures assert the dashboard refuses to start and say why.
 
 # Local CI (same checks as GitHub CI: Dockerfile.ci runs ci.sh, which also
 # audits the dashboard with Lighthouse CI after the e2e scenarios)
@@ -263,11 +266,16 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   a warning instead of failing. Local runs without the token take the
   unchanged path.
 - The published image runs as a non-root `dockerui` user (uid/gid 1000,
-  created explicitly in the Dockerfile's runtime stage). `/app` and the
-  packaged `appsettings.json` are the only paths owned by uid 1000, because
-  settings saves write a `.tmp` sibling in `/app` and rewrite the file in
-  place, and a host-mounted `appsettings.json` must be owned by uid 1000
-  for in-place saves to work. e2e relies on `ci.sh` chown'ing the scenario
+  created explicitly in the Dockerfile's runtime stage). `/app`, the packaged
+  `appsettings.json` and `/var/lib/dockerui` (the default `DataPath` - the session
+  key ring, the fingerprint key and the state) are the paths owned by uid 1000.
+  Creating that last one in the image is load-bearing: a named volume mounted at a
+  path the image never had comes up root-owned, uid 1000 can write nothing in it,
+  and an unwritable state directory is a boot error naming the path. Settings saves
+  write their `.tmp` in the state directory and rewrite the settings file in place,
+  so a read-only settings *directory* is not what a save needs - only the file
+  itself - and a host-mounted `appsettings.json` must be owned by uid 1000 for
+  in-place saves to work. e2e relies on `ci.sh` chown'ing the scenario
   `appsettings.json` files to 1000:1000 before the scenarios start (the CI
   runner's checkout is owned by uid 1001). The image grants no socket
   groups of its own: the compose files pass the daemon socket's gid to the

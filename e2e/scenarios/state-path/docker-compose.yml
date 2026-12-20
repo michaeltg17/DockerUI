@@ -1,0 +1,28 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-state-path
+    ports:
+      - "5025:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./appsettings.json:/app/appsettings.json
+      # The state directory the settings file names, as an empty named volume - what a
+      # deployment does. It is usable only because the image creates /var/lib/dockerui and
+      # hands it to uid 1000: a volume mounted at a path the image never created comes up
+      # root-owned, and this boot would then fail with the state directory named.
+      - state-path-data:/var/lib/dockerui
+      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # coverage.cobertura.xml here when the container stops; ci.sh collects it.
+      - ./coverage:/app/coverage
+    environment:
+      # The e2e fixture passes a unique COVERAGE_OUTPUT per container (see the other
+      # scenario compose files).
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
+    # The non-root dashboard reaches the socket through group access; ci.sh
+    # exports the socket's gid (0/root covers Docker Desktop's root:root).
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"
+
+volumes:
+  state-path-data:

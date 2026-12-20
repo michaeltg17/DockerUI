@@ -137,6 +137,38 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         return logs.StandardOutput + logs.StandardError;
     }
 
+    /// <summary>
+    /// Reads a file from inside the running dashboard container, or <c>null</c> when it is not
+    /// there. The files the dashboard writes itself - the app state, the session key ring - live
+    /// in its state directory, which is inside the container (or in a volume), so asking the
+    /// container is the only way to see whether a write happened where it was told to.
+    /// </summary>
+    public async Task<string?> ReadDashboardFileAsync(string containerPath, CancellationToken cancellationToken = default)
+    {
+        var result = await DockerCli.RunAsync(
+            Scenario.DashboardDirectory,
+            ["compose", "exec", "-T", DashboardService, "cat", containerPath],
+            cancellationToken);
+
+        return result.Succeeded ? result.StandardOutput : null;
+    }
+
+    /// <summary>
+    /// Lists a directory inside the running dashboard container, one entry per line, or
+    /// <c>null</c> when the directory does not exist.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> ListDashboardDirectoryAsync(string containerPath, CancellationToken cancellationToken = default)
+    {
+        var result = await DockerCli.RunAsync(
+            Scenario.DashboardDirectory,
+            ["compose", "exec", "-T", DashboardService, "ls", "-1", containerPath],
+            cancellationToken);
+
+        return result.Succeeded
+            ? result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : null;
+    }
+
     /// <summary>The Cobertura sink this instance's dashboard container writes on stop.</summary>
     string CoverageOutput { get; } = $"session-{CoverageSessions.AddOrUpdate(Scenario.Name, 1, static (_, n) => n + 1)}.cobertura.xml";
 

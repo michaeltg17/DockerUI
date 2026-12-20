@@ -49,6 +49,20 @@ namespace Api.Settings
         public string? BaseUrl { get; set; }
 
         /// <summary>
+        /// The directory the dashboard writes its own files to: the session key ring and the
+        /// app-state file. Unset, that is the directory the application runs from — the
+        /// behaviour every version so far has had, so no existing deployment has to change.
+        /// A relative value is taken relative to that directory. Set it to a path the
+        /// deployment mounts (a volume, host path or PVC), and the state outlives the
+        /// container; the image pre-creates the conventional one (<c>/var/lib/dockerui</c>) so
+        /// an empty volume mounted there is owned by the dashboard's user instead of root.
+        /// Read at boot only: changing it means restarting the container. It is the settings
+        /// file's key or nothing — setting it there and also as <c>DockerUI__DataPath</c>
+        /// fails the boot rather than letting the two resolve in some order nobody chose.
+        /// </summary>
+        public string? DataPath { get; set; }
+
+        /// <summary>
         /// Whether 500 responses include the exception's details (its message and type)
         /// instead of a generic message. Defaults to true; set it to false to keep
         /// internal details out of non-development responses.

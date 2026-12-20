@@ -56,6 +56,30 @@ public sealed class BrokenCardSettingsEnvironment : ScenarioEnvironment
     }
 }
 
+/// <summary>The <see cref="ScenarioEnvironment"/> for a deployment that names its own state directory.</summary>
+public sealed class StatePathEnvironment : ScenarioEnvironment
+{
+    public StatePathEnvironment() : base(Scenarios.StatePath)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for an unwritable state directory (boot failure).</summary>
+public sealed class StatePathUnwritableEnvironment : ScenarioEnvironment
+{
+    public StatePathUnwritableEnvironment() : base(Scenarios.StatePathUnwritable)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for a state directory set in the file and the environment (boot failure).</summary>
+public sealed class StatePathConflictEnvironment : ScenarioEnvironment
+{
+    public StatePathConflictEnvironment() : base(Scenarios.StatePathConflict)
+    {
+    }
+}
+
 /// <summary>The <see cref="ScenarioEnvironment"/> for the kubernetes scenario (kind cluster backend).</summary>
 public sealed class KubernetesEnvironment : ScenarioEnvironment
 {

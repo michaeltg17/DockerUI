@@ -298,12 +298,16 @@ namespace Api.Features.Lan
             (File.Exists("/proc/1/cgroup") &&
                 File.ReadAllText("/proc/1/cgroup").Contains("docker", StringComparison.OrdinalIgnoreCase));
 
+#pragma warning disable S5332 // The scheme follows the port that answered, and 443 does become https. A private
+// address answering on some other port has no verifiable certificate, and a scan that assumed https would report
+// an endpoint it could not reach: the point of this method is to name the url that is actually open.
         static string BuildUrl(IPAddress host, int port) => port switch
         {
             DefaultHttpPort => $"http://{host}",
             DefaultHttpsPort => $"https://{host}",
             _ => $"http://{host}:{port}",
         };
+#pragma warning restore S5332
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve the LAN subnet '{Subnet}': {Message}.")]
         private static partial void LogUnresolvableSubnet(ILogger logger, string? subnet, string message);

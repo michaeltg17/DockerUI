@@ -19,7 +19,7 @@ fi
 fail=0
 
 check() { # check <name> <expected> <actual>
-  if [ "$2" = "$3" ]; then
+  if [[ "$2" = "$3" ]]; then
     echo "ok   $1"
   else
     echo "FAIL $1"
@@ -60,9 +60,9 @@ gate() { # gate <check-runs json>
       elif ($b | all(. == "success")) then "success"
       else ($b | map(select(. != "success")) | first) end' <<<"$checks")
   failed=$(jq -r '[.[] | select(.conclusion == "failure") | .name] | unique | join(", ")' <<<"$checks")
-  if [ -z "$build" ]; then echo "refuse:no-ci"; return; fi
-  if [ "$build" != "success" ]; then echo "refuse:build=$build"; return; fi
-  if [ -n "$failed" ]; then echo "refuse:failed=$failed"; return; fi
+  if [[ -z "$build" ]]; then echo "refuse:no-ci"; return; fi
+  if [[ "$build" != "success" ]]; then echo "refuse:build=$build"; return; fi
+  if [[ -n "$failed" ]]; then echo "refuse:failed=$failed"; return; fi
   echo allow
 }
 

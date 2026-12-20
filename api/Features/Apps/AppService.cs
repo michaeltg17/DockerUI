@@ -28,13 +28,13 @@ namespace Api.Features.Apps
         public async Task<IReadOnlyList<AppDto>> GetAppsAsync(CancellationToken cancellationToken = default)
         {
             var settings = settingsStore.Current;
-            var selfApp = await runtime.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
+            var selfKey = await runtime.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
             var (visible, hidden) = await runtime.BuildAppsAsync(
                 ResolveBaseUrl(settings),
                 settings,
                 logger,
                 iconCatalog,
-                selfApp,
+                selfKey,
                 cancellationToken).ConfigureAwait(false);
             var apps = visible.ToList();
 
@@ -52,18 +52,18 @@ namespace Api.Features.Apps
         public async Task<IReadOnlyList<AppDto>> GetHiddenAppsAsync(CancellationToken cancellationToken = default)
         {
             var settings = settingsStore.Current;
-            var selfApp = await runtime.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
+            var selfKey = await runtime.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
             var (_, hidden) = await runtime.BuildAppsAsync(
                 ResolveBaseUrl(settings),
                 settings,
                 logger,
                 iconCatalog,
-                selfApp,
+                selfKey,
                 cancellationToken).ConfigureAwait(false);
 
             // The runtime's own app is always hidden with no way to show it, so it is not listed.
             var hiddenApps = hidden
-                .Where(app => !string.Equals(app.Name, selfApp, StringComparison.Ordinal))
+                .Where(app => !string.Equals(app.Key, selfKey, StringComparison.Ordinal))
                 .ToList();
 
             var (_, hiddenShortcuts) = BuildShortcutApps();
@@ -71,30 +71,30 @@ namespace Api.Features.Apps
             return AppCatalog.OrderApps([.. hiddenApps, .. hiddenShortcuts], settings);
         }
 
-        public async Task<AppDto> GetAppAsync(string appName, CancellationToken cancellationToken)
+        public async Task<AppDto> GetAppAsync(string appKey, CancellationToken cancellationToken)
         {
             var apps = await GetAppsAsync(cancellationToken).ConfigureAwait(false);
-            return apps.SingleOrDefault(app => app.Name == appName)
-                ?? throw new AppNotFoundException(appName);
+            return apps.SingleOrDefault(app => app.Key == appKey)
+                ?? throw new AppNotFoundException(appKey);
         }
 
         /// <summary>
         /// The runtime units that make up the given app (hidden or not): the units the
         /// start/stop/restart and logs endpoints act on. 404s when the app does not exist.
         /// </summary>
-        public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppUnitsAsync(string appName, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppUnitsAsync(string appKey, CancellationToken cancellationToken)
         {
-            var targets = await runtime.ResolveAppAsync(appName, settingsStore.Current, cancellationToken).ConfigureAwait(false);
+            var targets = await runtime.ResolveAppAsync(appKey, settingsStore.Current, cancellationToken).ConfigureAwait(false);
 
             return targets.Count == 0
-                ? throw new AppNotFoundException(appName)
+                ? throw new AppNotFoundException(appKey)
                 : targets;
         }
 
-        /// <summary>Whether a runtime app (hidden or not) exists under the given name.</summary>
-        public async Task<bool> TryResolveAppAsync(string appName, CancellationToken cancellationToken)
+        /// <summary>Whether a runtime app (hidden or not) exists under the given card key.</summary>
+        public async Task<bool> TryResolveAppAsync(string appKey, CancellationToken cancellationToken)
         {
-            var targets = await runtime.ResolveAppAsync(appName, settingsStore.Current, cancellationToken).ConfigureAwait(false);
+            var targets = await runtime.ResolveAppAsync(appKey, settingsStore.Current, cancellationToken).ConfigureAwait(false);
             return targets.Count > 0;
         }
 
@@ -106,8 +106,8 @@ namespace Api.Features.Apps
         /// The compose project the given app belongs to (a stack, or a split part of one),
         /// or null when it has none: standalone containers, and every kubernetes app.
         /// </summary>
-        public Task<string?> GetAppProjectAsync(string appName, CancellationToken cancellationToken) =>
-            runtime.GetAppProjectAsync(appName, settingsStore.Current, cancellationToken);
+        public Task<string?> GetAppProjectAsync(string appKey, CancellationToken cancellationToken) =>
+            runtime.GetAppProjectAsync(appKey, settingsStore.Current, cancellationToken);
 
         /// <summary>
         /// The (host, port) addresses running runtime apps are reachable on: the dashboard
@@ -138,8 +138,10 @@ namespace Api.Features.Apps
                 // A shortcut's source is part of its hue input, so a lan card and a manual
                 // card of the same name are colored independently, like runtime cards are.
                 var source = shortcut.Source == ShortcutSource.Lan ? AppSource.Lan : AppSource.Shortcut;
+                var key = AppKey.ForShortcut(shortcut);
 
                 var app = new AppDto(
+                    key,
                     shortcut.Name,
                     shortcut.DisplayName ?? shortcut.Name,
                     string.IsNullOrWhiteSpace(shortcut.Icon) ? null : shortcut.Icon,
@@ -147,7 +149,7 @@ namespace Api.Features.Apps
                     url,
                     [],
                     source,
-                    AppCatalog.IconHue(source, shortcut.Name));
+                    AppCatalog.IconHue(source, key));
 
                 (shortcut.Hidden ? hidden : visible).Add(app);
             }
@@ -158,24 +160,24 @@ namespace Api.Features.Apps
         /// <summary>
         /// Makes the 'new' observation durable: the first app list build writes the baseline
         /// of every app it sees (so none of them is tagged), and every later build appends
-        /// the names it has not seen before, tagging them 'new' until the first interaction
-        /// clears the flag. Runs on every build (the monitor polls constantly), so a steady
-        /// state must be a no-op, and a transient save failure must not break the app list:
-        /// an unpersisted observation is simply persisted again on the next build.
+        /// the card keys it has not seen before, tagging them 'new' until the first
+        /// interaction clears the flag. Runs on every build (the monitor polls constantly), so
+        /// a steady state must be a no-op, and a transient save failure must not break the app
+        /// list: an unpersisted observation is simply persisted again on the next build.
         /// </summary>
         void PersistAppNewness(IEnumerable<AppDto> apps)
         {
-            var names = apps
+            var keys = apps
                 .Where(app => app.Source == runtime.Source)
-                .Select(app => app.Name)
+                .Select(app => app.Key)
                 .ToList();
 
-            if (names.Count == 0)
+            if (keys.Count == 0)
                 return;
 
             try
             {
-                settingsStore.SaveAppNewness(names);
+                settingsStore.SaveAppNewness(keys);
             }
             catch (IOException)
             {

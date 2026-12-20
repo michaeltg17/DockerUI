@@ -75,7 +75,7 @@ const EditAppDialogForm = ({
 
     try {
       await setSettings.mutateAsync({
-        name: app.name,
+        key: app.key,
         settings: {
           displayName: displayName.trim(),
           icon,

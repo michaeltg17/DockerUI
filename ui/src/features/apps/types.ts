@@ -10,6 +10,21 @@ export interface AppService {
 }
 
 export interface App {
+  /**
+   * The card's qualified identity ('Docker:web-stack', 'Docker:web-stack:nginx',
+   * 'Kubernetes:<namespace>:<kind>:<name>', 'Shortcut:<name>', 'Lan:<host>:<port>') —
+   * the first segment is the source, spelled as the server spells it (unlike the `source`
+   * field below, which is camelCase). Every API call and every per-card setting addresses
+   * a card by this; it is the only member that is unique across the grid. Never shown as a
+   * title — see `describeCardKey` for the human-readable form used as a disambiguating
+   * subtitle.
+   */
+  key: string;
+  /**
+   * The name the runtime knows the app by (the compose project, the split-out service, the
+   * container, the workload, the shortcut). Shown and searched, never used to look anything
+   * up: two cards can share one name.
+   */
   name: string;
   /**
    * The name shown on the card: for docker apps the per-app override, for
@@ -42,8 +57,8 @@ export interface App {
    */
   problem: string | null;
   /**
-   * The compose project a split part was split out of (the part's name is
-   * 'project-service'). Null for whole stacks, standalone containers, and
+   * The card key of the stack a split part was split out of (its key is
+   * 'docker:<project>:<service>'). Null for whole stacks, standalone containers, and
    * shortcuts.
    */
   splitFrom: string | null;

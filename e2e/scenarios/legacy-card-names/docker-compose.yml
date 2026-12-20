@@ -1,0 +1,16 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-legacy-card-names
+    ports:
+      - "5023:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Writable on purpose: the boot first probes that the settings file can be written, and that
+      # failure would shadow the one this scenario is about - the settings validator refusing a
+      # settings file whose cards are named instead of keyed.
+      - ./appsettings.json:/app/appsettings.json
+    # The non-root dashboard reaches the socket through group access; ci.sh
+    # exports the socket's gid (0/root covers Docker Desktop's root:root).
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

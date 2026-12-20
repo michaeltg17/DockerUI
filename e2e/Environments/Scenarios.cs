@@ -187,6 +187,34 @@ public static class Scenarios
     };
 
     /// <summary>
+    /// A settings file written by an older build: every per-card section is keyed by bare app
+    /// name instead of card key. This build addresses cards by key, so the boot must refuse it
+    /// and name the entries and the grammar - a silently ignored section would drop the user's
+    /// hidden cards, order and colors without a word.
+    /// </summary>
+    public static readonly Scenario LegacyCardNames = new()
+    {
+        Name = "legacy-card-names",
+        BaseUrl = new Uri("http://localhost:5023"),
+        Dashboard = "scenarios/legacy-card-names",
+        ExpectReady = false,
+    };
+
+    /// <summary>
+    /// A settings file in the current shape whose entries are wrong: an entry with no key, a card
+    /// named by app name, two entries for one card, a hue out of range, an empty service name. Each
+    /// is a setting that would otherwise be read as nothing or applied to the wrong card, so the boot
+    /// refuses the file and names the entry and what to write instead.
+    /// </summary>
+    public static readonly Scenario BrokenCardSettings = new()
+    {
+        Name = "broken-card-settings",
+        BaseUrl = new Uri("http://localhost:5024"),
+        Dashboard = "scenarios/broken-card-settings",
+        ExpectReady = false,
+    };
+
+    /// <summary>
     /// The Kubernetes runtime: a kind cluster with demo workloads (deployment with a
     /// NodePort service, stateful set, daemon set, an unstartable deployment and a
     /// standalone pod), watched through the kubeconfig exported by the fixture.
@@ -201,5 +229,5 @@ public static class Scenarios
     };
 
     public static IReadOnlyList<Scenario> All { get; } =
-        [Basic, Settings, Error, Lan, ReadOnlySettings, AuthPasswordFile, AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential, AuthWeakHash, AuthRateLimited, Kubernetes];
+        [Basic, Settings, Error, Lan, ReadOnlySettings, LegacyCardNames, BrokenCardSettings, AuthPasswordFile, AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential, AuthWeakHash, AuthRateLimited, Kubernetes];
 }

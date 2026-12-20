@@ -45,7 +45,9 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
         // The dashboard re-observes the apps it sees (and persists the baseline) on every
         // poll, so wait for the reset to land: the baseline is back and no longer includes
         // the stack the test brings up later.
-        await WaitUntilBaselineExcludesAsync(environment.BaseUrl, NewStackName, cancellationToken);
+        // The baseline is a list of card keys, so the stack the test brings up later shows up
+        // as 'Docker:new-stack' once it is observed.
+        await WaitUntilBaselineExcludesAsync(environment.BaseUrl, $"Docker:{NewStackName}", cancellationToken);
 
         // The baseline covers every app the dashboard already sees, so none of them is
         // tagged.
@@ -141,11 +143,11 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
             changed = true;
         }
 
-        if (dockerUi["Apps"] is JsonObject apps)
+        if (dockerUi["Apps"] is JsonArray apps)
         {
-            foreach (var property in apps.ToList())
+            foreach (var entry in apps.OfType<JsonObject>())
             {
-                if (property.Value is JsonObject entry && entry.Remove("New"))
+                if (entry.Remove("New"))
                     changed = true;
             }
         }

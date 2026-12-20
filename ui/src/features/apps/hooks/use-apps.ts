@@ -48,8 +48,8 @@ export const useSetAppVisibility = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ name, hidden }: { name: string; hidden: boolean }) =>
-      setAppVisibility(name, hidden),
+    mutationFn: ({ key, hidden }: { key: string; hidden: boolean }) =>
+      setAppVisibility(key, hidden),
     onSuccess: () => {
       // The server also pushes the change over SignalR; refetching both lists
       // gives immediate, authoritative feedback in the grid and the hidden-apps dialog.
@@ -75,8 +75,8 @@ export const useSetAppSettings = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ name, settings }: { name: string; settings: AppSettings }) =>
-      setAppSettings(name, settings),
+    mutationFn: ({ key, settings }: { key: string; settings: AppSettings }) =>
+      setAppSettings(key, settings),
     onSuccess: () => {
       // The server also pushes the change over SignalR; refetching makes the
       // card's name, icon, and url update immediately.
@@ -87,12 +87,12 @@ export const useSetAppSettings = () => {
 
 export const useSplitApp = () =>
   useAppSplitMutation(
-    ({ name, services }: { name: string; services: string[] }) =>
-      splitApp(name, services),
+    ({ key, services }: { key: string; services: string[] }) =>
+      splitApp(key, services),
   );
 
 export const useJoinApp = () =>
-  useAppSplitMutation((name: string) => joinApp(name));
+  useAppSplitMutation((key: string) => joinApp(key));
 
 function useAppSplitMutation<TVariables>(
   action: (variables: TVariables) => Promise<void>,
@@ -109,7 +109,7 @@ function useAppSplitMutation<TVariables>(
   });
 }
 
-function useAppActionMutation(action: (name: string) => Promise<unknown>) {
+function useAppActionMutation(action: (key: string) => Promise<unknown>) {
   const queryClient = useQueryClient();
 
   return useMutation({

@@ -14,7 +14,8 @@ namespace Api.Features.Apps
     /// <summary>
     /// Pure grouping logic that turns a flat list of container snapshots into apps.
     /// Compose projects are detected via the 'com.docker.compose.project' label;
-    /// containers without it become standalone apps named after the container.
+    /// containers without it become standalone apps. Every card it builds carries a
+    /// qualified <see cref="AppKey"/>; the names it is built from are presentation only.
     /// </summary>
     internal static partial class AppCatalog
     {
@@ -23,13 +24,13 @@ namespace Api.Features.Apps
         public const string IconLabel = "dockerui.icon";
 
         /// <summary>
-        /// The character that joins a project name and a service name in a split part's name
-        /// ('web-stack-nginx'): the part's identity, used by the API routes, search, and order.
+        /// The key of the card a service split out of the given project gets
+        /// ('Docker:web-stack:nginx'): the identity used by the API, the settings and the order.
+        /// It is colon-delimited rather than joined with a '-' the way the old flat
+        /// 'web-stack-nginx' was: that join made 'web' + 'stack-nginx' and 'web-stack' + 'nginx'
+        /// the same card, which is the collision the qualified key exists to remove.
         /// </summary>
-        public const char PartNameSeparator = '-';
-
-        /// <summary>The name of the card a service split out of the given project gets.</summary>
-        public static string PartName(string project, string service) => $"{project}{PartNameSeparator}{service}";
+        public static string PartKey(string project, string service) => AppKey.DockerPart(project, service);
 
         /// <summary>The number of possible icon hues: a hue is an integer in [0, IconHueCount).</summary>
         const int IconHueCount = 360;
@@ -39,18 +40,18 @@ namespace Api.Features.Apps
         const string IconHueDomainPrefix = "docker-ui.icon-hue.v1\0";
 
         /// <summary>
-        /// The icon hue of a card: a pure function of (source, name), so the same card always
-        /// gets the same hue and nothing has to be persisted to keep it stable — a stack that is
-        /// removed and recreated comes back in its own color, and no hue is ever written to the
-        /// settings file. A user-set 'DockerUI:Apps.&lt;name&gt;.Color' overrides it. The hue is
-        /// decoration, so changing this function only re-colors the default cards.
+        /// The icon hue of a card: a pure function of (source, card key), so the same card
+        /// always gets the same hue and nothing has to be persisted to keep it stable — a stack
+        /// that is removed and recreated comes back in its own color, and no hue is ever written
+        /// to the settings file. A user-set 'DockerUI:Apps.&lt;key&gt;.Color' overrides it. The
+        /// hue is decoration, so changing this function only re-colors the default cards.
         /// </summary>
-        public static int IconHue(AppSource source, string name)
+        public static int IconHue(AppSource source, string key)
         {
             // The source token is the one the API puts on the wire (JsonStringEnumConverter
             // with the camelCase policy), so the hue can be re-derived from what a client sees.
             var digest = SHA256.HashData(
-                Encoding.UTF8.GetBytes($"{IconHueDomainPrefix}{JsonNamingPolicy.CamelCase.ConvertName(source.ToString())}\0{name}"));
+                Encoding.UTF8.GetBytes($"{IconHueDomainPrefix}{JsonNamingPolicy.CamelCase.ConvertName(source.ToString())}\0{key}"));
 
             // Big-endian on purpose: the result must not depend on the host's byte order.
             // The modulo bias of a 32-bit value over 360 hues is below 1e-7, which is noise
@@ -86,7 +87,7 @@ namespace Api.Features.Apps
             IAppIconCatalog? iconCatalog = null,
             Uri? baseUrl = null,
             DockerUISettings? settings = null,
-            string? selfProject = null)
+            string? selfKey = null)
         {
             var apps = new List<AppDto>();
 
@@ -99,11 +100,13 @@ namespace Api.Features.Apps
                 .OrderBy(group => group.Key, StringComparer.Ordinal))
             {
                 var projectName = group.Key!;
-                var splitServices = GetSplitServices(group, projectName, settings);
+                var stackKey = AppKey.DockerProject(projectName);
+                var splitServices = GetSplitServices(group, stackKey, settings);
                 var splitSet = splitServices.ToHashSet(StringComparer.Ordinal);
 
                 // One card per split-out service (all its replicas grouped under it); the
-                // stack card covers only the remaining containers.
+                // stack card covers only the remaining containers. The part's card shows the
+                // service name, while its key keeps the project it came from.
                 foreach (var service in splitServices)
                 {
                     var part = group
@@ -111,14 +114,14 @@ namespace Api.Features.Apps
                         .ToList();
 
                     apps.Add(BuildApp(
-                        PartName(projectName, service),
+                        PartKey(projectName, service),
+                        service,
                         part,
                         iconCatalog,
                         baseUrl,
                         settings,
                         logger,
-                        cardName: service,
-                        splitFrom: projectName));
+                        splitFrom: stackKey));
                 }
 
                 var remaining = group
@@ -126,7 +129,7 @@ namespace Api.Features.Apps
                     .ToList();
 
                 if (remaining.Count > 0)
-                    apps.Add(BuildApp(projectName, remaining, iconCatalog, baseUrl, settings, logger, splitServices: [.. splitServices]));
+                    apps.Add(BuildApp(stackKey, projectName, remaining, iconCatalog, baseUrl, settings, logger, splitServices: [.. splitServices]));
             }
 
             var standalone = groups.SingleOrDefault(group => group.Key is null);
@@ -134,82 +137,77 @@ namespace Api.Features.Apps
             {
                 foreach (var container in standalone)
                 {
-                    apps.Add(BuildApp(container.Name, [container], iconCatalog, baseUrl, settings, logger));
+                    apps.Add(BuildApp(AppKey.DockerContainer(container.Name), container.Name, [container], iconCatalog, baseUrl, settings, logger));
                 }
             }
 
-            var (visible, hidden) = RemoveHidden(apps, settings, selfProject);
+            var (visible, hidden) = RemoveHidden(apps, settings, selfKey);
 
             return (OrderApps(visible, settings), hidden);
         }
 
         /// <summary>
-        /// Resolves the containers that make up the given app, or an empty list if it doesn't
-        /// exist: a split part ('project-service') covers that service's containers, and a
-        /// stack's card covers its containers minus the split-out services.
+        /// Resolves the containers that make up the app a docker card key names, or an empty
+        /// list if it doesn't exist: a split part covers its project's containers for that
+        /// service, a stack card covers its containers minus the split-out services, and a
+        /// container key covers an unlabelled container of that name.
         /// </summary>
         public static IReadOnlyList<ContainerSnapshot> ResolveApp(
-            IEnumerable<ContainerSnapshot> containers, string appName, DockerUISettings? settings)
+            IEnumerable<ContainerSnapshot> containers, string appKey, DockerUISettings? settings)
         {
             var list = containers.ToList();
-            var groups = list.GroupBy(GetProject).ToList();
 
-            if (TryResolvePartName(appName, settings) is { } part)
+            if (!AppKey.TryDockerTarget(appKey, out var target))
+                return [];
+
+            if (target.Kind == AppKey.DockerTargetKind.Part)
+                return [.. list.Where(container =>
+                    string.Equals(GetProject(container), target.Project, StringComparison.Ordinal) &&
+                    string.Equals(GetServiceName(container), target.Service, StringComparison.Ordinal))];
+
+            if (target.Kind == AppKey.DockerTargetKind.Container)
             {
-                var project = groups.SingleOrDefault(group => group.Key == part.Project);
+                var standalone = list.SingleOrDefault(container =>
+                    GetProject(container) is null &&
+                    string.Equals(container.Name, target.Container, StringComparison.Ordinal));
 
-                return project is null
-                    ? []
-                    : [.. project.Where(container => string.Equals(GetServiceName(container), part.Service, StringComparison.Ordinal))];
+                return standalone is null ? [] : [standalone];
             }
 
-            var group = groups.SingleOrDefault(group => group.Key == appName);
+            var group = list
+                .Where(container => string.Equals(GetProject(container), target.Project, StringComparison.Ordinal))
+                .ToList();
 
-            if (group is not null)
-            {
-                var splitSet = GetSplitServices([.. group], appName, settings).ToHashSet(StringComparer.Ordinal);
-                return [.. group.Where(container => !splitSet.Contains(GetServiceName(container)))];
-            }
+            var splitSet = GetSplitServices(group, appKey, settings).ToHashSet(StringComparer.Ordinal);
 
-            var standalone = list.SingleOrDefault(container =>
-                GetProject(container) is null &&
-                string.Equals(container.Name, appName, StringComparison.Ordinal));
-
-            return standalone is null
-                ? []
-                : [standalone];
+            return [.. group.Where(container => !splitSet.Contains(GetServiceName(container)))];
         }
 
         /// <summary>
-        /// The (project, service) a split part's name refers to, from the split list, or null
-        /// when the name is not a part: the backend knows the part names from
-        /// 'DockerUI:AppSplits', so no string parsing is needed to find them.
+        /// The (project, service) the given card key names when it is a split part the settings
+        /// actually carry ('DockerUI:AppSplits'), or null. The join endpoint needs the pair to
+        /// remove, and a part that was never split has nothing to join.
         /// </summary>
-        public static (string Project, string Service)? TryResolvePartName(string appName, DockerUISettings? settings)
+        public static (string Project, string Service)? TryResolveSplitPart(string appKey, DockerUISettings? settings)
         {
-            if (settings?.AppSplits is { } splits)
-            {
-                foreach (var (project, services) in splits)
-                {
-                    foreach (var service in services)
-                    {
-                        if (string.Equals(PartName(project, service), appName, StringComparison.Ordinal))
-                            return (project, service);
-                    }
-                }
-            }
+            if (!AppKey.TryDockerTarget(appKey, out var target) || target.Kind != AppKey.DockerTargetKind.Part)
+                return null;
 
-            return null;
+            var services = GetConfiguredSplitServices(settings, AppKey.DockerProject(target.Project!));
+
+            return services.Contains(target.Service!, StringComparer.Ordinal)
+                ? (target.Project!, target.Service!)
+                : null;
         }
 
         /// <summary>
-        /// The services the settings have split out of the given project ('DockerUI:AppSplits'),
-        /// in listing order; whitespace entries and duplicates are dropped.
+        /// The services the settings have split out of the stack a card key names
+        /// ('DockerUI:AppSplits'), in listing order; whitespace entries and duplicates are dropped.
         /// </summary>
-        public static List<string> GetConfiguredSplitServices(DockerUISettings? settings, string project) =>
-            settings?.AppSplits is { } splits && splits.TryGetValue(project, out var services)
-                ? [.. services.Where(service => !string.IsNullOrWhiteSpace(service)).Distinct(StringComparer.Ordinal)]
-                : [];
+        public static List<string> GetConfiguredSplitServices(DockerUISettings? settings, string stackKey) =>
+            [.. settings.FindSplitServices(stackKey)
+                .Where(service => !string.IsNullOrWhiteSpace(service))
+                .Distinct(StringComparer.Ordinal)];
 
         /// <summary>
         /// The services of the given project that are split out ('DockerUI:AppSplits'), in
@@ -217,8 +215,8 @@ namespace Api.Features.Apps
         /// so a stale entry (a service removed from the compose file) is ignored.
         /// </summary>
         static List<string> GetSplitServices(
-            IEnumerable<ContainerSnapshot> group, string projectName, DockerUISettings? settings) =>
-            [.. GetConfiguredSplitServices(settings, projectName)
+            IEnumerable<ContainerSnapshot> group, string stackKey, DockerUISettings? settings) =>
+            [.. GetConfiguredSplitServices(settings, stackKey)
                 .Intersect(group.Select(GetServiceName), StringComparer.Ordinal)];
 
         public static bool IsRunningState(string state) => state is StateRunning or StateRestarting;
@@ -299,7 +297,8 @@ namespace Api.Features.Apps
         /// state, the joined problems, and the 'new' tag. The backend supplies the units, the
         /// resolved url, and (docker only) the 'dockerui.icon' label icon.
         /// </summary>
-        /// <param name="name">The app's identity: the project name, a part's 'project-service' name, the container name, the workload name, or the pod name.</param>
+        /// <param name="key">The card's qualified key (see <see cref="AppKey"/>): what the per-app settings are looked up by.</param>
+        /// <param name="name">The name the card shows: the project name, the split-out service, the container, the workload or the pod.</param>
         /// <param name="source">The backend the app card comes from ('docker' or 'kubernetes').</param>
         /// <param name="units">The units that make up the card.</param>
         /// <param name="resolvedUrl">The url the backend resolved for the app, or null.</param>
@@ -308,13 +307,10 @@ namespace Api.Features.Apps
         /// <param name="iconCatalog">The built-in icon catalog.</param>
         /// <param name="settings">The current settings (per-app overrides and the 'DockerUI:Icons' catalog), when available.</param>
         /// <param name="logger">Logs invalid url overrides and builds the live icon catalog.</param>
-        /// <param name="cardName">
-        /// The name the card shows (and the icon catalog's name lookup uses) for a split
-        /// part: the plain service name, unlike the part's 'project-service' identity.
-        /// </param>
-        /// <param name="splitFrom">The project a split part was split out of; null otherwise.</param>
+        /// <param name="splitFrom">The key of the stack a split part was split out of; null otherwise.</param>
         /// <param name="splitServices">The services split out of the stack; null when none.</param>
         internal static AppDto AssembleApp(
+            string key,
             string name,
             AppSource source,
             IReadOnlyList<RuntimeAppUnit> units,
@@ -324,7 +320,6 @@ namespace Api.Features.Apps
             IAppIconCatalog? iconCatalog,
             DockerUISettings? settings,
             ILogger logger,
-            string? cardName = null,
             string? splitFrom = null,
             string[]? splitServices = null)
         {
@@ -339,13 +334,7 @@ namespace Api.Features.Apps
                 ? AppState.Running
                 : AppState.Stopped;
 
-            var perApp = settings?.Apps is { } apps && apps.TryGetValue(name, out var appSettings)
-                ? appSettings
-                : null;
-
-            // A split part resolves its name-based icon lookups from the service name
-            // (the card title), not from its 'project-service' identity.
-            var lookupName = cardName ?? name;
+            var perApp = settings.FindApp(key);
 
             // The icon override is tri-state: a path wins, an explicit empty string
             // (the user chose 'no icon') suppresses the auto-resolution, and an absent
@@ -354,13 +343,13 @@ namespace Api.Features.Apps
                 ? string.IsNullOrEmpty(iconOverride) ? null : iconOverride
                 : labelIcon
                     ?? GetCatalogIcon(images, liveIconCatalog)
-                    ?? TryNameIcon(liveIconCatalog, lookupName)
-                    ?? TryNameIcon(iconCatalog, lookupName)
+                    ?? TryNameIcon(liveIconCatalog, name)
+                    ?? TryNameIcon(iconCatalog, name)
                     ?? GetCatalogIcon(images, iconCatalog);
 
-            var displayName = !string.IsNullOrWhiteSpace(perApp?.Name) ? perApp.Name : lookupName;
+            var displayName = !string.IsNullOrWhiteSpace(perApp?.Name) ? perApp.Name : name;
 
-            var isNew = IsNewApp(name, perApp, settings);
+            var isNew = IsNewApp(key, perApp, settings);
 
             // In a multi-unit app the unit name prefixes each problem so it is clear
             // which unit is failing.
@@ -372,14 +361,15 @@ namespace Api.Features.Apps
             var problem = JoinProblems(problems, units.Count);
 
             return new AppDto(
+                key,
                 name,
                 displayName,
                 icon,
                 state,
-                ResolveUrlOverride(name, perApp, logger) ?? resolvedUrl,
+                ResolveUrlOverride(key, perApp, logger) ?? resolvedUrl,
                 services,
                 source,
-                perApp?.Color ?? IconHue(source, name),
+                perApp?.Color ?? IconHue(source, key),
                 IsNew: isNew,
                 Problem: problem,
                 SplitFrom: splitFrom)
@@ -393,23 +383,23 @@ namespace Api.Features.Apps
         /// containers as units, its published-port url, and its label icon, assembled by
         /// the shared <see cref="AssembleApp"/>.
         /// </summary>
-        /// <param name="name">The app's identity: the project name, a part's 'project-service' name, or the container name.</param>
+        /// <param name="key">The card's qualified key ('Docker:&lt;project&gt;', a part's 'Docker:&lt;project&gt;:&lt;service&gt;', or 'Docker:Container:&lt;name&gt;').</param>
+        /// <param name="name">The name the card shows: the project, the split-out service, or the container.</param>
         /// <param name="containers">The containers that make up the card.</param>
         /// <param name="iconCatalog">The built-in icon catalog.</param>
         /// <param name="baseUrl">The dashboard's base url, used to resolve the app url.</param>
         /// <param name="settings">The current settings (per-app overrides and splits), when available.</param>
         /// <param name="logger">Logs invalid url overrides.</param>
-        /// <param name="cardName">The card title for a split part: the plain service name.</param>
-        /// <param name="splitFrom">The project a split part was split out of; null otherwise.</param>
+        /// <param name="splitFrom">The key of the stack a split part was split out of; null otherwise.</param>
         /// <param name="splitServices">The services split out of the stack; null when none.</param>
         static AppDto BuildApp(
+            string key,
             string name,
             List<ContainerSnapshot> containers,
             IAppIconCatalog? iconCatalog,
             Uri? baseUrl,
             DockerUISettings? settings,
             ILogger logger,
-            string? cardName = null,
             string? splitFrom = null,
             string[]? splitServices = null)
         {
@@ -427,6 +417,7 @@ namespace Api.Features.Apps
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
             return AssembleApp(
+                key,
                 name,
                 AppSource.Docker,
                 units,
@@ -436,7 +427,6 @@ namespace Api.Features.Apps
                 iconCatalog,
                 settings,
                 logger,
-                cardName: cardName,
                 splitFrom: splitFrom,
                 splitServices: splitServices);
         }
@@ -446,7 +436,7 @@ namespace Api.Features.Apps
         /// the caller falls back to its own resolution. An invalid override is logged.
         /// Shared by the runtimes, which resolve the fallback differently.
         /// </summary>
-        internal static Uri? ResolveUrlOverride(string appName, AppUserSettings? perApp, ILogger logger)
+        internal static Uri? ResolveUrlOverride(string appKey, AppUserSettings? perApp, ILogger logger)
         {
             if (perApp?.Url is { Length: > 0 } && Uri.TryCreate(perApp.Url, UriKind.Absolute, out var url))
             {
@@ -454,7 +444,7 @@ namespace Api.Features.Apps
             }
 
             if (perApp?.Url is { Length: > 0 })
-                LogInvalidUrlOverride(logger, perApp.Url, appName);
+                LogInvalidUrlOverride(logger, perApp.Url, appKey);
 
             return null;
         }
@@ -497,21 +487,19 @@ namespace Api.Features.Apps
         /// <summary>
         /// Splits the built apps into visible and hidden, hiding the backend's own app (the
         /// dashboard, which cannot manage itself from its own grid) and the apps the
-        /// settings mark hidden. Shared by the runtimes; <paramref name="selfApp"/> is the
-        /// backend's own app name (the docker project or the kubernetes workload).
+        /// settings mark hidden. Shared by the runtimes; <paramref name="selfKey"/> is the
+        /// card key of the backend's own app (its compose project or its workload).
         /// </summary>
         internal static (IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden) RemoveHidden(
-            IReadOnlyList<AppDto> apps, DockerUISettings? settings, string? selfApp)
+            IReadOnlyList<AppDto> apps, DockerUISettings? settings, string? selfKey)
         {
-            var appSettings = settings?.Apps;
             var visible = new List<AppDto>();
             var hidden = new List<AppDto>();
 
             foreach (var app in apps)
             {
-                var isSelf = selfApp is not null && string.Equals(app.Name, selfApp, StringComparison.Ordinal);
-                var isHidden = isSelf
-                    || (appSettings is not null && appSettings.TryGetValue(app.Name, out var perApp) && perApp.Hidden);
+                var isSelf = selfKey is not null && string.Equals(app.Key, selfKey, StringComparison.Ordinal);
+                var isHidden = isSelf || settings.FindApp(app.Key)?.Hidden == true;
 
                 (isHidden ? hidden : visible).Add(app);
             }
@@ -529,9 +517,11 @@ namespace Api.Features.Apps
             var remaining = new List<AppDto>(apps);
             var ordered = new List<AppDto>();
 
-            foreach (var name in order.Distinct(StringComparer.OrdinalIgnoreCase))
+            // Ordered by card key: two cards may share one name, and the order list is
+            // written by the dashboard from the keys it was served.
+            foreach (var key in order.Distinct(StringComparer.Ordinal))
             {
-                var index = remaining.FindIndex(app => string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase));
+                var index = remaining.FindIndex(app => string.Equals(app.Key, key, StringComparison.Ordinal));
 
                 if (index >= 0)
                 {
@@ -577,9 +567,9 @@ namespace Api.Features.Apps
         /// baseline is the dashboard's first observation, which tags nothing. Shared by the
         /// runtimes.
         /// </summary>
-        internal static bool IsNewApp(string name, AppUserSettings? perApp, DockerUISettings? settings) =>
+        internal static bool IsNewApp(string appKey, AppUserSettings? perApp, DockerUISettings? settings) =>
             (perApp?.New ?? false) ||
-            (settings?.KnownApps is { } knownApps && !knownApps.Contains(name));
+            (settings?.KnownApps is { } knownApps && !knownApps.Contains(appKey));
 
         /// <summary>
         /// Joins the problems of a multi-unit app, prefixing each with its unit's name so it

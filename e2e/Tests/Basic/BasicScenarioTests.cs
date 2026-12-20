@@ -691,8 +691,8 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             var hasHiddenOverride = document.RootElement
                 .TryGetProperty("DockerUI", out var dockerUi) &&
                 dockerUi.TryGetProperty("Apps", out var appsSection) &&
-                appsSection.TryGetProperty("web-stack", out var webStack) &&
-                webStack.TryGetProperty("Hidden", out _);
+                ScenarioSettingsJson.FindEntry(appsSection, "Key", "Docker:web-stack")
+                    ?.TryGetProperty("Hidden", out _) == true;
 
             if (!hasHiddenOverride)
                 break;
@@ -1192,14 +1192,14 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         using var client = new HttpClient();
 
-        // The order is persisted under the real app names, while the grid shows the display
-        // names; map between them so the assertion holds even when a card's display name
-        // differs from its name (a LAN finding with a discovered title).
-        var realNameOf = (await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
-            .ToDictionary(app => app.DisplayName, app => app.Name, StringComparer.Ordinal);
-
+        // The API lists exactly the cards the grid shows, in the grid's order, so pairing the
+        // two by position gives each slot's card key - the identity the order endpoint and the
+        // settings file use. Pairing by title would be ambiguous: two cards may legitimately
+        // share a title, which is exactly what card keys exist to allow.
+        var listed = await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken);
         var names = await apps.CardNamesAsync();
         names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
+        names.Should().Equal(listed.Select(app => app.DisplayName), "because the grid shows the visible list in its order");
 
         var first = names[0];
         var second = names[1];
@@ -1213,9 +1213,8 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         // The new order is persisted in the scenario's appsettings, which the dashboard bind-mounts.
         var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        var expectedRealNames = expected
-            .Select(displayName => realNameOf[displayName])
-            .ToList();
+        var expectedKeys = new List<string> { listed[1].Key, listed[0].Key };
+        expectedKeys.AddRange(listed.Skip(2).Select(app => app.Key));
         var deadline = DateTime.UtcNow.AddSeconds(10);
 
         while (true)
@@ -1233,11 +1232,11 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
                 if (order.ValueKind == JsonValueKind.Array)
                 {
-                    var storedNames = order.EnumerateArray()
+                    var storedKeys = order.EnumerateArray()
                         .Select(element => element.GetString() ?? string.Empty)
                         .ToList();
 
-                    persisted = storedNames.SequenceEqual(expectedRealNames, StringComparer.Ordinal);
+                    persisted = storedKeys.SequenceEqual(expectedKeys, StringComparer.Ordinal);
                 }
             }
             catch (JsonException)
@@ -1614,7 +1613,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .Should().Contain("absolute URL", "because the problem details tell the caller what to fix");
 
         (await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
-            .Should().NotContain(app => app.Name == "E2E Relative Url", "because a rejected shortcut is never stored");
+            .Should().NotContain(app => app.DisplayName == "E2E Relative Url", "because a rejected shortcut is never stored");
     }
 
     [Fact]
@@ -1632,11 +1631,10 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         using var client = new HttpClient();
 
-        foreach (var (appName, _, source) in await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
-        {
-            if (source is "shortcut" or "lan")
-                await DeleteShortcutViaApiAsync(client, environment.BaseUrl, appName, cancellationToken);
-        }
+        // A saved service is addressed by its shortcut name, so clear them through the
+        // shortcut list rather than the card list (whose identity is the card key).
+        foreach (var shortcutName in await GetShortcutNamesAsync(client, environment.BaseUrl, cancellationToken))
+            await DeleteShortcutViaApiAsync(client, environment.BaseUrl, shortcutName, cancellationToken);
 
         const string name = "E2E Zeta";
         await apps.CreateShortcutAsync(name, "https://example.com/zeta");
@@ -1966,13 +1964,14 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         using var client = new HttpClient();
 
         // Pin the shortcut to the front with an explicit order so its position is user-defined.
-        // The order is sent as real app names (the API's identity) while the grid shows the
-        // display names, so an app with a display name different from its name (a LAN finding
-        // with a discovered title) cannot break the assertion.
+        // The order is sent as card keys (the API's identity) while the grid shows the display
+        // names, so a card whose title differs from what its runtime calls it cannot break the
+        // assertion - and the shortcut's own key ('Shortcut:<name>') is asserted along the way.
         var apiApps = await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken);
-        List<(string Name, string DisplayName, string Source)> orderedApps =
-            [apiApps.First(app => app.Name == shortcut), .. apiApps.Where(app => app.Name != shortcut)];
-        var pinned = orderedApps.Select(app => app.Name).ToList();
+        var shortcutKey = $"Shortcut:{shortcut}";
+        List<(string Key, string DisplayName, string Source)> orderedApps =
+            [apiApps.First(app => app.Key == shortcutKey), .. apiApps.Where(app => app.Key != shortcutKey)];
+        var pinned = orderedApps.Select(app => app.Key).ToList();
 
         using var content = new StringContent(
             JsonSerializer.Serialize(new { order = pinned }),
@@ -2333,7 +2332,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         // observe: while it is pending, the card must stay at full opacity instead of
         // dimming and snapping back (the reported "flash" when reshowing).
         var cancellationToken = TestContext.Current.CancellationToken;
-        await apps.Page.RouteAsync("**/apps/*/visibility", async route =>
+        await apps.Page.RouteAsync("**/apps/visibility**", async route =>
         {
             await Task.Delay(1_000, cancellationToken);
             await route.ContinueAsync();
@@ -2568,6 +2567,19 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         throw new InvalidOperationException($"Shortcut '{name}' was not returned by the API.");
     }
 
+    /// <summary>
+    /// The names of every saved shortcut - the identity the shortcut endpoints and the
+    /// settings section use, unlike the card list, which is keyed by card key.
+    /// </summary>
+    static async Task<IReadOnlyList<string>> GetShortcutNamesAsync(HttpClient client, Uri baseUrl, CancellationToken cancellationToken)
+    {
+        var json = await client.GetStringAsync(new Uri(baseUrl, "api/shortcuts"), cancellationToken);
+        using var document = JsonDocument.Parse(json);
+
+        return [.. document.RootElement.EnumerateArray()
+            .Select(element => element.GetProperty("name").GetString() ?? string.Empty)];
+    }
+
     /// <summary>The icon the API reports for the given app, or null when it has none.</summary>
     async Task<string?> GetAppIconAsync(string name, CancellationToken cancellationToken)
     {
@@ -2665,12 +2677,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     }
 
     /// <summary>
-    /// The apps the dashboard currently lists, straight from the API: each app's real name
-    /// (what the order endpoint and the settings file use) next to the display name the grid
-    /// shows, so an order assertion stays correct when a card's display name differs from
-    /// its name (a LAN finding with a discovered title).
+    /// The apps the dashboard currently lists, straight from the API: each card's key (what
+    /// the order endpoint and the settings file use) next to the display name the grid shows
+    /// and the source it came from, so an assertion about persisted identities stays correct
+    /// when a card's title differs from what its runtime calls it.
     /// </summary>
-    static async Task<IReadOnlyList<(string Name, string DisplayName, string Source)>> GetApiAppsAsync(
+    static async Task<IReadOnlyList<(string Key, string DisplayName, string Source)>> GetApiAppsAsync(
         HttpClient client, Uri baseUrl, CancellationToken cancellationToken)
     {
         var response = await client.GetAsync(new Uri(baseUrl, "api/apps"), cancellationToken);
@@ -2679,7 +2691,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         using var document = JsonDocument.Parse(json);
         return document.RootElement.EnumerateArray()
             .Select(element => (
-                element.GetProperty("name").GetString() ?? string.Empty,
+                element.GetProperty("key").GetString() ?? string.Empty,
                 element.GetProperty("displayName").GetString() ?? string.Empty,
                 element.GetProperty("source").GetString() ?? string.Empty))
             .ToList();
@@ -2689,7 +2701,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     static async Task DeleteShortcutViaApiAsync(HttpClient client, Uri baseUrl, string name, CancellationToken cancellationToken)
     {
         var response = await client.DeleteAsync(
-            new Uri(baseUrl, $"api/shortcuts/{Uri.EscapeDataString(name)}"), cancellationToken);
+            new Uri(baseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
         response.EnsureSuccessStatusCode();
     }
 }

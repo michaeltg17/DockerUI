@@ -193,11 +193,11 @@ export const AppsPage = () => {
             ) : (
               <AppsGrid
                 apps={apps}
-                onInteractApp={(name) => void markAppSeen.mutate(name)}
+                onInteractApp={(key) => void markAppSeen.mutate(key)}
                 // Reordering a filtered subset would only pin that subset, so dragging
                 // is enabled while the whole list is visible.
                 onReorder={
-                  hasQuery ? undefined : (names) => void setOrder.mutate(names)
+                  hasQuery ? undefined : (keys) => void setOrder.mutate(keys)
                 }
               />
             )}

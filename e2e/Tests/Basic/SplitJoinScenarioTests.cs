@@ -47,13 +47,13 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             using var client = CreateApiClient();
             var appList = await FetchAppsAsync(client, cancellationToken);
 
-            var nginx = FindApp(appList, "web-stack-nginx");
+            var nginx = FindApp(appList, "Docker:web-stack:nginx");
             nginx.GetProperty("displayName").GetString().Should().Be("nginx", "because the part card shows the service name");
-            nginx.GetProperty("splitFrom").GetString().Should().Be("web-stack", "because the part remembers the stack it was split from");
+            nginx.GetProperty("splitFrom").GetString().Should().Be("Docker:web-stack", "because the part remembers the stack it was split from");
             nginx.GetProperty("url").GetString().Should().Be("http://localhost:8081", "because the part links to the service's published port");
 
             // ...and the stack card keeps only the remaining services (redis publishes no port).
-            var stack = FindApp(appList, "web-stack");
+            var stack = FindApp(appList, "Docker:web-stack");
             stack.GetProperty("url").GetString().Should().BeNull("because the remaining service (redis) publishes no port");
             ServiceNames(stack).Should().BeEquivalentTo(OnlyRedis);
             SplitServices(stack).Should().BeEquivalentTo(OnlyNginx);
@@ -132,7 +132,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             // The stack is whole again in the API: both services on the card, no split left.
             using var client = CreateApiClient();
             var appList = await FetchAppsAsync(client, cancellationToken);
-            var stack = FindApp(appList, "web-stack");
+            var stack = FindApp(appList, "Docker:web-stack");
             ServiceNames(stack).Should().BeEquivalentTo(NginxAndRedis);
             SplitServices(stack).Should().BeEmpty("because every service is back on the stack");
             stack.GetProperty("splitFrom").GetString().Should().BeNull("because a whole stack has no part to join");
@@ -171,12 +171,12 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
             using var client = CreateApiClient();
             var appList = await FetchAppsAsync(client, cancellationToken);
-            var stack = FindApp(appList, "web-stack");
+            var stack = FindApp(appList, "Docker:web-stack");
             ServiceNames(stack).Should().BeEquivalentTo(OnlyNginx, "because the joined service is back on the stack card");
             SplitServices(stack).Should().BeEquivalentTo(OnlyRedis, "because the other service is still split out");
 
-            var redis = FindApp(appList, "web-stack-redis");
-            redis.GetProperty("splitFrom").GetString().Should().Be("web-stack", "because the other part is still its own card");
+            var redis = FindApp(appList, "Docker:web-stack:redis");
+            redis.GetProperty("splitFrom").GetString().Should().Be("Docker:web-stack", "because the other part is still its own card");
 
             await WaitForSplitStoredAsync(OnlyRedis, cancellationToken);
         }
@@ -247,12 +247,13 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     {
         using var client = CreateApiClient();
 
-        // Joining a name that is not a part fails with a 409, which is fine here.
+        // Joining a key that is not a split part fails with a 409, which is fine here.
         foreach (var service in NginxAndRedis)
         {
             try
             {
-                var joinUrl = new Uri(environment.BaseUrl, $"api/apps/{Uri.EscapeDataString($"web-stack-{service}")}/join");
+                var partKey = $"Docker:web-stack:{service}";
+                var joinUrl = new Uri(environment.BaseUrl, $"api/apps/join?app={Uri.EscapeDataString(partKey)}");
                 using var response = await client.PostAsync(joinUrl, content: null, cancellationToken);
             }
             catch (HttpRequestException)
@@ -274,14 +275,18 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
         return document.RootElement.Clone();
     }
 
-    static JsonElement FindApp(JsonElement apps, string name)
+    /// <summary>
+    /// One card of the app list, found by its key: the test asserts the key grammar as
+    /// part of asserting the split, and a name would not identify a part unambiguously.
+    /// </summary>
+    static JsonElement FindApp(JsonElement apps, string key)
     {
         var app = apps
             .EnumerateArray()
-            .FirstOrDefault(element => string.Equals(element.GetProperty("name").GetString(), name, StringComparison.Ordinal));
+            .FirstOrDefault(element => string.Equals(element.GetProperty("key").GetString(), key, StringComparison.Ordinal));
 
         return app.ValueKind == JsonValueKind.Undefined
-            ? throw new TimeoutException($"The app '{name}' was not found in the app list.")
+            ? throw new TimeoutException($"The app '{key}' was not found in the app list.")
             : app;
     }
 
@@ -319,12 +324,16 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             try
             {
                 using var document = JsonDocument.Parse(await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
-                stored = [.. document.RootElement
-                    .GetProperty("DockerUI")
-                    .GetProperty("AppSplits")
-                    .GetProperty("web-stack")
-                    .EnumerateArray()
-                    .Select(service => service.GetString()!)];
+                stored =
+                [
+                    .. ScenarioSettingsJson.FindEntry(
+                        document.RootElement.GetProperty("DockerUI").GetProperty("AppSplits"),
+                        "Key",
+                        "Docker:web-stack")?
+                        .GetProperty("Services")
+                        .EnumerateArray()
+                        .Select(service => service.GetString()!) ?? [],
+                ];
             }
             catch (KeyNotFoundException)
             {
@@ -360,9 +369,9 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             {
                 using var document = JsonDocument.Parse(await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
                 splitStored = document.RootElement
-                    .GetProperty("DockerUI")
-                    .TryGetProperty("AppSplits", out var splits) &&
-                    splits.TryGetProperty("web-stack", out _);
+                    .TryGetProperty("DockerUI", out var dockerUi) &&
+                    dockerUi.TryGetProperty("AppSplits", out var splits) &&
+                    ScenarioSettingsJson.HasEntry(splits, "Key", "Docker:web-stack");
             }
             catch (JsonException)
             {

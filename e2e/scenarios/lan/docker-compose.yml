@@ -1,22 +1,29 @@
-# The dashboard and five demo web services share a private /28 so the on-demand LAN scan has
-# a known subnet to probe. lan-demo is discovered and surfaced as a 'lan' card; lan-dedup
-# publishes the port the scenario's BaseUrl host (its own address) is probed on, so the scan
+# The dashboard and six demo web services share a private /28 so the on-demand LAN scan has
+# a known subnet to probe, and its addresses are pinned so the tests can name them. The range is
+# deliberately outside Docker's default address pool (172.17.0.0/16-172.31.0.0/16): every other
+# scenario lets Docker hand out a /16 for its default network, and one that lands on 172.30.0.0/16
+# would make this /28 an impossible pool - the scenario then fails at 'compose up' with
+# 'invalid pool request', which reads as a fixture bug and is a neighbour's address instead.
+#
+# lan-demo is discovered and surfaced as a 'lan' card; lan-dedup publishes the port the
+# scenario's BaseUrl host (its own address) is probed on, so the scan
 # must skip it (the Docker flow already exposes it); lan-nas is already a manual shortcut
-# under its own name ('E2E NAS' -> http://172.30.0.5), so the scan must not add a second,
+# under its own name ('E2E NAS' -> http://10.140.0.5), so the scan must not add a second,
 # ip-named card for the same address; lan-titleless serves a page with no <title>, so its
 # card must be named by the page's first heading instead of the ip; lan-meta adds an
 # og:title meta to the same titleless+<h1> page, and a meta title outranks a heading, so
-# its card must take the meta content. The Shortcuts section also carries a scheme-less
-# url (hand-edited settings, which never pass the api's validation): the scan's
-# already-exposed check must survive it instead of faulting on the unparsable url. The
-# dashboard hides its own compose project, so only the scanned shortcuts (172.30.0.2,
-# 172.30.0.6 and 172.30.0.7), the scheme-less one, and the manual shortcut show up on the
-# grid.
+# its card must take the meta content; lan-multi answers on two probed ports from one
+# address, so it must produce two cards, the second named by its address and port. The
+# Shortcuts section also carries a scheme-less url (hand-edited settings, which never pass
+# the api's validation): the scan's already-exposed check must survive it instead of
+# faulting on the unparsable url. The dashboard hides its own compose project, so only the
+# scanned shortcuts (10.140.0.2, 10.140.0.6, 10.140.0.7 and both of 10.140.0.10's), the
+# scheme-less one, and the manual shortcut show up on the grid.
 networks:
   lan_net:
     ipam:
       config:
-        - subnet: 172.30.0.0/28
+        - subnet: 10.140.0.0/28
 
 services:
   docker-ui:
@@ -42,9 +49,10 @@ services:
       - lan-nas
       - lan-titleless
       - lan-meta
+      - lan-multi
     networks:
       lan_net:
-        ipv4_address: 172.30.0.3
+        ipv4_address: 10.140.0.3
 
   # A minimal HTTP server on a fixed address; the LAN scan must discover it on port 80 and
   # enrich the card with its page title.
@@ -56,7 +64,7 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><title>E2E LAN Service</title></head><body>LAN demo</body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.2
+        ipv4_address: 10.140.0.2
 
   # A web service whose port is published to the host on the same address the scenario sets
   # as the dashboard BaseUrl, so (host, 8090) is a Docker-reachable address and the scan
@@ -71,7 +79,7 @@ services:
       - "8090:8090"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.4
+        ipv4_address: 10.140.0.4
 
   # A web service the user has already shortcutted by hand under its own name, so its address
   # is already one card away and the scan must skip it instead of adding an ip-named twin.
@@ -83,7 +91,7 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><title>E2E NAS Console</title></head><body>NAS demo</body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.5
+        ipv4_address: 10.140.0.5
 
   # A web service whose page carries no <title> (only an <h1> and a site-name meta), so the
   # scan must name its card by the page's best semantic fallback, not by the ip.
@@ -95,7 +103,7 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><meta property=\"og:site_name\" content=\"Printer Site\"></head><body><h1>E2E Titleless Printer</h1></body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.6
+        ipv4_address: 10.140.0.6
 
   # Same as lan-titleless but with an og:title meta: a meta title names the service better
   # than the page's heading does, so the card must take 'E2E Meta Panel', not the <h1>.
@@ -107,4 +115,17 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><meta property=\"og:title\" content=\"E2E Meta Panel\"></head><body><h1>Meta Panel Heading</h1></body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.7
+        ipv4_address: 10.140.0.7
+
+  # One machine, two web services on two probed ports. A host is not a service: the scan must
+  # add a card for each endpoint, and the second one carries its port in its name, the same
+  # way its url does.
+  lan-multi:
+    image: busybox:1.36
+    container_name: e2e-lan-multi
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "mkdir -p /www /www2 && echo '<!doctype html><html><head><title>E2E Multi Console</title></head><body>Multi console</body></html>' > /www/index.html && echo '<!doctype html><html><head><title>E2E Multi Admin</title></head><body>Multi admin</body></html>' > /www2/index.html && httpd -p 8090 -h /www2 && exec httpd -f -p 80 -h /www"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.10

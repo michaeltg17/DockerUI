@@ -1,3 +1,4 @@
+using Api.Domain;
 using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
@@ -10,6 +11,12 @@ namespace Api.Settings
     {
         /// <summary>The highest valid icon hue: hues are whole degrees of the 360-degree color wheel.</summary>
         const int MaxIconHue = 359;
+
+        /// <summary>
+        /// How many stale entries a settings message names. Enough to fix the file by hand, bounded so
+        /// a whole section of old keys cannot turn one validation error into a page of them.
+        /// </summary>
+        const int MaxNamedStaleEntries = 5;
 
         /// <summary>A valid namespace name (DNS-1123 label), e.g. 'default' or 'kube-system'.</summary>
         [GeneratedRegex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", RegexOptions.CultureInvariant)]
@@ -71,36 +78,97 @@ namespace Api.Settings
                 }
             }
 
-            if (settings.AppSplits is { } appSplits)
+            // The two per-card sections are lists whose entries carry their card key. A map keyed by
+            // card name (what an older version wrote) cannot be read as such: the configuration
+            // system turns a property name into path segments at ':', which every card key contains,
+            // so the bound model sees keyless entries instead of the names the file holds. Those names
+            // can only be recovered from the raw configuration, and naming them is what makes an old
+            // file fixable by hand instead of silently empty.
+            if (IsOldCardMap(nameof(DockerUISettings.AppSplits)))
             {
-                foreach (var (project, services) in appSplits)
+                validationErrors.Add(CardMapShapeMessage(
+                    nameof(DockerUISettings.AppSplits),
+                    nameof(AppSplitSettings.Key),
+                    $"a '{nameof(AppSplitSettings.Services)}' list of service names",
+                    OldCardNames(nameof(DockerUISettings.AppSplits))));
+            }
+            else if (settings.AppSplits is { } appSplits)
+            {
+                foreach (var split in appSplits)
                 {
-                    if (string.IsNullOrWhiteSpace(project))
-                        validationErrors.Add($"The '{nameof(DockerUISettings.AppSplits)}' section must be keyed by project name");
+                    var stackKey = split.Key ?? string.Empty;
 
-                    foreach (var service in services)
+                    if (stackKey.Length == 0)
+                    {
+                        validationErrors.Add(
+                            $"The '{DockerUISettings.Section}:{nameof(DockerUISettings.AppSplits)}' entries name the stack with a " +
+                            $"'{nameof(AppSplitSettings.Key)}' value, '{AppKey.DockerProject("<project>")}'.");
+                    }
+                    else if (!AppKey.TryDockerTarget(stackKey, out var splitTarget) ||
+                        splitTarget.Kind != AppKey.DockerTargetKind.Stack)
+                    {
+                        validationErrors.Add(
+                            $"The '{DockerUISettings.Section}:{nameof(DockerUISettings.AppSplits)}' section names a stack by its card " +
+                            $"key, not by project name: '{stackKey}' must read '{AppKey.DockerProject("<project>")}'.");
+                    }
+
+                    foreach (var service in split.Services ?? [])
                     {
                         if (string.IsNullOrWhiteSpace(service))
-                            validationErrors.Add($"The '{nameof(DockerUISettings.AppSplits)}:{project}' list must not contain empty service names");
+                            validationErrors.Add($"The '{nameof(DockerUISettings.AppSplits)}:{stackKey}' list must not contain empty service names");
                     }
                 }
             }
 
-            if (settings.Apps is { } appOverrides)
+            if (IsOldCardMap(nameof(DockerUISettings.Apps)))
             {
-                foreach (var (appName, appSettings) in appOverrides)
+                validationErrors.Add(CardMapShapeMessage(
+                    nameof(DockerUISettings.Apps),
+                    nameof(AppUserSettings.Key),
+                    "its overrides (name, url, icon, color, hidden)",
+                    OldCardNames(nameof(DockerUISettings.Apps))));
+            }
+            else if (settings.Apps is { } appOverrides)
+            {
+                foreach (var appSettings in appOverrides)
                 {
+                    var appKey = appSettings.Key ?? string.Empty;
+
+                    if (appKey.Length == 0)
+                        validationErrors.Add(UnkeyedEntryMessage(nameof(DockerUISettings.Apps), nameof(AppUserSettings.Key)));
+                    else if (!AppKey.IsQualified(appKey))
+                        validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.Apps), appKey));
+
                     if (!IsValidIconHue(appSettings.Color))
-                        validationErrors.Add($"The '{nameof(DockerUISettings.Apps)}:{appName}:{nameof(AppUserSettings.Color)}' setting must be between 0 and {MaxIconHue}");
+                        validationErrors.Add($"The '{nameof(DockerUISettings.Apps)}:{appKey}:{nameof(AppUserSettings.Color)}' setting must be between 0 and {MaxIconHue}");
+                }
+
+                // Two entries for one card would make the card's settings depend on the file's
+                // order, so an accidental duplicate from a hand edit is named instead.
+                foreach (var duplicate in appOverrides
+                    .Where(entry => !string.IsNullOrWhiteSpace(entry.Key))
+                    .GroupBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Where(group => group.Count() > 1))
+                {
+                    validationErrors.Add($"The '{DockerUISettings.Section}:{nameof(DockerUISettings.Apps)}' section names the card '{duplicate.Key}' more than once; keep one entry per card");
+                }
+            }
+
+            if (settings.Order is { } order)
+            {
+                foreach (var entry in order)
+                {
+                    if (!AppKey.IsQualified(entry))
+                        validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.Order), entry));
                 }
             }
 
             if (settings.KnownApps is { } knownApps)
             {
-                foreach (var appName in knownApps)
+                foreach (var appKey in knownApps)
                 {
-                    if (string.IsNullOrWhiteSpace(appName))
-                        validationErrors.Add($"The '{nameof(DockerUISettings.KnownApps)}' list must not contain empty app names");
+                    if (!AppKey.IsQualified(appKey))
+                        validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.KnownApps), appKey));
                 }
             }
 
@@ -135,6 +203,69 @@ namespace Api.Settings
 
             return validationErrors.Count > 0 ? ValidateOptionsResult.Fail(validationErrors) : ValidateOptionsResult.Success;
         }
+
+        /// <summary>
+        /// The message for a settings entry that names a card by bare name instead of by card
+        /// key. This build keys cards by source (see <see cref="AppKey"/>), and an
+        /// unqualified key is always a file written by an older version: naming the grammar is
+        /// what makes the failure fixable rather than mysterious.
+        /// </summary>
+        static string UnqualifiedKeyMessage(string section, string entry) =>
+            $"The '{DockerUISettings.Section}:{section}' entry '{entry}' is an app name, not a card key. Cards are keyed by " +
+            $"their source and what makes them unique within it: {AppKey.Grammar}. Re-create " +
+            "the section with the current keys (the dashboard writes them itself), or delete it and let the dashboard " +
+            "rewrite it.";
+
+        /// <summary>
+        /// Whether a per-card section is the map form an older version wrote: a current list always
+        /// arrives as indexed children ('0', '1', …), so any other child name is a card name that the
+        /// configuration system took for a path segment.
+        /// </summary>
+        bool IsOldCardMap(string sectionName) => OldCardNames(sectionName).Any();
+
+        /// <summary>
+        /// The card names a map-form per-card section holds, as far as they survive: a card key was
+        /// cut at its first ':', so the section's direct children are what the file spells there.
+        /// </summary>
+        IEnumerable<string> OldCardNames(string sectionName) =>
+            configuration.GetSection($"{DockerUISettings.Section}:{sectionName}").GetChildren()
+                .Where(child => !IsListIndex(child.Key))
+                .Select(child => child.Key);
+
+        static bool IsListIndex(string key) => key.Length > 0 && key.All(char.IsAsciiDigit);
+
+        /// <summary>
+        /// The message for a per-card section written as a map keyed by card name. Naming the names
+        /// is the point: the bound model cannot show them (they became path segments), and an operator
+        /// fixing the file by hand needs to know which entries to rewrite.
+        /// </summary>
+        static string CardMapShapeMessage(string sectionName, string keyMember, string otherMembers, IEnumerable<string> names)
+        {
+            var listed = string.Join(", ", names.Take(MaxNamedStaleEntries).Select(name => $"'{name}'"));
+
+            return $"The '{DockerUISettings.Section}:{sectionName}' section is written as a map keyed by card name ({listed}). " +
+                $"This build writes it as a list in which every entry carries its card key in a '{keyMember}' member plus " +
+                $"{otherMembers}: a card key cannot be a JSON property name in this file, because ':' is also the configuration " +
+                $"path separator, so such a name never arrives whole. Cards are keyed by their source and what makes them " +
+                $"unique within it: {AppKey.Grammar}. Re-create the section with '{keyMember}' values (the dashboard writes " +
+                "it itself), or delete it and let the dashboard rewrite it.";
+        }
+
+        /// <summary>
+        /// The message for a per-card entry that carries no key at all. That is what an older
+        /// version's map-form section looks like once the configuration system has read it: the
+        /// card names became path segments, so nothing in the entry identifies a card any more.
+        /// Saying so is what keeps a stale file from reading as an empty settings section - which
+        /// would silently drop hidden cards, pinned order and colors.
+        /// </summary>
+        static string UnkeyedEntryMessage(string section, string keyMember) =>
+            $"The '{DockerUISettings.Section}:{section}' section has an entry with no '{keyMember}' value. This build writes " +
+            $"that section as a list of entries that each name their card ('{{\"{keyMember}\": \"Docker:<project>\", ...}}'); an " +
+            "older version wrote it as a map keyed by card name, which cannot be read here because ':' is also the " +
+            $"configuration path separator. Cards are keyed by their source and what makes them unique within it: " +
+            $"{AppKey.Grammar}. Re-create the section in the current form (the dashboard writes it itself), or delete it " +
+            "and let the dashboard rewrite it.";
+
 
         /// <summary>
         /// The rules that decide whether the 'Auth' section is self-consistent: the mode is a setting

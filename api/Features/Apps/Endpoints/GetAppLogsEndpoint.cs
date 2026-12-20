@@ -1,21 +1,23 @@
 using System.Text;
 using Api.Features.Apps.Models;
 using Api.Features.Apps.Runtime;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Features.Apps.Endpoints
 {
+    /// <summary>GET /api/apps/logs?app=&lt;key&gt;</summary>
     internal static class GetAppLogsEndpoint
     {
         public static void Map(IEndpointRouteBuilder group)
         {
-            group.MapGet("/{name}/logs", async (
-                string name,
+            group.MapGet("/logs", async (
+                [FromQuery] string app,
                 IAppRuntime runtime,
                 AppService appService,
                 CancellationToken cancellationToken) =>
             {
-                AppNameValidator.Validate(name);
-                var targets = await appService.ResolveAppUnitsAsync(name, cancellationToken).ConfigureAwait(false);
+                AppKeyValidator.Validate(app);
+                var targets = await appService.ResolveAppUnitsAsync(app, cancellationToken).ConfigureAwait(false);
                 var outputs = await runtime.ReadLogsAsync(targets, cancellationToken).ConfigureAwait(false);
                 var logs = new StringBuilder();
                 var hasLogs = false;

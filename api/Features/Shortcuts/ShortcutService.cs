@@ -53,6 +53,11 @@ namespace Api.Features.Shortcuts
                     .Any(shortcut => string.Equals(shortcut.Name, newName, StringComparison.OrdinalIgnoreCase)))
                 throw new ConflictException($"A shortcut named '{newName}' already exists.");
 
+            // A manual shortcut's card key is its name, so renaming it moves its card's
+            // settings; a discovered card is keyed by the endpoint it opens, so renaming it
+            // changes nothing but the title. The old key is taken from the record as it was.
+            var oldKey = AppKey.ForShortcut(shortcuts[index]);
+
             shortcuts[index] = shortcuts[index] with
             {
                 Name = newName,
@@ -60,19 +65,21 @@ namespace Api.Features.Shortcuts
                 Icon = NormalizeIcon(input.Icon),
             };
 
-            // A renamed shortcut must keep its place in the user's custom order, so the
-            // order entry is rewritten to the new name before the change is broadcast.
-            if (!string.Equals(name, newName, StringComparison.OrdinalIgnoreCase))
-                settingsStore.RenameInAppOrder(name, newName);
+            if (!string.Equals(name, newName, StringComparison.Ordinal))
+                settingsStore.RenameInAppOrder(oldKey, AppKey.ForShortcut(shortcuts[index]));
 
             return await SaveAndBroadcastAsync(shortcuts, cancellationToken).ConfigureAwait(false);
         }
 
-        /// <summary>Sets the hidden state of the shortcut with the given name; false when no such shortcut exists.</summary>
-        public bool SetHidden(string name, bool hidden)
+        /// <summary>
+        /// Sets the hidden state of the shortcut whose card key is the given one (see
+        /// <see cref="AppKey.ForShortcut"/>); false when no such shortcut exists.
+        /// </summary>
+        public bool SetHidden(string appKey, bool hidden)
         {
             var shortcuts = store.Load().ToList();
-            var index = FindIndex(shortcuts, name);
+            var index = shortcuts.FindIndex(shortcut =>
+                string.Equals(AppKey.ForShortcut(shortcut), appKey, StringComparison.Ordinal));
 
             if (index < 0)
                 return false;

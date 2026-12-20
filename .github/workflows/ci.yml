@@ -112,8 +112,8 @@ jobs:
         run: |
           # <Version> in the csproj is the only place the version is written, and bumping
           # it IS the release decision (AGENTS.md §Releases and beta builds): merging a PR
-          # that bumps it publishes v<version>. A merge that does not bump it is still
-          # deployed as :latest and its sha tag - it just is not a release.
+          # that bumps it publishes v<version>. A merge that does not bump it only moves
+          # :latest - it is not a release.
           VERSION=$(grep -oPm1 '(?<=<Version>)[^<]+' api/Api.csproj)
           if [ -z "$VERSION" ]; then
             echo "::error::No <Version> found in api/Api.csproj - the release flow has no version to publish."

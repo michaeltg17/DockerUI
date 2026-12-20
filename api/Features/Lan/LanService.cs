@@ -13,10 +13,11 @@ namespace Api.Features.Lan
     /// <summary>
     /// Coordinates a LAN scan: discovers services, auto-adds any new ones as 'lan' shortcuts,
     /// and enriches them (page title, favicon) so the cards show a real name and icon.
-    /// A finding is skipped when something already surfaces its address: a runtime app that
-    /// exposes it (the dashboard base host plus a published port in docker, or a NodePort in
-    /// kubernetes), or a shortcut that opens it — including a manual shortcut the user named
-    /// after the host, which is matched by its url, not just by the card name.
+    /// One card per open endpoint (host, port), not one per host. A finding is skipped when
+    /// something already surfaces its address: a runtime app that exposes it (the dashboard
+    /// base host plus a published port in docker, or a NodePort in kubernetes), or a shortcut
+    /// that opens it - including a manual shortcut the user named after the host, which is
+    /// matched by its url, not just by the card name.
     /// </summary>
     internal sealed class LanService(
         LanScanner scanner,
@@ -56,7 +57,7 @@ namespace Api.Features.Lan
             var shortcutEndpoints = new HashSet<(string Host, int Port)>();
 
             foreach (var shortcut in existing)
-                if (EndpointOf(shortcut.Url) is { } shortcutEndpoint)
+                if (AppKey.LanEndpointOf(shortcut.Url) is { } shortcutEndpoint)
                     shortcutEndpoints.Add(shortcutEndpoint);
 
             var toEnrich = new List<Shortcut>();
@@ -64,7 +65,7 @@ namespace Api.Features.Lan
 
             foreach (var finding in findings)
             {
-                var endpoint = EndpointOf(finding.Url);
+                var endpoint = AppKey.LanEndpointOf(finding.Url);
                 var coveredByRuntime = endpoint is { } runtimeEndpoint && runtimeAddresses.Contains(runtimeEndpoint);
 
                 if (byName.TryGetValue(finding.Name, out var match))
@@ -145,22 +146,6 @@ namespace Api.Features.Lan
                         DisplayName = enrichment.Title ?? existing[i].DisplayName,
                     };
             }
-        }
-
-        /// <summary>
-        /// The (host, port) a url opens, with default ports resolved, since findings on
-        /// 80/443 carry no explicit port in their url. Null when the url is not absolute.
-        /// </summary>
-        static (string Host, int Port)? EndpointOf(string url)
-        {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed))
-                return null;
-
-            var port = parsed.IsDefaultPort
-                ? (parsed.Scheme == Uri.UriSchemeHttps ? 443 : 80)
-                : parsed.Port;
-
-            return (parsed.IdnHost, port);
         }
     }
 }

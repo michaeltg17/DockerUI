@@ -1,11 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+
 namespace Api.Features.Shortcuts.Endpoints
 {
+    /// <summary>DELETE /api/shortcuts?name=&lt;name&gt;</summary>
     internal static class DeleteShortcutEndpoint
     {
         public static void Map(IEndpointRouteBuilder group)
         {
-            group.MapDelete("/{name}", async (
-                string name,
+            group.MapDelete("/", async (
+                [FromQuery] string name,
                 ShortcutService shortcutService,
                 CancellationToken cancellationToken) =>
             {

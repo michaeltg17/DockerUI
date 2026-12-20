@@ -9,6 +9,6 @@ export interface AppSettings {
   url: string;
 }
 
-/** Persist the display name, icon, and url overrides of an app. */
-export const setAppSettings = (name: string, settings: AppSettings) =>
-  http.put<void>(`/apps/${encodeURIComponent(name)}/settings`, settings);
+/** Persist the display name, icon, and url overrides of the card the given key names. */
+export const setAppSettings = (key: string, settings: AppSettings) =>
+  http.put<void>('/apps/settings', settings, { params: { app: key } });

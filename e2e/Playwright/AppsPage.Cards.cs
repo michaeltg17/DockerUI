@@ -8,6 +8,35 @@ public sealed partial class AppsPage
     /// <summary>The card (button) of the given app, addressed via its name heading.</summary>
     public ILocator Card(string appName) => Main.GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = appName, Exact = true }).Locator("xpath=ancestor::button");
 
+    /// <summary>
+    /// The card whose disambiguating key subtitle reads exactly the given card key. Two cards may
+    /// share a title — a shortcut named like a stack, the same workload in two namespaces — and the
+    /// key is the only thing that tells them apart on screen; that subtitle is rendered only for a
+    /// duplicated title, so this addresses exactly the cards that a title cannot identify.
+    /// </summary>
+    public ILocator CardByKey(string cardKey) => Main.Locator($"[data-card-key='{cardKey}']").Locator("xpath=ancestor::button");
+
+    /// <summary>
+    /// The card keys the grid disambiguates with a subtitle — i.e. the cards whose title is
+    /// shared. The raw key is read from the attribute rather than the rendered text, so an
+    /// assertion is about the identity, not about how it is typeset.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> CardKeyLabelsAsync()
+    {
+        var subtitles = Main.Locator("[data-card-key]");
+        var count = await subtitles.CountAsync();
+        var keys = new List<string>(count);
+
+        for (var i = 0; i < count; i++)
+            keys.Add(await subtitles.Nth(i).GetAttributeAsync("data-card-key") ?? string.Empty);
+
+        return keys;
+    }
+
+    /// <summary>The text of the subtitle that disambiguates the card with the given key.</summary>
+    public async Task<string> CardKeyTextAsync(string cardKey) =>
+        await Main.Locator($"[data-card-key='{cardKey}']").TextContentAsync() ?? string.Empty;
+
     /// <summary>The 'New' tag on the given app's card; shown while a newly detected docker app awaits its first interaction.</summary>
     public ILocator NewTag(string appName) => Card(appName).GetByText("New", new LocatorGetByTextOptions { Exact = true });
 
@@ -78,6 +107,33 @@ public sealed partial class AppsPage
 
     /// <summary>The given app's card, matched only while the card's data-state attribute equals the given state.</summary>
     public ILocator CardInState(string appName, string state) => Main.GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = appName, Exact = true }).Locator($"xpath=ancestor::button[@data-state='{state}']");
+
+    /// <summary>
+    /// Waits until a card addressed by its key subtitle reaches the given state — the form to use
+    /// when several cards share a title and a heading can no longer single one out.
+    /// </summary>
+    public async Task WaitForStateByKeyAsync(string cardKey, string state, int timeoutMs = StateChangeTimeoutMs)
+        => await Main.Locator($"[data-card-key='{cardKey}']").Locator($"xpath=ancestor::button[@data-state='{state}']")
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs });
+
+    /// <summary>Waits until exactly the given number of cards show this title.</summary>
+    public async Task WaitForCardTitlesAsync(string title, int count, int timeoutMs = StateChangeTimeoutMs)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+
+        while (true)
+        {
+            var titles = await CardNamesAsync();
+
+            if (titles.Count(name => string.Equals(name, title, StringComparison.Ordinal)) == count)
+                return;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"The grid did not show {count} cards titled '{title}'.");
+
+            await Task.Delay(200);
+        }
+    }
 
     /// <summary>The app card icon image (absent when the app falls back to its initials).</summary>
     public ILocator CardIconImage(string appName) => Card(appName).Locator("img");

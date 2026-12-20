@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Api.Features.Apps.Endpoints
 {
+    /// <summary>The custom card order: the card keys, in the order the user arranged them.</summary>
     internal sealed record AppOrder(IReadOnlyCollection<string> Order);
 
     internal static class SetAppOrderEndpoint
@@ -20,9 +21,9 @@ namespace Api.Features.Apps.Endpoints
                 CancellationToken cancellationToken) =>
             {
                 var order = (input.Order ?? [])
-                    .Select(name => name?.Trim() ?? string.Empty)
-                    .Where(name => name.Length > 0)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(key => key?.Trim() ?? string.Empty)
+                    .Where(key => key.Length > 0)
+                    .Distinct(StringComparer.Ordinal)
                     .ToList();
 
                 settingsStore.SaveAppOrder(order);

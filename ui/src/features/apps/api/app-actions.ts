@@ -4,11 +4,13 @@ import type { App } from '../types';
 
 type AppAction = 'start' | 'stop' | 'restart';
 
-const performAction = (action: AppAction, name: string) =>
-  http.post<App>(`/apps/${encodeURIComponent(name)}/${action}`);
+// A card is addressed by its key, which contains ':' (and, for a shortcut, anything
+// at all), so it travels as a query value rather than a path segment.
+const performAction = (action: AppAction, key: string) =>
+  http.post<App>(`/apps/${action}`, null, { params: { app: key } });
 
-export const startApp = (name: string) => performAction('start', name);
+export const startApp = (key: string) => performAction('start', key);
 
-export const stopApp = (name: string) => performAction('stop', name);
+export const stopApp = (key: string) => performAction('stop', key);
 
-export const restartApp = (name: string) => performAction('restart', name);
+export const restartApp = (key: string) => performAction('restart', key);

@@ -53,12 +53,36 @@ through its socket.
   sentinel) both treat their first observation as the baseline and act only on later
   changes. `DockerUI:KnownApps` grows on purpose — pruning it would re-tag a
   redeployed stack as new.
-- The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any address
+- A card's identity is its **card key**, never a name: `AppKey` (`api/Domain/`) is the
+  grammar (`Docker:<project>`, `Docker:<project>:<service>`, `Docker:Container:<name>`,
+  `Kubernetes:<ns>:<Kind>:<name>`, `Shortcut:<name>`, `Lan:<host>:<port>`) and the only way
+  to build or read one. Keys address the settings (`Apps`, `AppSplits`, `Order`, `KnownApps`,
+  `PodSpec`, `LastReplicas`) — but in `appsettings.json` a key is always a **value**
+  (`{"Key": "Docker:<project>", …}`; `Apps` and `AppSplits` are lists), never the JSON property
+  name an entry is filed under: the configuration provider splits property names on `:`, which
+  every key contains, so a key written as a name arrives cut in half (verified with a minimal
+  `ConfigurationBuilder` probe: a plain `:` and a JSON-escaped `\u003A` both split, only a literal
+  backslash survives — and a map-form section binds to entries whose `Key` is null). For the same
+   reason the API takes keys as `?app=<key>` query values, never path segments — a
+   shortcut name may contain `/`, `#` or `:`. Keys also address the hub and the UI's
+   card map. `AppDto.Key` is unique; `Name` (what the runtime or user calls it) and
+   `DisplayName` (the title) are display values and may collide — two cards sharing
+   a title is a supported state, and the grid labels those cards with their key
+   (`ui/src/features/apps/card-key.ts`). Nothing may look a card up by a bare name.
+   In the settings file, an entry with no `Key` or with an unqualified key is a
+  boot error naming the section and the entries it found (`DockerUISettingsValidator`) — that
+  includes the map form older versions wrote, which cannot be read at all for the `:` separator
+  reason above. A silently ignored entry would drop a hidden card, a pinned order or a color;
+  there is no migration from the old name-keyed settings on purpose.
+- The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any endpoint
   a docker/kubernetes app or an existing shortcut already opens, and drops an existing
-  `lan` shortcut once a runtime starts exposing its address.
-- Icon hues are derived, never stored: `AppCatalog.IconHue(source, name)` is the only
-  place a card's default hue is resolved (a hash of the source and the card name), and
-  `DockerUI:Apps.<name>.Color` — a value only the *user* sets, never the app — is the one
+  `lan` shortcut once a runtime starts exposing its address. Dedup is by `(host, port)`, never
+  by a card's name: `LanScanner` yields one finding per open endpoint, so one host serving two
+  probed ports is two cards.
+- Icon hues are derived, never stored: `AppCatalog.IconHue(source, key)` is the only
+  place a card's default hue is resolved (a hash of the source and the card key), and
+  the `Color` member of the card's `DockerUI:Apps` entry — a value only the *user*
+  sets, never the app — is the one
   hue that can appear in the settings file (it overrides a runtime card's derived hue;
   shortcut and LAN cards always use the derived one). Nothing may persist a decided hue:
   the same card has to come back in the same color in a fresh process with an empty
@@ -271,13 +295,22 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   the built test dll (xunit v3 in-process runner): `dotnet test` fails to
   discover xunit v3 tests on this machine's SDK. CI runs the suite inside the
   `Dockerfile.ci` container with the runner's Docker socket mounted and
-  `--network host` (the scenarios publish ports on the runner's localhost,
-  5010-5016). The checkout is mounted onto its own path (`-w` +
+  `--network host` (the scenarios publish ports on the runner's localhost, one per
+  scenario from 5010 up - the wiki's Development page lists the block). The
+  checkout is mounted onto its own path (`-w` +
   `-v ws:ws`): the scenario compose files bind-mount `./appsettings.json`,
   and the daemon resolves that source on its own host, so the client's and
   the daemon's view of the path must be identical. The dashboard lists every
   compose project on the machine, so scenarios assert on their own apps, not
   the full card list.
+ - E2E: a scenario's `appsettings.json` is bind-mounted and the dashboard
+   **rewrites it while the scenario runs** (its own baseline write of
+   `DockerUI:KnownApps`, the order it was asked to keep, per-card entries), so a
+   finished or interrupted run leaves that fixture modified. `git checkout --
+   e2e/scenarios/<name>/appsettings.json` before the next run: one run's leftover
+   override - an explicit empty `Icon`, a pinned order, a hidden card - reads as a
+   regression in the tests that follow, and the file they fail on is not the one
+   under review.
  - E2E kubernetes scenario: the fixture creates a kind cluster
    (`e2e/Environments/KubernetesCluster.cs`, cluster `dockerui-e2e-k8s`) before
    the dashboard boots, applies `e2e/scenarios/kubernetes/workloads.yaml`

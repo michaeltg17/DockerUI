@@ -9,13 +9,24 @@ namespace Api.Features.Lan
 {
     /// <summary>
     /// Discovers services on the LAN: a parallel TCP probe of every host/port in the subnet,
-    /// plus an mDNS browse for advertised web services. Returns at most one finding per host.
+    /// plus an mDNS browse for advertised web services. One finding per open endpoint
+    /// (host, port): a host running several services yields several cards. One per host was
+    /// the old shape, and it hid everything else on the machine — on a single-node cluster
+    /// where every app is bound to the node, the first port in the list was the only card.
     /// </summary>
     internal sealed partial class LanScanner(ILogger<LanScanner> logger)
     {
         const int HostConcurrency = 50;
         const int MdnsBrowseMs = 3000;
         const int MaxSubnetPrefix = 8;
+
+        /// <summary>
+        /// The ports a url writes without saying so. A finding on one of them is named by the
+        /// bare host, exactly like its url is: the port carries no information the scheme does
+        /// not already carry.
+        /// </summary>
+        const int DefaultHttpPort = 80;
+        const int DefaultHttpsPort = 443;
 
         static readonly string[] MdnsServiceTypes = ["_http._tcp", "_https._tcp"];
 
@@ -25,15 +36,14 @@ namespace Api.Features.Lan
             var mdnsTask = settings.Mdns ? BrowseMdnsAsync(cancellationToken) : Task.FromResult<IReadOnlyList<LanFinding>>([]);
             var results = await Task.WhenAll([subnetTask, mdnsTask]);
 
+            // Deduped by the endpoint, never by the card name: two hosts can be named the same
+            // (and a host's 80 and 443 both are), while two findings of the same endpoint are
+            // one service seen twice — the subnet probe and the mDNS browse, typically.
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var findings = new List<LanFinding>();
 
-            foreach (var finding in results[0])
-                if (seen.Add(finding.Name))
-                    findings.Add(finding);
-
-            foreach (var finding in results[1])
-                if (seen.Add(finding.Name))
+            foreach (var finding in results[0].Concat(results[1]))
+                if (seen.Add(finding.Url))
                     findings.Add(finding);
 
             return findings;
@@ -82,8 +92,8 @@ namespace Api.Features.Lan
                 }
             }).ToList();
 
-            foreach (var finding in (await Task.WhenAll(probes)).Where(finding => finding is not null))
-                findings.Add(finding!);
+            foreach (var findingsOfHost in await Task.WhenAll(probes))
+                findings.AddRange(findingsOfHost);
 
             return findings;
         }
@@ -108,7 +118,7 @@ namespace Api.Features.Lan
                     foreach (var service in browser.CurrentServices())
                     {
                         if (service.Address is { } address && service.Port > 0)
-                            findings.Add(new LanFinding(address.ToString(), BuildUrl(address, service.Port)));
+                            findings.Add(new LanFinding(NameFor(address, service.Port), BuildUrl(address, service.Port)));
                     }
                 }
             }
@@ -178,18 +188,34 @@ namespace Api.Features.Lan
             }
         }
 
-        static async Task<LanFinding?> ProbeHostAsync(IPAddress host, int[] ports, TimeSpan timeout, CancellationToken cancellationToken)
+        /// <summary>
+        /// One finding per open port of one host. The first open port only was the old shape:
+        /// a machine running several web services is one card, and on a single-node cluster
+        /// where every app answers on the node's address that hides all of them but one.
+        /// </summary>
+        static async Task<IReadOnlyList<LanFinding>> ProbeHostAsync(IPAddress host, int[] ports, TimeSpan timeout, CancellationToken cancellationToken)
         {
             var probes = ports
                 .Select(async port => (Port: port, Open: await ProbePortAsync(host, port, timeout, cancellationToken)))
                 .ToList();
-            var results = await Task.WhenAll(probes);
-            var openPort = results.FirstOrDefault(result => result.Open).Port;
 
-            return openPort > 0
-                ? new LanFinding(host.ToString(), BuildUrl(host, openPort))
-                : null;
+            var results = await Task.WhenAll(probes);
+
+            return [.. results
+                .Where(result => result.Open)
+                .Select(result => new LanFinding(NameFor(host, result.Port), BuildUrl(host, result.Port)))];
         }
+
+        /// <summary>
+        /// The card's name for one endpoint: the address, plus the port when the url would not
+        /// say it anyway. Ports 80/443 are the scheme's own port and carry no information, so a
+        /// finding on them is named by the bare address - exactly how its url reads.
+        /// </summary>
+        static string NameFor(IPAddress host, int port) => port switch
+        {
+            DefaultHttpPort or DefaultHttpsPort => host.ToString(),
+            _ => $"{host}:{port}",
+        };
 
         static async Task<bool> ProbePortAsync(IPAddress host, int port, TimeSpan timeout, CancellationToken cancellationToken)
         {
@@ -285,8 +311,8 @@ namespace Api.Features.Lan
 
         static string BuildUrl(IPAddress host, int port) => port switch
         {
-            80 => $"http://{host}",
-            443 => $"https://{host}",
+            DefaultHttpPort => $"http://{host}",
+            DefaultHttpsPort => $"https://{host}",
             _ => $"http://{host}:{port}",
         };
 

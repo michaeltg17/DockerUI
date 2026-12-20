@@ -16,6 +16,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { cn } from '@/utils/cn';
 
 import { getAppLogs } from '../api/get-logs';
+import { describeCardKey } from '../card-key';
 import {
   useJoinApp,
   useRestartApp,
@@ -37,6 +38,11 @@ type AppCardProps = {
   app: App;
   /** True while the docker app is still 'new' (detected, not yet interacted with). */
   isNew: boolean;
+  /**
+   * True when another card shows this card's title too: the card then spells out
+   * its key under the title, which is the only way to tell the two apart.
+   */
+  showKeyHint: boolean;
   /** Reports the first UI interaction with the card, clearing its 'new' tag. */
   onInteract: () => void;
   draggable: boolean;
@@ -51,6 +57,7 @@ type AppCardProps = {
 export const AppCard = ({
   app,
   isNew,
+  showKeyHint,
   onInteract,
   draggable,
   isDragging,
@@ -154,7 +161,7 @@ export const AppCard = ({
         icon: <EyeOff className="size-4" aria-hidden="true" />,
         isLoading: setVisibility.isPending,
         onSelect: () =>
-          void setVisibility.mutate({ name: app.name, hidden: true }),
+          void setVisibility.mutate({ key: app.key, hidden: true }),
       },
       {
         id: 'delete',
@@ -189,6 +196,16 @@ export const AppCard = ({
               <h3 className="max-w-full truncate text-sm font-medium">
                 {app.displayName}
               </h3>
+              {showKeyHint && (
+                // Two shortcuts (or a shortcut and a runtime app) with the same title:
+                // say which is which. Only shown then.
+                <span
+                  className="block max-w-full truncate text-[10px] leading-tight text-muted-foreground"
+                  data-card-key={app.key}
+                >
+                  {describeCardKey(app.key)}
+                </span>
+              )}
             </button>
           </AppMenu>
           {isDragging && <DropIndicator />}
@@ -220,10 +237,10 @@ export const AppCard = ({
     );
   }
 
-  // A split part ('project-service') can be joined back into its stack. A docker stack
-  // offers Split when at least two services remain, or when one remains next to services
-  // already split out (splitting it moves the stack card to parts too). Split/join are
-  // docker concepts (compose projects); kubernetes apps never offer them.
+  // A split part (key 'Docker:<project>:<service>') can be joined back into its stack. A
+  // docker stack offers Split when at least two services remain, or when one remains next
+  // to services already split out (splitting it moves the stack card to parts too).
+  // Split/join are docker concepts (compose projects); kubernetes apps never offer them.
   const isPart = app.splitFrom !== null;
   const canSplit =
     app.source === 'docker' &&
@@ -235,7 +252,7 @@ export const AppCard = ({
     label: 'Join',
     icon: <Combine className="size-4" aria-hidden="true" />,
     disabled: joinApp.isPending,
-    onSelect: () => void joinApp.mutate(app.name),
+    onSelect: () => void joinApp.mutate(app.key),
   };
 
   const splitItem: AppMenuItem = {
@@ -248,7 +265,7 @@ export const AppCard = ({
         label: service.name,
         disabled: splitApp.isPending,
         onSelect: () =>
-          void splitApp.mutate({ name: app.name, services: [service.name] }),
+          void splitApp.mutate({ key: app.key, services: [service.name] }),
       })),
       // Services already split out: shown checked, not actionable again.
       ...app.splitServices.map((service) => ({
@@ -288,7 +305,7 @@ export const AppCard = ({
       icon: <Play className="size-4" aria-hidden="true" />,
       disabled: isBusy || isRunning,
       isLoading: startApp.isPending,
-      onSelect: () => void startApp.mutate(app.name),
+      onSelect: () => void startApp.mutate(app.key),
     },
     {
       id: 'stop',
@@ -296,7 +313,7 @@ export const AppCard = ({
       icon: <Square className="size-4" aria-hidden="true" />,
       disabled: isBusy || !isRunning,
       isLoading: stopApp.isPending,
-      onSelect: () => void stopApp.mutate(app.name),
+      onSelect: () => void stopApp.mutate(app.key),
     },
     {
       id: 'restart',
@@ -309,7 +326,7 @@ export const AppCard = ({
       ),
       disabled: isBusy || !isRunning,
       isLoading: restartApp.isPending,
-      onSelect: () => void restartApp.mutate(app.name),
+      onSelect: () => void restartApp.mutate(app.key),
     },
     ...(isPart ? [joinItem] : canSplit ? [splitItem] : []),
     {
@@ -323,8 +340,7 @@ export const AppCard = ({
       label: 'Hide',
       icon: <EyeOff className="size-4" aria-hidden="true" />,
       isLoading: setVisibility.isPending,
-      onSelect: () =>
-        void setVisibility.mutate({ name: app.name, hidden: true }),
+      onSelect: () => void setVisibility.mutate({ key: app.key, hidden: true }),
     },
   ].map(withInteraction);
 
@@ -361,18 +377,18 @@ export const AppCard = ({
                 <span
                   role="button"
                   tabIndex={0}
-                  aria-label={`Start ${app.name}`}
+                  aria-label={`Start ${app.displayName}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     reportInteraction();
-                    void startApp.mutate(app.name);
+                    void startApp.mutate(app.key);
                   }}
                   onKeyDown={(event) => {
                     if (event.key !== 'Enter' && event.key !== ' ') return;
                     event.preventDefault();
                     event.stopPropagation();
                     reportInteraction();
-                    void startApp.mutate(app.name);
+                    void startApp.mutate(app.key);
                   }}
                   className="absolute inset-0 flex cursor-pointer items-center justify-center"
                 >
@@ -403,7 +419,7 @@ export const AppCard = ({
               {isBusy && (
                 <span
                   role="progressbar"
-                  aria-label={`Updating ${app.name}`}
+                  aria-label={`Updating ${app.displayName}`}
                   className="absolute inset-x-3 bottom-2 h-1 overflow-hidden rounded-full bg-slate-900/30"
                 >
                   <span
@@ -419,6 +435,16 @@ export const AppCard = ({
             <h3 className="min-w-0 max-w-full truncate text-sm font-medium">
               {app.displayName}
             </h3>
+            {showKeyHint && (
+              // Another card carries this same title, so the card says what makes it
+              // itself: its key, spelled out. Only shown in that case.
+              <span
+                className="block max-w-full truncate text-[10px] leading-tight text-muted-foreground"
+                data-card-key={app.key}
+              >
+                {describeCardKey(app.key)}
+              </span>
+            )}
           </button>
         </AppMenu>
         {isDragging && <DropIndicator />}
@@ -430,9 +456,9 @@ export const AppCard = ({
       />
       <LogsDialog
         open={logsOpen}
-        title={`${app.name} logs`}
-        scope={app.name}
-        fetchLogs={() => getAppLogs(app.name)}
+        title={`${app.displayName} logs`}
+        scope={app.key}
+        fetchLogs={() => getAppLogs(app.key)}
         onClose={() => setLogsOpen(false)}
       />
     </>

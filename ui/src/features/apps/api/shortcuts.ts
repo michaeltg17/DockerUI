@@ -15,8 +15,10 @@ export const suggestIcon = (name: string, images: string[]) =>
 export const addShortcut = (shortcut: Shortcut) =>
   http.post<Shortcut[]>('/shortcuts', shortcut);
 
+// A shortcut is identified inside 'DockerUI:Shortcuts' by its name, which may contain
+// anything, so it travels as a query value rather than a path segment.
 export const updateShortcut = (name: string, shortcut: Shortcut) =>
-  http.put<Shortcut[]>(`/shortcuts/${encodeURIComponent(name)}`, shortcut);
+  http.put<Shortcut[]>('/shortcuts', shortcut, { params: { name } });
 
 export const deleteShortcut = (name: string) =>
-  http.delete<void>(`/shortcuts/${encodeURIComponent(name)}`);
+  http.delete<void>('/shortcuts', { params: { name } });

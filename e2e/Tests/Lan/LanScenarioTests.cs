@@ -12,31 +12,40 @@ namespace E2E.Tests.Lan;
 /// End-to-end tests for on-demand LAN discovery: the subnet scan finds the demo services,
 /// adds the ones nothing else surfaces as 'lan' shortcuts, enriches them with their page
 /// name — the title, or for a titleless page the best semantic fallback — and shows them on
-/// the grid. Findings an existing card already reaches — a Docker app's published port, or a
+/// the grid. One finding per open endpoint, so a host serving two probed ports gets two
+/// cards. Findings an existing card already reaches — a Docker app's published port, or a
 /// manual shortcut under its own name — are skipped.
 /// </summary>
 [Trait("Scenario", "lan")]
 [Collection(nameof(E2eCollectionFixture))]
 public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture browser) : IClassFixture<LanEnvironment>
 {
-    const string Subnet = "172.30.0.0/28";
+    const string Subnet = "10.140.0.0/28";
 
-    const string ServiceIp = "172.30.0.2";
+    const string ServiceIp = "10.140.0.2";
     const string ServiceTitle = "E2E LAN Service";
 
-    const string DedupIp = "172.30.0.4";
+    const string DedupIp = "10.140.0.4";
 
-    const string ShortcutIp = "172.30.0.5";
+    const string ShortcutIp = "10.140.0.5";
 
     const string ShortcutName = "E2E NAS";
 
-    const string TitlelessIp = "172.30.0.6";
+    const string TitlelessIp = "10.140.0.6";
 
     const string TitlelessTitle = "E2E Titleless Printer";
 
-    const string MetaIp = "172.30.0.7";
+    const string MetaIp = "10.140.0.7";
 
     const string MetaTitle = "E2E Meta Panel";
+
+    const string MultiIp = "10.140.0.10";
+
+    const int MultiPort = 8090;
+
+    const string MultiConsoleTitle = "E2E Multi Console";
+
+    const string MultiAdminTitle = "E2E Multi Admin";
 
     [Fact]
     public async Task Scan_lan_adds_the_discovered_service_as_a_lan_card()
@@ -68,7 +77,7 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
         await apps.ScanLanAsync(Subnet);
         await apps.ScanCompleteNotification
-            .GetByText("Found 5 services and added 1 new.", new LocatorGetByTextOptions { Exact = true })
+            .GetByText("Found 7 services and added 1 new.", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         var app = await WaitForLanAppAsync(ServiceIp);
@@ -84,11 +93,11 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
 
         await apps.ScanLanAsync(Subnet);
-        // The scan finds all five services but adds nothing new: the demo, the titleless
-        // one, and the meta one are already lan shortcuts, the exposed one is
-        // Docker-reachable, and the nas is a manual shortcut.
+        // The scan finds all seven endpoints but adds nothing new: the demo, the titleless
+        // one, the meta one, and both services on the multi-port host are already lan
+        // shortcuts, the exposed one is Docker-reachable, and the nas is a manual shortcut.
         await apps.ScanCompleteNotification
-            .GetByText("Found 5 services and added 0 new.", new LocatorGetByTextOptions { Exact = true })
+            .GetByText("Found 7 services and added 0 new.", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         var appsJson = await GetAppsJsonAsync();
@@ -108,7 +117,7 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.ScanLanAsync(Subnet);
         await apps.WaitForAppAsync(ShortcutName);
 
-        // The service answers on 172.30.0.5:80, so the scan finds it, but the user's own
+        // The service answers on 10.140.0.5:80, so the scan finds it, but the user's own
         // shortcut already opens that address: no second, ip-named card for the same host.
         var appsJson = await GetAppsJsonAsync();
         using var document = JsonDocument.Parse(appsJson);
@@ -158,6 +167,32 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
         app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
         app.GetProperty("displayName").GetString().Should().Be(MetaTitle, "because a meta title outranks the page heading");
+    }
+
+    [Fact]
+    public async Task Scan_lan_adds_a_card_for_every_service_on_one_host()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+
+        // One machine, two web services on two probed ports. A host is not a service: both
+        // endpoints need their own card, and the non-default one says so in its name the same
+        // way its url does. The first open port only was the old behaviour, which hid one.
+        await DeleteShortcutAsync(MultiIp);
+        await DeleteShortcutAsync($"{MultiIp}:{MultiPort}");
+        await WaitForAppGoneAsync(MultiIp);
+        await WaitForAppGoneAsync($"{MultiIp}:{MultiPort}");
+
+        await apps.ScanLanAsync(Subnet);
+        var console = await WaitForLanAppAsync(MultiIp, enrichedTitle: MultiConsoleTitle);
+        var admin = await WaitForLanAppAsync($"{MultiIp}:{MultiPort}", enrichedTitle: MultiAdminTitle);
+
+        console.GetProperty("url").GetString().Should().Be($"http://{MultiIp}",
+            "because a service on the scheme's own port is named by the bare address");
+        admin.GetProperty("url").GetString().Should().Be($"http://{MultiIp}:{MultiPort}",
+            "because the second service on that host keeps its port, which is the only thing telling them apart");
+        admin.GetProperty("source").GetString().Should().Be("lan", "because both cards came from the same scan");
     }
 
     [Fact]
@@ -234,7 +269,7 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     async Task DeleteShortcutAsync(string name)
     {
         using var client = new HttpClient();
-        var response = await client.DeleteAsync(new Uri(environment.BaseUrl, $"api/shortcuts/{Uri.EscapeDataString(name)}"),
+        var response = await client.DeleteAsync(new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"),
             TestContext.Current.CancellationToken);
 
         // 404 just means a previous run's scan never persisted the shortcut, which is the state wanted.

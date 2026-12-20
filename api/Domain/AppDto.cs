@@ -20,6 +20,13 @@ namespace Api.Domain
     /// standalone pod), a manual shortcut, or a LAN-scanned service, as shown in the UI.
     /// </summary>
     internal sealed record AppDto(
+        // The card's qualified identity (see AppKey): what the API routes, the hub, and every
+        // per-app setting address it by, and the only member guaranteed unique across the
+        // grid. Never shown to a user.
+        string Key,
+        // The name the runtime knows it by (the compose project, the split-out service, the
+        // container, the workload or pod, the shortcut). Presentation and search only — never
+        // a lookup key: two cards may share one, which is exactly what the key exists to allow.
         string Name,
         string DisplayName,
         string? Icon,
@@ -28,8 +35,8 @@ namespace Api.Domain
         IReadOnlyList<AppServiceDto> Services,
         AppSource Source,
         // The icon hue (0-359) for the card. Always resolved before an app reaches the wire:
-        // the user's 'DockerUI:Apps.<name>.Color' override when there is one, otherwise the
-        // hue AppCatalog.IconHue derives from the card's source and name. Never null and never
+        // the user's 'DockerUI:Apps.<key>.Color' override when there is one, otherwise the
+        // hue AppCatalog.IconHue derives from the card's source and key. Never null and never
         // stored: the same card always gets the same hue.
         int Color,
         // Whether the docker app is still tagged 'new': detected after the dashboard's
@@ -39,7 +46,7 @@ namespace Api.Domain
         // The human-readable problem the app is in (crashed, crash-looping, unhealthy, ...),
         // or null when healthy. Always null for shortcuts and lan apps.
         string? Problem = null,
-        // The project a split part was split out of; null for regular apps and shortcuts.
+        // The key of the stack a split part was split out of; null for regular apps and shortcuts.
         string? SplitFrom = null)
     {
         /// <summary>

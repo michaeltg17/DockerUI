@@ -40,6 +40,22 @@ public sealed class ReadOnlySettingsEnvironment : ScenarioEnvironment
     }
 }
 
+/// <summary>The <see cref="ScenarioEnvironment"/> for settings that name cards by bare app name (boot failure).</summary>
+public sealed class LegacyCardNamesEnvironment : ScenarioEnvironment
+{
+    public LegacyCardNamesEnvironment() : base(Scenarios.LegacyCardNames)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for a settings file whose card entries are wrong (boot failure).</summary>
+public sealed class BrokenCardSettingsEnvironment : ScenarioEnvironment
+{
+    public BrokenCardSettingsEnvironment() : base(Scenarios.BrokenCardSettings)
+    {
+    }
+}
+
 /// <summary>The <see cref="ScenarioEnvironment"/> for the kubernetes scenario (kind cluster backend).</summary>
 public sealed class KubernetesEnvironment : ScenarioEnvironment
 {

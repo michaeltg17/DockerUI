@@ -39,6 +39,53 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
     }
 
     [Fact]
+    public async Task The_same_workload_name_in_two_namespaces_stays_two_cards()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        const string workload = "k8s-dup";
+        const string defaultKey = "Kubernetes:default:Deployment:k8s-dup";
+        const string otherKey = "Kubernetes:e2e-two:Deployment:k8s-dup";
+
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+
+        // Two workloads, one name: the namespace is part of the card's identity, so neither
+        // card stands in for the other and the grid labels both with the key that separates them.
+        await apps.WaitForCardTitlesAsync(workload, 2);
+        await apps.WaitForStateByKeyAsync(defaultKey, AppsPage.RunningState);
+        await apps.WaitForStateByKeyAsync(otherKey, AppsPage.RunningState);
+
+        var subtitles = await apps.CardKeyLabelsAsync();
+        subtitles.Should().Contain(defaultKey, "because a title alone would not say which namespace this card controls")
+            .And.Contain(otherKey, "because the other card says the same for its namespace");
+
+        // The subtitle is written for a person: it names the namespace, which is the only
+        // thing distinguishing the two.
+        (await apps.CardKeyTextAsync(otherKey))
+            .Should().Contain("e2e-two", "because the namespace is what tells these two cards apart");
+        (await apps.CardKeyTextAsync(defaultKey))
+            .Should().Contain("default", "because the other card names its own namespace");
+
+        // Acting on one key reaches only that namespace's deployment; the other keeps its pods
+        // and its replica count, which is what #267 lost when the identity was the bare name.
+        (await PostAppActionAsync($"api/apps/stop?app={Uri.EscapeDataString(otherKey)}", cancellationToken))
+            .EnsureSuccessStatusCode();
+
+        await apps.WaitForStateByKeyAsync(otherKey, AppsPage.StoppedState);
+        (await GetFieldAsync("deployment", workload, "spec.replicas", cancellationToken, "e2e-two"))
+            .Should().Be("0", "because the stopped card's deployment is the one that was scaled down");
+        (await GetFieldAsync("deployment", workload, "spec.replicas", cancellationToken, "default"))
+            .Should().Be("1", "because the other namespace's deployment is a separate workload");
+        await apps.WaitForStateByKeyAsync(defaultKey, AppsPage.RunningState);
+
+        (await PostAppActionAsync($"api/apps/start?app={Uri.EscapeDataString(otherKey)}", cancellationToken))
+            .EnsureSuccessStatusCode();
+        await apps.WaitForStateByKeyAsync(otherKey, AppsPage.RunningState);
+    }
+
+    [Fact]
     public async Task NodePort_service_gives_the_workload_card_a_url()
     {
         await using var context = await browser.NewContextAsync(environment);
@@ -236,13 +283,16 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
     static string EscapeDots(string key) => key.Replace(".", "\\.", StringComparison.Ordinal);
 
     /// <summary>Reads one field of a cluster object through kubectl; empty when the object or field is gone.</summary>
-    static async Task<string> GetFieldAsync(string resource, string name, string fieldPath, CancellationToken cancellationToken)
+    static async Task<string> GetFieldAsync(string resource, string name, string fieldPath, CancellationToken cancellationToken, string? namespaceName = null)
     {
-        var result = await DockerCli.RunToolAsync(
-            "kubectl",
-            ScenarioDirectory,
-            ["--kubeconfig", "kubeconfig.yaml", "get", resource, name, "--ignore-not-found", "-o", $"jsonpath={{.{fieldPath}}}"],
-            cancellationToken);
+        List<string> arguments = ["--kubeconfig", "kubeconfig.yaml", "get", resource, name];
+
+        if (namespaceName is not null)
+            arguments.AddRange(["--namespace", namespaceName]);
+
+        arguments.AddRange(["--ignore-not-found", "-o", $"jsonpath={{.{fieldPath}}}"]);
+
+        var result = await DockerCli.RunToolAsync("kubectl", ScenarioDirectory, [.. arguments], cancellationToken);
 
         return result.Succeeded
             ? result.StandardOutput.Trim()
@@ -250,6 +300,17 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
                 $"kubectl get {resource} {name} failed with exit code {result.ExitCode}." +
                 $"\n--- stdout ---\n{result.StandardOutput}" +
                 $"\n--- stderr ---\n{result.StandardError}");
+    }
+
+    /// <summary>
+    /// Sends one of the card actions straight to the API, addressed by card key: the point of
+    /// these assertions is which workload the key reaches, and the UI's menu needs the same
+    /// identity anyway.
+    /// </summary>
+    async Task<HttpResponseMessage> PostAppActionAsync(string path, CancellationToken cancellationToken)
+    {
+        using var client = new HttpClient();
+        return await client.PostAsync(new Uri(environment.BaseUrl, path), content: null, cancellationToken);
     }
 
     static Task<DockerResult> ApplyWorkloadsAsync(CancellationToken cancellationToken)

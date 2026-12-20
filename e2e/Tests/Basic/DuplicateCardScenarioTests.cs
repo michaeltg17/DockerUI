@@ -83,17 +83,26 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
             FindCard(root, $"Shortcut:{StackName}").GetProperty("displayName").GetString().Should().Be(StackName,
                 "because the shortcut shares only the title, so it keeps its own");
 
-            // A shortcut's title lives on its own record, so the runtime-card endpoint refuses it
-            // rather than storing an entry that no card would read.
+            // A shortcut is a card like any other, so its title is a per-card setting too: the
+            // endpoint takes its key, and the shortcut record (the link a person typed) is untouched.
             var shortcutSettings = await PutAsync(client,
                 $"api/apps/settings?app={Uri.EscapeDataString($"Shortcut:{StackName}")}",
                 """{"displayName":"Shortcut Card Title"}""", cancellationToken);
-            shortcutSettings.StatusCode.Should().Be(HttpStatusCode.NotFound,
-                "because a shortcut's title is stored on the shortcut, not in the per-card settings");
+            shortcutSettings.StatusCode.Should().Be(HttpStatusCode.NoContent,
+                "because naming a card is one setting whatever made the card");
+
+            using var retitled = await GetAppsDocumentAsync(client, cancellationToken);
+            var retitledRoot = retitled.RootElement;
+
+            FindCard(retitledRoot, $"Shortcut:{StackName}").GetProperty("displayName").GetString()
+                .Should().Be("Shortcut Card Title", "because the second card was named through its own key");
+            FindCard(retitledRoot, StackKey).GetProperty("displayName").GetString().Should().Be(renamed,
+                "because the two cards stay separate settings even though they share a title");
         }
         finally
         {
             await PutAsync(client, $"api/apps/settings?app={Uri.EscapeDataString(StackKey)}", """{"displayName":""}""", cancellationToken);
+            await PutAsync(client, $"api/apps/settings?app={Uri.EscapeDataString($"Shortcut:{StackName}")}", """{"displayName":""}""", cancellationToken);
             await DeleteShortcutAsync(client, StackName, cancellationToken);
         }
     }

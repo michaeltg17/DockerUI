@@ -157,6 +157,45 @@ internal sealed partial class AppStateStore(AppStateLocation location, ILogger<A
             : null;
 
     /// <summary>
+    /// The services this dashboard has found on the LAN, one per endpoint. They are cards like any
+    /// other, and the operator's settings for them (hidden, name, order) are keyed by the same key.
+    /// </summary>
+    public IReadOnlyList<ObservedLanCard> LanCards => Current?.LanCards ?? [];
+
+    /// <summary>What a scan saw at one endpoint, or null when the dashboard has never been there.</summary>
+    public ObservedLanCard? FindLanCard(string cardKey) =>
+        Current?.LanCards is { } cards
+            ? cards.FirstOrDefault(card => string.Equals(card.Key, cardKey, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>
+    /// Records what a scan saw at each endpoint and drops the endpoints whose card is gone - one the
+    /// runtime surfaces by itself now, for instance. One write for the whole scan, so the file is never
+    /// left holding half of what the scan found, and a scan that found nothing new writes nothing.
+    /// </summary>
+    public void SaveLanScan(IReadOnlyList<ObservedLanCard> found, IReadOnlyList<string> removedKeys) =>
+        Update(root =>
+        {
+            var changed = false;
+
+            foreach (var cardKey in removedKeys)
+                changed |= CardEntries.Remove(root, nameof(ObservedState.LanCards), cardKey);
+
+            foreach (var card in found)
+            {
+                var entry = CardEntries.Entry(root, nameof(ObservedState.LanCards), card.Key!);
+
+                changed |= CardEntries.SetValue(entry, nameof(ObservedLanCard.Url), card.Url);
+                changed |= CardEntries.SetValue(entry, nameof(ObservedLanCard.Title), OrNull(card.Title));
+                changed |= CardEntries.SetValue(entry, nameof(ObservedLanCard.Icon), OrNull(card.Icon));
+            }
+
+            return changed;
+        });
+
+    static string? OrNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    /// <summary>
     /// Reads the file, applies <paramref name="mutate"/> and writes it back when that reported a change
     /// - all under the one lock, so concurrent observations cannot lose each other's write.
     /// </summary>
@@ -179,7 +218,7 @@ internal sealed partial class AppStateStore(AppStateLocation location, ILogger<A
     /// </summary>
     static void PruneEmptyLists(JsonObject root)
     {
-        foreach (var name in new[] { nameof(ObservedState.KnownApps), nameof(ObservedState.Apps) })
+        foreach (var name in new[] { nameof(ObservedState.KnownApps), nameof(ObservedState.Apps), nameof(ObservedState.LanCards) })
         {
             if (root[name] is JsonArray list && list.Count == 0)
                 root.Remove(name);

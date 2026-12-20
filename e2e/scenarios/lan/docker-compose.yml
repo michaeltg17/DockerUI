@@ -34,7 +34,9 @@ services:
       - "5013:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      # Read-write: the LAN scan persists discovered shortcuts into this file.
+      # Read-write: what the operator chooses about a discovered card - hiding it, naming it,
+      # where it sits in the order - is an ordinary card setting and lands in this file. What
+      # the scan *observed* at an endpoint does not: that goes to the state directory.
       - ./appsettings.json:/app/appsettings.json
       # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.

@@ -8,7 +8,9 @@ export interface LanScanResult {
 /**
  * Runs a LAN scan over the given subnet; the dashboard scans its default
  * subnet when none is given. The effective subnet is saved for the next scan.
- * Each open endpoint becomes its own saved service, named by that address.
+ * Each open endpoint becomes a card of its own, named by that address and what
+ * its page showed - which is recorded in the dashboard's own state file, not in
+ * the settings.
  */
 export const scanLan = (subnet?: string) =>
   http.post<LanScanResult>(
@@ -17,8 +19,9 @@ export const scanLan = (subnet?: string) =>
   );
 
 /**
- * Probes the saved service with the given shortcut name again and updates its url.
- * A saved service is addressed by its shortcut name: that is what identifies one.
+ * Re-fetches what one discovered service's page shows (its title and favicon) and records the new
+ * answer. A discovered card is addressed by its card key - 'Lan:&lt;host&gt;:&lt;port&gt;', the endpoint
+ * it opens - because that is what identifies one and what its record in the state file is keyed by.
  */
-export const rescanLan = (name: string) =>
-  http.post<void>('/lan/rescan', null, { params: { name } });
+export const rescanLan = (appKey: string) =>
+  http.post<void>('/lan/rescan', null, { params: { app: appKey } });

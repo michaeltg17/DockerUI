@@ -597,13 +597,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         await apps.WaitForTitleAsync("Docker UI", cancellationToken);
 
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
         var deadline = DateTime.UtcNow.AddSeconds(10);
 
         while (true)
         {
             using var document = JsonDocument.Parse(
-                await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                await environment.ReadSettingsAsync(cancellationToken));
 
             if (!document.RootElement.GetProperty("DockerUI").TryGetProperty("Name", out _))
                 break;
@@ -619,8 +618,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     public async Task Settings_reload_survives_a_truncated_settings_file()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        var original = await File.ReadAllTextAsync(appSettingsPath, cancellationToken);
+        var original = await environment.ReadSettingsAsync(cancellationToken);
 
         const string ReloadedName = "E2E Reloaded";
 
@@ -630,7 +628,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             // is unparsable (InvalidDataException), not only locked. The monitor must
             // swallow that, keep the last good settings, and leave the new write time
             // unrecorded so the next cycle retries the reload.
-            await File.WriteAllTextAsync(appSettingsPath, original[..(original.Length / 2)], cancellationToken);
+            await environment.WriteSettingsAsync(original[..(original.Length / 2)], cancellationToken);
 
             // More than one monitor cycle (the default PollIntervalSeconds is 5), so the
             // failed reload above has certainly been attempted before the retry is written.
@@ -641,7 +639,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
             var settings = JsonNode.Parse(original)!.AsObject();
             settings["DockerUI"]!["Name"] = ReloadedName;
-            await File.WriteAllTextAsync(appSettingsPath, settings.ToJsonString() + Environment.NewLine, cancellationToken);
+            await environment.WriteSettingsAsync(settings.ToJsonString() + Environment.NewLine, cancellationToken);
 
             await WaitForDashboardNameAsync(ReloadedName, "The settings written after the truncated file were never applied", cancellationToken);
         }
@@ -649,7 +647,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         {
             // Restore the scenario's settings and wait for that reload too, so no later
             // test runs against a renamed dashboard.
-            await File.WriteAllTextAsync(appSettingsPath, original, cancellationToken);
+            await environment.WriteSettingsAsync(original, cancellationToken);
             await WaitForDashboardNameAsync("Docker UI", "The restored appsettings were never reloaded", cancellationToken);
         }
     }
@@ -680,14 +678,13 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         // Showing it again drops the 'Hidden' override entirely: false is the default,
         // so the settings file stays free of redundant entries. Poll because the
         // container's write is only visible to the host once file sharing catches up.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
         var cancellationToken = TestContext.Current.CancellationToken;
         var deadline = DateTime.UtcNow.AddSeconds(15);
 
         while (true)
         {
             using var document = JsonDocument.Parse(
-                await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                await environment.ReadSettingsAsync(cancellationToken));
             var hasHiddenOverride = document.RootElement
                 .TryGetProperty("DockerUI", out var dockerUi) &&
                 dockerUi.TryGetProperty("Apps", out var appsSection) &&
@@ -721,20 +718,21 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.HideAppAsync(name);
         (await apps.Card(name).CountAsync()).Should().Be(0, "because the shortcut was hidden");
 
-        // The hidden state is persisted into the scenario's appsettings.json.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
+        // Hiding is the same kind of choice whatever made the card, so it is stored as a per-card
+        // setting under the shortcut's card key - not on the shortcut record, which keeps only the
+        // link a person typed.
         using (var document = JsonDocument.Parse(
-                   await File.ReadAllTextAsync(appSettingsPath, TestContext.Current.CancellationToken)))
+                   await environment.ReadSettingsAsync(TestContext.Current.CancellationToken)))
         {
             var stored = document.RootElement
                 .GetProperty("DockerUI")
-                .GetProperty("Shortcuts")
+                .GetProperty("Apps")
                 .EnumerateArray()
                 .SingleOrDefault(element =>
-                    element.TryGetProperty("Name", out var shortcutName) &&
-                    string.Equals(shortcutName.GetString(), name, StringComparison.Ordinal));
+                    element.TryGetProperty("Key", out var cardKey) &&
+                    string.Equals(cardKey.GetString(), $"Shortcut:{name}", StringComparison.Ordinal));
 
-            stored.ValueKind.Should().Be(JsonValueKind.Object, "because the hidden shortcut is stored in appsettings");
+            stored.ValueKind.Should().Be(JsonValueKind.Object, "because the hidden card is a setting in appsettings");
             stored.GetProperty("Hidden").GetBoolean().Should().BeTrue();
         }
 
@@ -1212,7 +1210,6 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.WaitForCardOrderAsync(expected);
 
         // The new order is persisted in the scenario's appsettings, which the dashboard bind-mounts.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
         var expectedKeys = new List<string> { listed[1].Key, listed[0].Key };
         expectedKeys.AddRange(listed.Skip(2).Select(app => app.Key));
         var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -1224,7 +1221,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             try
             {
                 using var document = JsonDocument.Parse(
-                    await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                    await environment.ReadSettingsAsync(cancellationToken));
 
                 var order = document.RootElement
                     .GetProperty("DockerUI")
@@ -1275,7 +1272,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         while (true)
         {
             using var document = JsonDocument.Parse(
-                await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                await environment.ReadSettingsAsync(cancellationToken));
 
             if (!document.RootElement.GetProperty("DockerUI").TryGetProperty("Order", out _))
                 break;
@@ -1624,15 +1621,13 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        // The LAN scan test may have left discovered shortcut cards behind; drop them so
-        // this test starts from a known, shortcut-free state (its end assertion is that
-        // removing the last shortcut prunes the section from the file).
+        // A previous run's tests may have left shortcuts behind (and an older build's LAN scan put
+        // its discoveries here too); drop them so this test starts from a known, shortcut-free state
+        // (its end assertion is that removing the last shortcut prunes the section from the file).
         var cancellationToken = TestContext.Current.CancellationToken;
 
         using var client = new HttpClient();
 
-        // A saved service is addressed by its shortcut name, so clear them through the
-        // shortcut list rather than the card list (whose identity is the card key).
         foreach (var shortcutName in await GetShortcutNamesAsync(client, environment.BaseUrl, cancellationToken))
             await DeleteShortcutViaApiAsync(client, environment.BaseUrl, shortcutName, cancellationToken);
 
@@ -1641,10 +1636,9 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.WaitForAppAsync(name);
 
         // Shortcuts live in the scenario's appsettings.json, bind-mounted into the dashboard.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
 
         using (var document = JsonDocument.Parse(
-                   await File.ReadAllTextAsync(appSettingsPath, TestContext.Current.CancellationToken)))
+                   await environment.ReadSettingsAsync(TestContext.Current.CancellationToken)))
         {
             var stored = document.RootElement
                 .GetProperty("DockerUI")
@@ -1661,7 +1655,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.DeleteShortcutAsync(name);
 
         using var after = JsonDocument.Parse(
-            await File.ReadAllTextAsync(appSettingsPath, TestContext.Current.CancellationToken));
+            await environment.ReadSettingsAsync(TestContext.Current.CancellationToken));
         after.RootElement
             .GetProperty("DockerUI")
             .TryGetProperty("Shortcuts", out _)

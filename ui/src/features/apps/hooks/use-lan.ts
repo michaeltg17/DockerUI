@@ -11,7 +11,7 @@ export const useScanLan = () => {
   return useMutation({
     mutationFn: scanLan,
     onSuccess: () => {
-      // A scan changes shortcuts, which are merged into the apps feed.
+      // A scan adds and removes discovered cards, which are merged into the apps feed.
       void queryClient.invalidateQueries({ queryKey: APPS_QUERY_KEY });
       // The scanned subnet is saved, so the dialog's next prefill must see it.
       void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
@@ -23,7 +23,8 @@ export const useRescanLan = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (name: string) => rescanLan(name),
+    // Addressed by card key ('Lan:<host>:<port>'), like every other card operation.
+    mutationFn: (appKey: string) => rescanLan(appKey),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: APPS_QUERY_KEY });
     },

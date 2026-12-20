@@ -21,9 +21,9 @@ namespace Api.Features.Lan
         const int MaxSubnetPrefix = 8;
 
         /// <summary>
-        /// The ports a url writes without saying so. A finding on one of them is named by the
-        /// bare host, exactly like its url is: the port carries no information the scheme does
-        /// not already carry.
+        /// The ports a url writes without saying so: a finding on one gets a url with no port in it,
+        /// exactly as the address reads in a browser. (Naming the card the same way is the key's
+        /// business - AppKey.DefaultNameOf.)
         /// </summary>
         const int DefaultHttpPort = 80;
         const int DefaultHttpsPort = 443;
@@ -118,7 +118,7 @@ namespace Api.Features.Lan
                     foreach (var service in browser.CurrentServices())
                     {
                         if (service.Address is { } address && service.Port > 0)
-                            findings.Add(new LanFinding(NameFor(address, service.Port), BuildUrl(address, service.Port)));
+                            findings.Add(new LanFinding(BuildUrl(address, service.Port)));
                     }
                 }
             }
@@ -203,19 +203,8 @@ namespace Api.Features.Lan
 
             return [.. results
                 .Where(result => result.Open)
-                .Select(result => new LanFinding(NameFor(host, result.Port), BuildUrl(host, result.Port)))];
+                .Select(result => new LanFinding(BuildUrl(host, result.Port)))];
         }
-
-        /// <summary>
-        /// The card's name for one endpoint: the address, plus the port when the url would not
-        /// say it anyway. Ports 80/443 are the scheme's own port and carry no information, so a
-        /// finding on them is named by the bare address - exactly how its url reads.
-        /// </summary>
-        static string NameFor(IPAddress host, int port) => port switch
-        {
-            DefaultHttpPort or DefaultHttpsPort => host.ToString(),
-            _ => $"{host}:{port}",
-        };
 
         static async Task<bool> ProbePortAsync(IPAddress host, int port, TimeSpan timeout, CancellationToken cancellationToken)
         {

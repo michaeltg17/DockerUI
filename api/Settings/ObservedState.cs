@@ -30,6 +30,15 @@ internal sealed record ObservedState
     public IReadOnlyList<ObservedCard>? Apps { get; init; }
 
     /// <summary>
+    /// The services found on the LAN, one per endpoint. They are here rather than in the settings
+    /// file because a discovered service is not something anyone chose: its address, page title and
+    /// favicon are what the dashboard saw. The operator's decisions about such a card - hidden, name,
+    /// position in the order - are per-card settings like any other card's ('DockerUI:Apps'), keyed by
+    /// the same card key.
+    /// </summary>
+    public IReadOnlyList<ObservedLanCard>? LanCards { get; init; }
+
+    /// <summary>
     /// Whether a card still carries the 'new' badge: its entry holds the flag until the first
     /// interaction clears it, and a key outside the baseline is tagged by the very observation that
     /// found it - which is the same poll, before the flag is written. No baseline means this is the
@@ -70,4 +79,25 @@ internal sealed record ObservedCard
     /// pod that has a controller.
     /// </summary>
     public string? PodSpec { get; init; }
+}
+
+/// <summary>
+/// One service the dashboard found on the LAN: the endpoint it opens (its card key,
+/// 'Lan:&lt;host&gt;:&lt;port&gt;') and what reaching that endpoint showed - the url to open, the page's title,
+/// its icon. Nothing a person chose is in here: the name a person gives such a card, and whether they
+/// hid it, are settings (<see cref="AppUserSettings"/>).
+/// </summary>
+internal sealed record ObservedLanCard
+{
+    /// <summary>Which card this describes: the endpoint's card key (the grammar is on <see cref="Api.Domain.AppKey"/>).</summary>
+    public string? Key { get; init; }
+
+    /// <summary>The url the card opens, as the scan built it.</summary>
+    public string? Url { get; init; }
+
+    /// <summary>The page's title, from the enricher; null when the page had none.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>The page's icon as a data uri, from the enricher; null when it had none.</summary>
+    public string? Icon { get; init; }
 }

@@ -135,6 +135,10 @@ export const AppCard = ({
   };
 
   if (!isRuntimeApp) {
+    // A discovered service is not a record anyone can edit away: it is a card because something
+    // answers on that port. What can be done to it is re-check what its page shows, give it a name
+    // and an icon of its own (a card setting - the same dialog a runtime card's Edit opens), and
+    // hide it. A shortcut the operator typed in is edited and deleted as a record instead.
     const isLan = app.source === 'lan';
 
     const shortcutActions: AppMenuItem[] = [
@@ -145,7 +149,7 @@ export const AppCard = ({
               label: 'Rescan',
               icon: <RefreshCw className="size-4" aria-hidden="true" />,
               isLoading: rescanLan.isPending,
-              onSelect: () => void rescanLan.mutate(app.name),
+              onSelect: () => void rescanLan.mutate(app.key),
             },
           ]
         : []),
@@ -163,12 +167,16 @@ export const AppCard = ({
         onSelect: () =>
           void setVisibility.mutate({ key: app.key, hidden: true }),
       },
-      {
-        id: 'delete',
-        label: 'Delete',
-        icon: <Trash2 className="size-4" aria-hidden="true" />,
-        onSelect: () => setDeleteOpen(true),
-      },
+      ...(isLan
+        ? []
+        : [
+            {
+              id: 'delete',
+              label: 'Delete',
+              icon: <Trash2 className="size-4" aria-hidden="true" />,
+              onSelect: () => setDeleteOpen(true),
+            },
+          ]),
     ];
 
     return (
@@ -210,16 +218,26 @@ export const AppCard = ({
           </AppMenu>
           {isDragging && <DropIndicator />}
         </div>
-        <ShortcutDialog
-          open={editing}
-          initial={{
-            name: app.name,
-            icon: app.icon,
-            url: app.url ?? '',
-          }}
-          hue={app.color}
-          onClose={() => setEditing(false)}
-        />
+        {isLan ? (
+          // A discovered card has no record to edit: its name and icon are card settings, the same
+          // 'DockerUI:Apps' entry a runtime card's Edit writes.
+          <EditAppDialog
+            open={editing}
+            app={app}
+            onClose={() => setEditing(false)}
+          />
+        ) : (
+          <ShortcutDialog
+            open={editing}
+            initial={{
+              name: app.name,
+              icon: app.icon,
+              url: app.url ?? '',
+            }}
+            hue={app.color}
+            onClose={() => setEditing(false)}
+          />
+        )}
         {deleteOpen && (
           <ConfirmDialog
             title="Delete shortcut"

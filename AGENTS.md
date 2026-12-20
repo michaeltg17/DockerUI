@@ -60,8 +60,8 @@ through its socket.
   grammar (`Docker:<project>`, `Docker:<project>:<service>`, `Docker:Container:<name>`,
   `Kubernetes:<ns>:<Kind>:<name>`, `Shortcut:<name>`, `Lan:<host>:<port>`) and the only way
   to build or read one. Keys address both persisted files: the settings file's `Apps`,
-  `AppSplits` and `Order`, and the state file's `KnownApps` and `Apps` (with `New`,
-  `LastReplicas` and `PodSpec`). In either file a key is always a **value**
+  `AppSplits` and `Order`, and the state file's `KnownApps`, `Apps` (with `New`,
+  `LastReplicas` and `PodSpec`) and `LanCards`. In either file a key is always a **value**
   (`{"Key": "Docker:<project>", …}`; `Apps` and `AppSplits` are lists), never the JSON property
   name an entry is filed under: the configuration provider splits property names on `:`, which
   every key contains, so a key written as a name arrives cut in half (verified with a minimal
@@ -79,10 +79,21 @@ through its socket.
   reason above. A silently ignored entry would drop a hidden card, a pinned order or a color;
   there is no migration from the old name-keyed settings on purpose.
 - The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any endpoint
-  a docker/kubernetes app or an existing shortcut already opens, and drops an existing
-  `lan` shortcut once a runtime starts exposing its address. Dedup is by `(host, port)`, never
+  a docker/kubernetes app or an operator's shortcut already opens, and drops the discovered
+  record of it once a runtime starts exposing that address. Dedup is by `(host, port)`, never
   by a card's name: `LanScanner` yields one finding per open endpoint, so one host serving two
   probed ports is two cards.
+- A shortcut is something a person typed; a discovered service is something the dashboard saw,
+  and they live in different files. `DockerUI:Shortcuts` carries only hand-added links (`Name`,
+  `Url`, `Icon`) and addresses them as `Shortcut:<name>`; what a LAN scan observed lives in the
+  state file under `LanCards`, one record per endpoint keyed `Lan:<host>:<port>` (its url, its
+  page title, its favicon). `AppService.BuildShortcutApps` merges both into the grid: a
+  discovered card's name comes from its own endpoint (`AppKey.DefaultNameOf`) and its display
+  name prefers the observed title. Nothing a scan saw may go into the settings file, and no
+  discovered service becomes a shortcut. Every choice about a card - hidden, name, icon, url,
+  place in the order - is the same `DockerUI:Apps[key]` + `DockerUI:Order` setting whether the
+  card came from a container, a shortcut or a scan (`AppService.TryResolveCardAsync`,
+  `SettingsStore.SaveAppHidden`).
 - Icon hues are derived, never stored: `AppCatalog.IconHue(source, key)` is the only
   place a card's default hue is resolved (a hash of the source and the card key), and
   the `Color` member of the card's `DockerUI:Apps` entry — a value only the *user*
@@ -93,13 +104,16 @@ through its socket.
   settings file.
 - Persistent state has exactly three homes, and every value belongs to one of them:
   the **settings file** is intent (git-tracked, hand-editable, rewritten in place — cards by
-  card key, order, splits, shortcuts, the auth *mode* and *where* the credential lives);
+  card key, order, splits, the shortcuts a person typed, the auth *mode* and *where* the
+  credential lives);
   **the state directory** (`DockerUI:DataPath`, default the application directory — one
   path, created and proven writable at boot, named in every error about it) holds what the
   app owns and regenerates when missing: `auth.key`, the session signing key, and
   `appstate.json`, what the app *observed* — the baseline of cards it has seen (which is
   what makes a later one look new), a kubernetes workload's replica count from before its
-  last stop, a standalone pod's spec snapshot. An observed value never goes in the settings
+  last stop, a standalone pod's spec snapshot, and what a LAN scan found: one `LanCards`
+  record per open endpoint (its url, its page title, its favicon), which is where a
+  discovered card comes from. An observed value never goes in the settings
   file: that file's whole value is that a `git diff` of it is a change someone made on
   purpose (#273). Per-card entries in both files are **lists whose entries carry a `Key`
   value**, never maps keyed by the card: `:` is the configuration provider's path separator,
@@ -113,10 +127,28 @@ through its socket.
   file never carries a password or a hash — and the credential is never derived from the
   daemon. A password change is a file edit plus a restart, and the boot log and
   `GET /api/auth` both say so.
+- **A settings file is refused only for a contradiction in what this build reads** — that is the
+  whole job of `DockerUISettingsValidator`: password mode with no credential file, `DataPath` set in
+  the file *and* in the environment, an `Apps` or `AppSplits` entry with no `Key`, an `Apps` section
+  still written as a map, one card named twice, a `Color` outside 0-359. It never refuses a key this
+  build simply stopped reading: there is no migration and no back-compat layer, so an old key is
+  inert. A rule that rejected one would be a rule about a file nobody wrote. The scenarios named
+  `legacy-card-names` and `broken-card-settings` are where the refusals that *do* exist stay honest.
 - Hash format is split the same way: `PhcString` knows only the PHC grammar (and its base64
   padding convention), `PasswordHash` owns the policy — argon2id, the accepted parameter
   floor, the legacy `PBKDF2-SHA256` format. A future algorithm change edits `PasswordHash`
   alone; the parser never needs to know what a good hash is.
+- **A card key names the thing that survives a restart, never the thing that does not.** In
+  docker that is the compose **project** (the `com.docker.compose.project` label — the compose
+  file's directory unless a `name:` or `-p` says otherwise) plus the `services:` entry: a
+  container id changes on every recreate and a container name changes when a service is
+  scaled, so neither is an identity. In kubernetes it is the namespace, the kind and the
+  **workload** name: a Deployment's pod names get a new random suffix on every rollout, which
+  is exactly why a standalone pod's spec is snapshotted in the state file rather than keyed
+  by the pod. A shortcut is keyed by its name — renaming it therefore moves its settings — and
+  a discovered service by the endpoint it answers on (`Lan:<host>:<port>`), because no name
+  it publishes is stable enough to key on. The glossary, with the table of which name changes
+  when, is `wiki/Architecture.md` §Names and card keys (the domain model).
 
 ## Code standards
 
@@ -325,9 +357,12 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   compose project on the machine, so scenarios assert on their own apps, not
   the full card list.
  - E2E: a scenario's `appsettings.json` is bind-mounted and the dashboard
-   **rewrites it while the scenario runs** (its own baseline write of
-   `DockerUI:KnownApps`, the order it was asked to keep, per-card entries), so a
-   finished or interrupted run leaves that fixture modified. `git checkout --
+   **rewrites it while the scenario runs** (the order it was asked to keep,
+   per-card entries, the shortcuts it was given), so a finished or interrupted run
+   leaves that fixture modified. What the dashboard *observed* is never in it: that is
+   `appstate.json`, inside the container or in its state volume, so a test that wants the
+   newness baseline or the discovered cards to start from nothing deletes that file
+   (`ScenarioEnvironment.DeleteAppStateAsync`) rather than editing the settings. `git checkout --
    e2e/scenarios/<name>/appsettings.json` before the next run: one run's leftover
    override - an explicit empty `Icon`, a pinned order, a hidden card - reads as a
    regression in the tests that follow, and the file they fail on is not the one
@@ -346,7 +381,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    `KnownApps` in its file either.
  - E2E: a test never spells out a scenario's file path. The settings file is read and written
    through `ScenarioEnvironment.ReadSettingsAsync` / `ReadSettingsDocumentAsync` /
-   `WriteSettingsAsync`, the state file through `ReadAppStateAsync` / `AppStateFilePath` ΓÇö both
+   `WriteSettingsAsync`, the state file through `ReadAppStateAsync` / `AppStateFilePath` — both
    resolve from the scenario the test was given, while a hand-written
    `Paths.CombineE2e("scenarios/<other>/appsettings.json")` inside a test class is how a test
    ends up reading the fixture of the scenario it was copied from. Looking an entry up in either

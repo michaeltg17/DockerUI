@@ -4,12 +4,13 @@ namespace Api.Settings;
 
 /// <summary>
 /// The per-card lists both persisted files use: <c>Apps</c> in <c>appsettings.json</c> (what the
-/// operator wants, <see cref="AppUserSettings"/>) and <c>Apps</c> in <c>appstate.json</c> (what the
-/// dashboard observed, <see cref="ObservedCard"/>). The shape is the same in both - a list whose
-/// entries name their card in a <c>Key</c> value - and so is the reason: a card key contains ':', the
+/// operator wants, <see cref="AppUserSettings"/>) and <c>Apps</c> plus <c>LanCards</c> in
+/// <c>appstate.json</c> (what the dashboard observed, <see cref="ObservedCard"/> and
+/// <see cref="ObservedLanCard"/>). The shape is the same in all of them - a list whose entries name
+/// their card in a <c>Key</c> value - and so is the reason: a card key contains ':', the
 /// separator the configuration system splits JSON property names on, so a key can never be the property
-/// name an entry is filed under. Keeping the traversal in one place is what stops the two files
-/// drifting apart in the one detail a person has to get right when they edit either by hand.
+/// name an entry is filed under. Keeping the traversal in one place is what stops the files drifting
+/// apart in the one detail a person has to get right when they edit any of them by hand.
 /// </summary>
 internal static class CardEntries
 {
@@ -63,6 +64,24 @@ internal static class CardEntries
             entries.RemoveAt(index);
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Drops the card's entry outright - for a card that no longer exists at all, as opposed to
+    /// <see cref="Prune"/>, which drops an entry only once it says nothing.
+    /// </summary>
+    public static bool Remove(JsonObject root, string sectionName, string cardKey)
+    {
+        if (root[sectionName] is not JsonArray entries)
+            return false;
+
+        var index = IndexOf(entries, cardKey);
+
+        if (index < 0)
+            return false;
+
+        entries.RemoveAt(index);
         return true;
     }
 

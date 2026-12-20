@@ -47,15 +47,6 @@ internal sealed class ShortcutStore(AppSettingsStore store)
         if (!string.IsNullOrWhiteSpace(shortcut.Icon))
             node[nameof(Shortcut.Icon)] = shortcut.Icon;
 
-        if (shortcut.Hidden)
-            node[nameof(Shortcut.Hidden)] = true;
-
-        if (!string.Equals(shortcut.Source, ShortcutSource.Manual, StringComparison.Ordinal))
-            node[nameof(Shortcut.Source)] = shortcut.Source;
-
-        if (!string.IsNullOrWhiteSpace(shortcut.DisplayName))
-            node[nameof(Shortcut.DisplayName)] = shortcut.DisplayName;
-
         return node;
     }
 }

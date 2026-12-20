@@ -11,19 +11,31 @@ using Microsoft.Extensions.Options;
 namespace Api.Features.Lan
 {
     /// <summary>
-    /// Coordinates a LAN scan: discovers services, auto-adds any new ones as 'lan' shortcuts,
-    /// and enriches them (page title, favicon) so the cards show a real name and icon.
-    /// One card per open endpoint (host, port), not one per host. A finding is skipped when
-    /// something already surfaces its address: a runtime app that exposes it (the dashboard
-    /// base host plus a published port in docker, or a NodePort in kubernetes), or a shortcut
-    /// that opens it - including a manual shortcut the user named after the host, which is
-    /// matched by its url, not just by the card name.
+    /// Coordinates a LAN scan: discovers services and records what each endpoint showed (url, page
+    /// title, favicon) in the dashboard's own state file, so the cards carry a real name and icon.
+    /// One card per open endpoint (host, port), not one per host, and the card's key is that endpoint
+    /// - <c>Lan:&lt;host&gt;:&lt;port&gt;</c>, the grammar is on <see cref="AppKey"/>.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A finding is skipped when something already surfaces its address: a runtime app that exposes it
+    /// (the dashboard base host plus a published port in docker, or a NodePort in kubernetes), or a
+    /// shortcut the operator saved that opens it. What the operator chooses about a discovered card -
+    /// hiding it, naming it, where it sits in the order - is not written here at all: those are the
+    /// per-card settings of any other card, keyed by the same key, and <see cref="AppService"/> merges
+    /// them with this record when it builds the cards.
+    /// </para>
+    /// <para>
+    /// That is also why an endpoint the runtime started showing itself has its discovered card
+    /// dropped: it is the same service, and the runtime's card is the one with live state and actions.
+    /// </para>
+    /// </remarks>
     internal sealed class LanService(
         LanScanner scanner,
         LanEnricher enricher,
         AppService appService,
         ShortcutService shortcuts,
+        AppStateStore appStateStore,
         SettingsStore settingsStore,
         IOptionsMonitor<DockerUISettings> settings)
     {
@@ -49,102 +61,96 @@ namespace Api.Features.Lan
             var findings = await scanner.ScanAsync(lanSettings, cancellationToken);
             var runtimeAddresses = await appService.GetReachableAddressesAsync(cancellationToken);
 
-            var existing = shortcuts.GetAll().ToList();
-            var byName = existing.ToDictionary(shortcut => shortcut.Name, StringComparer.OrdinalIgnoreCase);
-            // A shortcut can point at a host under a name the user chose, so the scan also
-            // collects the endpoints its shortcuts already open: an address that is already
-            // one card away must not get a second, ip-named one.
+            // A shortcut can point at a host under a name the user chose, so the scan also collects
+            // the endpoints the operator's shortcuts already open: an address that is already one card
+            // away must not get a second, ip-named one.
             var shortcutEndpoints = new HashSet<(string Host, int Port)>();
 
-            foreach (var shortcut in existing)
+            foreach (var shortcut in shortcuts.GetAll())
                 if (AppKey.LanEndpointOf(shortcut.Url) is { } shortcutEndpoint)
                     shortcutEndpoints.Add(shortcutEndpoint);
 
-            var toEnrich = new List<Shortcut>();
+            var known = appStateStore
+                .LanCards
+                .Where(card => !string.IsNullOrWhiteSpace(card.Key))
+                .ToDictionary(card => card.Key!, StringComparer.Ordinal);
+
+            var targets = new List<ObservedLanCard>();
+            var dropped = new List<string>();
             var added = 0;
 
             foreach (var finding in findings)
             {
-                var endpoint = AppKey.LanEndpointOf(finding.Url);
-                var coveredByRuntime = endpoint is { } runtimeEndpoint && runtimeAddresses.Contains(runtimeEndpoint);
+                if (AppKey.LanEndpointOf(finding.Url) is not { } endpoint)
+                    continue;
 
-                if (byName.TryGetValue(finding.Name, out var match))
+                var cardKey = AppKey.Lan(endpoint.Host, endpoint.Port);
+                known.TryGetValue(cardKey, out var previous);
+
+                // Something already shows this service as a card: a runtime app exposes the endpoint,
+                // or the operator saved a shortcut that opens it. A second card named by its address
+                // would be noise, and the one that exists can say more about the service, so any
+                // discovered card for it goes away - and comes back if the shortcut is deleted.
+                if (runtimeAddresses.Contains(endpoint) || shortcutEndpoints.Contains(endpoint))
                 {
-                    if (match.Source != ShortcutSource.Lan)
-                        continue;
+                    if (previous is not null)
+                        dropped.Add(cardKey);
 
-                    if (coveredByRuntime)
-                    {
-                        // The runtime flow exposes it now, so the lan card goes away.
-                        existing.Remove(match);
-                        continue;
-                    }
-
-                    toEnrich.Add(match);
                     continue;
                 }
 
-                if (coveredByRuntime)
-                    continue;
-
-                if (endpoint is { } knownEndpoint && shortcutEndpoints.Contains(knownEndpoint))
-                    continue;
-
-                var shortcut = new Shortcut(finding.Name, finding.Url, Source: ShortcutSource.Lan);
-                existing.Add(shortcut);
-                byName[finding.Name] = shortcut;
-
-                if (endpoint is { } newEndpoint)
-                    shortcutEndpoints.Add(newEndpoint);
-
-                toEnrich.Add(shortcut);
-                added++;
+                targets.Add(new ObservedLanCard { Key = cardKey, Url = finding.Url });
+                added += previous is null ? 1 : 0;
             }
 
-            await ApplyEnrichmentsAsync(existing, toEnrich, cancellationToken);
-            await shortcuts.SaveManyAsync(existing, cancellationToken);
+            await EnrichAsync(targets, known, cancellationToken);
+            appStateStore.SaveLanScan(targets, dropped);
 
             return new LanScanResult(findings.Count, added);
         }
 
-        public async Task RescanAsync(string name, CancellationToken cancellationToken)
+        /// <summary>
+        /// Re-fetches what one discovered card's endpoint shows - its title and icon - and records the
+        /// new answer. 404s for a card the dashboard never discovered.
+        /// </summary>
+        public async Task RescanAsync(string cardKey, CancellationToken cancellationToken)
         {
-            var existing = shortcuts.GetAll().ToList();
-            var index = existing.FindIndex(shortcut => string.Equals(shortcut.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (appStateStore.FindLanCard(cardKey) is not { Url.Length: > 0 } observed)
+                throw new AppNotFoundException(cardKey);
 
-            if (index < 0)
-                throw new ShortcutNotFoundException(name);
+            var targets = new List<ObservedLanCard> { new() { Key = cardKey, Url = observed.Url } };
+            var previous = new Dictionary<string, ObservedLanCard>(StringComparer.Ordinal) { [cardKey] = observed };
 
-            await ApplyEnrichmentsAsync(existing, [existing[index]], cancellationToken);
-            await shortcuts.SaveManyAsync(existing, cancellationToken);
+            await EnrichAsync(targets, previous, cancellationToken);
+            appStateStore.SaveLanScan(targets, removedKeys: []);
         }
 
-        async Task ApplyEnrichmentsAsync(List<Shortcut> existing, List<Shortcut> toEnrich, CancellationToken cancellationToken)
+        /// <summary>
+        /// Fetches each endpoint's page title and icon in parallel and fills the records in place.
+        /// A page that answers without a title or an icon this time keeps what an earlier visit found:
+        /// the enrichment is a bonus on the card, not a record of one failed request.
+        /// </summary>
+        async Task EnrichAsync(
+            List<ObservedLanCard> targets,
+            Dictionary<string, ObservedLanCard> previous,
+            CancellationToken cancellationToken)
         {
-            if (toEnrich.Count == 0)
+            if (targets.Count == 0)
                 return;
 
-            var distinct = toEnrich
-                .GroupBy(shortcut => shortcut.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .ToList();
+            var enrichments = await Task.WhenAll(targets.Select(target => enricher.FetchAsync(new Uri(target.Url!), cancellationToken)));
 
-            var enrichments = await Task.WhenAll(distinct.Select(async shortcut =>
-                await enricher.FetchAsync(new Uri(shortcut.Url), cancellationToken)));
-
-            var byName = new Dictionary<string, Enrichment>(StringComparer.OrdinalIgnoreCase);
-
-            for (var i = 0; i < distinct.Count; i++)
-                byName[distinct[i].Name] = enrichments[i];
-
-            for (var i = 0; i < existing.Count; i++)
+            for (var index = 0; index < targets.Count; index++)
             {
-                if (byName.TryGetValue(existing[i].Name, out var enrichment))
-                    existing[i] = existing[i] with
-                    {
-                        Icon = enrichment.IconDataUri ?? existing[i].Icon,
-                        DisplayName = enrichment.Title ?? existing[i].DisplayName,
-                    };
+                var target = targets[index];
+                var enrichment = enrichments[index];
+                previous.TryGetValue(target.Key!, out var before);
+
+                targets[index] = target with
+                {
+                    Title = enrichment.Title ?? before?.Title,
+                    Icon = enrichment.IconDataUri ?? before?.Icon,
+                };
             }
         }
     }

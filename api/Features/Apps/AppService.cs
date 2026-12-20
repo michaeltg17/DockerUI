@@ -107,6 +107,27 @@ namespace Api.Features.Apps
             return targets.Count > 0;
         }
 
+        /// <summary>
+        /// Whether a card exists under this key: one the active runtime builds, a shortcut the operator
+        /// saved, or a service the dashboard discovered. The card-settings endpoints need this rather
+        /// than <see cref="TryResolveAppAsync"/>: hiding or renaming a card works the same way whatever
+        /// made it a card, and only the runtime ones have units to act on.
+        /// </summary>
+        public async Task<bool> TryResolveCardAsync(string appKey, CancellationToken cancellationToken)
+        {
+            if (await TryResolveAppAsync(appKey, cancellationToken).ConfigureAwait(false))
+                return true;
+
+            if (!AppKey.TrySource(appKey, out var source))
+                return false;
+
+            // The runtime sources were resolved above; only the cards the runtime does not build are
+            // looked up in their own stores here.
+            return source == AppSource.Shortcut
+                ? shortcutStore.Load().Any(shortcut => string.Equals(AppKey.Shortcut(shortcut.Name), appKey, StringComparison.Ordinal))
+                : source == AppSource.Lan && appStateStore.FindLanCard(appKey) is not null;
+        }
+
         /// <summary>The app the dashboard runs in the active runtime, or null when it does not.</summary>
         public Task<string?> GetSelfAppAsync(CancellationToken cancellationToken) =>
             runtime.GetSelfAppAsync(cancellationToken);
@@ -131,40 +152,75 @@ namespace Api.Features.Apps
         public Task<string?> ReadSelfLogsAsync(CancellationToken cancellationToken) =>
             runtime.ReadSelfLogsAsync(cancellationToken);
 
-        /// <summary>User-defined shortcuts, surfaced as always-available apps in the same grid as the runtime apps.</summary>
+        /// <summary>
+        /// The cards the active runtime does not build: the shortcuts the operator added (the settings
+        /// file, because a shortcut exists because someone typed it in) and the services a LAN scan
+        /// found (the state file, one per endpoint, because a discovered service exists because the
+        /// dashboard saw it). Both are cards in the same grid as the runtime ones, and what the
+        /// operator chooses about either one - name, icon, url, hidden - is the same per-card setting
+        /// as any other card's ('DockerUI:Apps'), which is also applied here: for a discovered card
+        /// that is the only place a choice about it can live.
+        /// </summary>
         (IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden) BuildShortcutApps()
         {
-            var shortcuts = shortcutStore.Load().ToList();
-
             var visible = new List<AppDto>();
             var hidden = new List<AppDto>();
 
-            foreach (var shortcut in shortcuts)
+            foreach (var shortcut in shortcutStore.Load())
             {
                 if (!Uri.TryCreate(shortcut.Url, UriKind.Absolute, out var url))
                     continue;
 
-                // A shortcut's source is part of its hue input, so a lan card and a manual
-                // card of the same name are colored independently, like runtime cards are.
-                var source = shortcut.Source == ShortcutSource.Lan ? AppSource.Lan : AppSource.Shortcut;
-                var key = AppKey.ForShortcut(shortcut);
+                var key = AppKey.Shortcut(shortcut.Name);
+                var settings = settingsStore.Current?.FindApp(key);
 
+                // A shortcut's name is its identity and its card key, so it is also what the card
+                // shows unless the per-card setting says otherwise.
+                AddCard(settings, AppSource.Shortcut, key, shortcut.Name, null, shortcut.Icon, url);
+            }
+
+            foreach (var card in appStateStore.LanCards)
+            {
+                if (card.Key is not { Length: > 0 } key || !Uri.TryCreate(card.Url, UriKind.Absolute, out var url))
+                    continue;
+
+                // A discovered card is named by the endpoint it opens - the same name the scan would
+                // have given it - and what its page called itself only decorates that. The icon is
+                // whatever the page served.
+                var settings = settingsStore.Current?.FindApp(key);
+                AddCard(settings, AppSource.Lan, key, AppKey.DefaultNameOf(key) ?? key, card.Title, card.Icon, url);
+            }
+
+            return (visible, hidden);
+
+            void AddCard(AppUserSettings? settings, AppSource source, string key, string name, string? observedName, string? observedIcon, Uri url)
+            {
                 var app = new AppDto(
                     key,
-                    shortcut.Name,
-                    shortcut.DisplayName ?? shortcut.Name,
-                    string.IsNullOrWhiteSpace(shortcut.Icon) ? null : shortcut.Icon,
+                    name,
+                    FirstNonEmpty(settings?.Name, observedName, name)!,
+                    ResolveIcon(settings?.Icon, observedIcon),
                     AppState.Running,
-                    url,
+                    AppCatalog.ResolveUrlOverride(key, settings, logger) ?? url,
                     [],
                     source,
                     AppCatalog.IconHue(source, key));
 
-                (shortcut.Hidden ? hidden : visible).Add(app);
+                (settings?.Hidden == true ? hidden : visible).Add(app);
             }
-
-            return (visible, hidden);
         }
+
+        /// <summary>
+        /// The icon a card shows: the operator's explicit choice (an empty string means 'no icon'),
+        /// otherwise what was observed for it (a saved shortcut's icon, a LAN page's favicon).
+        /// </summary>
+        static string? ResolveIcon(string? overrideIcon, string? observedIcon) =>
+            overrideIcon is not null
+                ? (overrideIcon.Length == 0 ? null : overrideIcon)
+                : string.IsNullOrWhiteSpace(observedIcon) ? null : observedIcon;
+
+        static string? FirstNonEmpty(params string?[] values) =>
+            values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
         /// <summary>
         /// Makes the 'new' observation durable in the dashboard's own state file: the first app list

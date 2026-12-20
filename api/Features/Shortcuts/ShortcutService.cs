@@ -53,10 +53,9 @@ namespace Api.Features.Shortcuts
                     .Any(shortcut => string.Equals(shortcut.Name, newName, StringComparison.OrdinalIgnoreCase)))
                 throw new ConflictException($"A shortcut named '{newName}' already exists.");
 
-            // A manual shortcut's card key is its name, so renaming it moves its card's
-            // settings; a discovered card is keyed by the endpoint it opens, so renaming it
-            // changes nothing but the title. The old key is taken from the record as it was.
-            var oldKey = AppKey.ForShortcut(shortcuts[index]);
+            // A shortcut's card key is its name, so renaming it moves the card's settings (hidden,
+            // name override, position) to the new key.
+            var oldKey = AppKey.Shortcut(shortcuts[index].Name);
 
             shortcuts[index] = shortcuts[index] with
             {
@@ -66,27 +65,9 @@ namespace Api.Features.Shortcuts
             };
 
             if (!string.Equals(name, newName, StringComparison.Ordinal))
-                settingsStore.RenameInAppOrder(oldKey, AppKey.ForShortcut(shortcuts[index]));
+                settingsStore.RenameInAppOrder(oldKey, AppKey.Shortcut(newName));
 
             return await SaveAndBroadcastAsync(shortcuts, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Sets the hidden state of the shortcut whose card key is the given one (see
-        /// <see cref="AppKey.ForShortcut"/>); false when no such shortcut exists.
-        /// </summary>
-        public bool SetHidden(string appKey, bool hidden)
-        {
-            var shortcuts = store.Load().ToList();
-            var index = shortcuts.FindIndex(shortcut =>
-                string.Equals(AppKey.ForShortcut(shortcut), appKey, StringComparison.Ordinal));
-
-            if (index < 0)
-                return false;
-
-            shortcuts[index] = shortcuts[index] with { Hidden = hidden };
-            store.Save(shortcuts);
-            return true;
         }
 
         public async Task DeleteAsync(string name, CancellationToken cancellationToken)

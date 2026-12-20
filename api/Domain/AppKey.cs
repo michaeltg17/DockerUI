@@ -73,6 +73,14 @@ namespace Api.Domain
         /// </summary>
         public const string DockerContainerMarker = "Container";
 
+        /// <summary>
+        /// The ports a url writes without saying so, so a card for one is named by the bare address
+        /// (see <see cref="NameForEndpoint"/>). <see cref="LanEndpointOf"/> resolves them from the
+        /// url; these say when the resolved number is worth showing.
+        /// </summary>
+        const int DefaultHttpPort = 80;
+        const int DefaultHttpsPort = 443;
+
         /// <summary>The kind of docker card a docker key names.</summary>
         public enum DockerTargetKind
         {
@@ -117,26 +125,6 @@ namespace Api.Domain
         /// </summary>
         public static string Lan(string host, int port) => Compose(AppSource.Lan, host, port.ToString(CultureInfo.InvariantCulture));
 
-        /// <summary>The key of a discovered service with no port known (a hand-edited url that names none).</summary>
-        static string Lan(string host) => Compose(AppSource.Lan, host);
-
-        /// <summary>
-        /// The key of a shortcut as stored in the settings file. A discovered card is keyed by
-        /// the endpoint its url opens; a hand-edited url that names no host and port falls back
-        /// to the shortcut's name, so the card keeps a stable identity either way.
-        /// </summary>
-        public static string ForShortcut(Shortcut shortcut)
-        {
-            ArgumentNullException.ThrowIfNull(shortcut);
-
-            if (!string.Equals(shortcut.Source, ShortcutSource.Lan, StringComparison.Ordinal))
-                return Shortcut(shortcut.Name);
-
-            var endpoint = LanEndpointOf(shortcut.Url);
-
-            return endpoint is null ? Lan(shortcut.Name) : Lan(endpoint.Value.Host, endpoint.Value.Port);
-        }
-
         /// <summary>
         /// The (host, port) a url opens, with the scheme's default port resolved: a service on
         /// port 80 or 443 says so through its scheme, not through a number. Null when the url is
@@ -146,6 +134,28 @@ namespace Api.Domain
             Uri.TryCreate(url, UriKind.Absolute, out var parsed) && !string.IsNullOrEmpty(parsed.Host) && parsed.Port > 0
                 ? (parsed.IdnHost, parsed.Port)
                 : null;
+
+        /// <summary>
+        /// What a <c>Lan:</c> key addresses: the endpoint in its name half, which always carries the
+        /// port (the discovery that made the key resolved the url's own default first). False for any
+        /// other source or a key whose name half is not an endpoint.
+        /// </summary>
+        public static bool TryLanEndpoint(string? key, out (string Host, int Port) endpoint)
+        {
+            endpoint = default;
+
+            if (!TrySource(key, out var source) || source != AppSource.Lan || key is null)
+                return false;
+
+            var name = NameHalf(key);
+            var separator = name.LastIndexOf(Separator, StringComparison.Ordinal);
+
+            if (separator <= 0 || separator == name.Length - 1 || !int.TryParse(name[(separator + 1)..], out var port) || port <= 0)
+                return false;
+
+            endpoint = (name[..separator], port);
+            return true;
+        }
 
         /// <summary>Whether the value carries a known source segment, i.e. whether it is a key at all.</summary>
         public static bool IsQualified(string? value) => TrySource(value, out _);
@@ -223,21 +233,31 @@ namespace Api.Domain
 
         /// <summary>
         /// The name a card of this key shows when the user has set no override: the runtime's own
-        /// name (for a split part the service name, as its card title reads), or the shortcut's
-        /// name. A discovered card's name comes from its shortcut record, so for that source this
-        /// is the endpoint form, not what the card displays. Null for a key that is not a key.
+        /// name (for a split part the service name, as its card title reads), the shortcut's name,
+        /// or the endpoint form for a discovered card. Null for a key that is not a key.
         /// </summary>
         public static string? DefaultNameOf(string? key) =>
             key is not null && TrySource(key, out var source)
                 ? source switch
                 {
                     AppSource.Shortcut => NameHalf(key),
-                    AppSource.Lan => NameHalf(key),
+                    AppSource.Lan => TryLanEndpoint(key, out var endpoint) ? NameForEndpoint(endpoint.Host, endpoint.Port) : NameHalf(key),
                     AppSource.Kubernetes => TryKubernetesTarget(key, out var workload) ? workload.Name : null,
                     AppSource.Docker => TryDockerTarget(key, out var docker) ? NameOfDockerTarget(docker) : null,
                     _ => null,
                 }
                 : null;
+
+        /// <summary>
+        /// The name a discovered endpoint's card shows: the address, plus the port when the url
+        /// would not say it anyway. Ports 80 and 443 are their scheme's own port and carry no
+        /// information, so a card for one is named by the bare address - exactly how its url reads.
+        /// </summary>
+        static string NameForEndpoint(string host, int port) => port switch
+        {
+            DefaultHttpPort or DefaultHttpsPort => host,
+            _ => $"{host}:{port}",
+        };
 
         static string? NameOfDockerTarget(DockerTarget docker) => docker.Kind switch
         {

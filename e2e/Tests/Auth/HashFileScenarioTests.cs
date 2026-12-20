@@ -3,6 +3,7 @@ using E2E.Environments;
 using E2E.Playwright;
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace E2E.Tests.Auth;
@@ -11,10 +12,16 @@ namespace E2E.Tests.Auth;
 /// End-to-end tests for a credential supplied as a hash file (<c>DockerUI:Auth.AdminPasswordHashFile</c>):
 /// the deployment holds no password at all, only a PHC string, and a sign-in is checked against
 /// it exactly as written.
+/// <para>
+/// The other half of that arrangement is where such a file comes from: the image's own
+/// <c>--hash-password</c> / <c>--verify-password</c> verbs, tested here against the same credential the
+/// dashboard in this scenario verifies against. A hash the app accepts and a hash the CLI prints have
+/// to be the same bytes, and on a Windows host that command is the only way to make one.
+/// </para>
 /// </summary>
 [Trait("Scenario", "auth-hash-file")]
 [Collection(nameof(E2eCollectionFixture))]
-public sealed class HashFileScenarioTests(AuthHashFileEnvironment environment) : IClassFixture<AuthHashFileEnvironment>
+public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment environment) : IClassFixture<AuthHashFileEnvironment>
 {
     /// <summary>The password the scenario's checked-in verifier was made for.</summary>
     const string Password = "hunter2";
@@ -24,6 +31,9 @@ public sealed class HashFileScenarioTests(AuthHashFileEnvironment environment) :
 
     /// <summary>The path the hash file has inside the dashboard container.</summary>
     const string HashPathInContainer = "/run/secrets/dashboard-hash";
+
+    /// <summary>The dashboard service in this scenario's compose file (what 'compose run' starts).</summary>
+    const string DashboardService = "docker-ui";
 
     /// <summary>The digest section of the scenario's verifier, which must never come back in a response.</summary>
     const string HashDigestInFixture = "9dzn6OYzH4VILTZyq3hAt5wVM0TIkfA4Gxs7W93u26I";
@@ -80,6 +90,106 @@ public sealed class HashFileScenarioTests(AuthHashFileEnvironment environment) :
 
         body.Should().NotContain(HashDigestInFixture, "because the verifier is a credential: naming the file is enough, echoing its contents is not")
             .And.NotContain(Password, "because this deployment never held the password to begin with");
+    }
+
+    /// <summary>
+    /// The image's two password verbs. The api's <c>PasswordCommands</c> names them; the e2e project
+    /// does not reference the api assembly, so they are repeated here the way the app-state file's
+    /// name is (<see cref="E2E.Environments.ScenarioEnvironment"/>).
+    /// </summary>
+    const string HashVerb = "--hash-password";
+
+    const string VerifyVerb = "--verify-password";
+
+    /// <summary>Where the scenario's credential file lives on the host, as the compose file mounts it.</summary>
+    static string FixtureHashPath(string scenarioDirectory) => Path.Combine(scenarioDirectory, "secrets", "dashboard-hash");
+
+    /// <summary>
+    /// Runs one of the image's password verbs the way a deployment runs it: <c>compose run</c> makes a
+    /// one-off container out of the scenario's own dashboard service, so the image, the entrypoint and
+    /// the mounts are the ones this scenario is about, and its coverage lands in this scenario's sink -
+    /// and the password goes in on stdin, which is the only way those verbs take it.
+    /// </summary>
+    static Task<DockerResult> RunPasswordVerbAsync(
+        string scenarioDirectory,
+        string verb,
+        string? hashArgument,
+        string passwordOnStdin,
+        CancellationToken cancellationToken)
+    {
+        var arguments = new List<string> { "compose", "run", "--rm", "-T", DashboardService, verb };
+
+        if (hashArgument is not null)
+            arguments.Add(hashArgument);
+
+        return DockerCli.RunWithStdinAsync(scenarioDirectory, [.. arguments], passwordOnStdin, cancellationToken);
+    }
+
+    /// <summary>
+    /// A PHC string as the api writes one: algorithm, version, parameters, salt and digest, all
+    /// base64 without padding. Matched anywhere in the output rather than line by line, because the
+    /// e2e image runs the app under the coverage collector and its own lines share stdout.
+    /// </summary>
+    [GeneratedRegex(@"\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9/+]{8,}\$[A-Za-z0-9/+]{8,}", RegexOptions.CultureInvariant)]
+    private static partial Regex PrintedHashRegex();
+
+    [Fact]
+    public async Task The_image_prints_a_hash_for_a_password_on_stdin_and_verifies_that_same_hash()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var printed = await RunPasswordVerbAsync(environment.DashboardDirectory, HashVerb, null, Password, cancellationToken);
+        printed.ExitCode.Should().Be(0, "because a password was supplied and hashing it is what this verb is for");
+
+        var hash = PrintedHashRegex().Match(printed.StandardOutput).Value;
+        hash.Should().NotBeEmpty($"because a PHC string is the only thing this verb is meant to print." +
+            $"\n--- stdout ---\n{printed.StandardOutput}" +
+            $"\n--- stderr ---\n{printed.StandardError}");
+
+        var accepted = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, hash, Password, cancellationToken);
+        accepted.ExitCode.Should().Be(0, "because the hash was made from that password");
+        accepted.StandardOutput.Should().MatchRegex(@"(?m)^ok$", "because the words are what a calling script greps for, next to the exit code");
+
+        var refused = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, hash, WrongPassword, cancellationToken);
+        refused.ExitCode.Should().Be(1, "because a password that does not match is a result, not a broken command");
+        refused.StandardOutput.Should().MatchRegex(@"(?m)^mismatch$", "because the two words are the answer a script distinguishes between");
+    }
+
+    [Fact]
+    public async Task The_verifying_verb_reads_the_same_credential_file_the_running_dashboard_verifies_against()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        // The file this scenario's dashboard signs people in against (the test above proves it accepts
+        // Password), read from the host side of the same mount. One format, one reader: that is the
+        // whole claim a deployment relies on when it mints its credential with '--hash-password'.
+        var stored = (await File.ReadAllTextAsync(FixtureHashPath(environment.DashboardDirectory), cancellationToken)).Trim();
+
+        var result = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, stored, Password, cancellationToken);
+
+        result.ExitCode.Should().Be(0, "because the CLI and the app read one format: the hash this deployment holds is the hash '--verify-password' accepts");
+        result.StandardOutput.Should().MatchRegex(@"(?m)^ok$", "because the credential file is not a format the CLI would refuse");
+    }
+
+    [Fact]
+    public async Task Each_verb_names_the_input_it_was_not_given_rather_than_guessing_one()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var withoutPassword = await RunPasswordVerbAsync(environment.DashboardDirectory, HashVerb, null, string.Empty, cancellationToken);
+        withoutPassword.ExitCode.Should().Be(2, "because an empty stdin is not a password of length zero");
+        (withoutPassword.StandardError + withoutPassword.StandardOutput)
+            .Should().Contain("stdin", "because the fix is to pipe the password in, and that is only actionable if the message says where it reads")
+            .And.Contain(HashVerb, "because the message is also the command to run");
+
+        var withoutHash = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, null, Password, cancellationToken);
+        withoutHash.ExitCode.Should().Be(2, "because a password cannot be checked against a hash that was not given");
+        (withoutHash.StandardError + withoutHash.StandardOutput).Should().Contain(VerifyVerb, "because the usage line is the fix");
+
+        var unreadableHash = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, "not-a-hash", Password, cancellationToken);
+        unreadableHash.ExitCode.Should().Be(2, "because an unreadable hash is a broken credential, not a wrong password - exit 1 already means the second");
+        (unreadableHash.StandardError + unreadableHash.StandardOutput)
+            .Should().Contain("not a password hash", "because the difference between a bad deployment and a bad password is the point");
     }
 
     static async Task<HttpResponseMessage> PostLoginAsync(HttpClient client, string password, CancellationToken cancellationToken)

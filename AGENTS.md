@@ -289,7 +289,20 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   session id, which would leave the restarted run tracing nothing; the
   scenario compose files give the flush `stop_grace_period: 30s` because the
   default 10s is not enough on slow local filesystems), and ci.sh collects
-  them all. The build/CI helper scripts (`scripts/**`,
+  them all. Every scenario's dashboard has to mount that sink, including the eight
+  whose boot this build refuses: a settings or credential refusal is a code path the
+  suite exercises, and with no mount the collector's report dies with the container, so
+  every message those scenarios assert measured as uncovered new code - 59 of that
+  validator's lines were reported uncovered on one PR while the two scenarios that name
+  those messages were passing (2026-12-20; adding the eight mounts took this tree's
+  measured new-code coverage from 74% to 84%, and the gate needs 80). A container that
+  is not the scenario's dashboard can
+  join the same measurement: `compose run --rm -T docker-ui --hash-password` reuses the
+  service's image, entrypoint and sink, which is how the image's own password verbs are
+  tested - `collect.entrypoint.sh` forwards the command's arguments for exactly that, and
+  the release image's entrypoint takes them the same way; a collector entrypoint that
+  swallowed them would make the two images disagree about one command.
+  The build/CI helper scripts (`scripts/**`,
   `ui/scripts/**`: the icon importer, the Lighthouse summarizer) and the UI
   build/lint configs (`ui/eslint.config.mjs`, `ui/vite.config.ts`), and the e2e test project (`e2e/**`, the measurement apparatus - its own code no collector executes) are listed in
   `sonar.coverage.exclusions` - no scenario or browser can run them; they stay

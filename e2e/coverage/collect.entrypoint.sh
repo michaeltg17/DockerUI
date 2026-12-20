@@ -26,9 +26,16 @@ output="${output%.cobertura.xml}.$(date +%s)-$$.cobertura.xml"
 # The session id is stamped per run like the file: a container that restarts
 # reuses its /tmp, and dotnet-coverage then treats a repeated session id as an
 # existing session - the restarted run would trace nothing.
+#
+# "$@" forwards the command's arguments, because the release image's entrypoint is
+# 'ENTRYPOINT ["dotnet", "Api.dll"]' and the arguments after it are the app's own
+# verbs ('--hash-password', '--verify-password'). Without this the two images
+# disagree about what 'docker run <image> --hash-password' does: the release image
+# printed a hash, this one started the dashboard and ignored the argument
+# (measured - the container came up with 'Authentication: open' and never exited).
 exec /opt/dotnet-coverage/dotnet-coverage collect \
     --session-id "dockerui-e2e-$(date +%s)-$$" \
     --output-format cobertura \
     --output "${output}" \
     --nologo \
-    -- dotnet Api.dll
+    -- dotnet Api.dll "$@"

@@ -263,6 +263,10 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   improving; the PR analysis scopes new code to the PR diff by definition, and
   the SonarCloud GitHub app decorates the PR. Branch pushes without an open PR
   fall back to plain branch analysis (`sonar.branch.name` for non-main).
+  The S-rules arrive as build warnings from the analyzers `sonarscanner begin`
+  injects into that wrapped build (`warning S5332: ... [api/Api.csproj]`), so a
+  plain local `dotnet build` never shows one - which is why a rule can reach the
+  gate unseen. Read the CI log of the build step to see a finding.
   The `begin` also imports the e2e coverage reports (#229): the C#
   `dotnet-coverage` sessions through `sonar.cs.cobertura.reportsPaths`, the
   browser `ui.lcov` through `sonar.javascript.lcov.reportPaths`. The Cobertura
@@ -292,15 +296,15 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   them all. Every scenario's dashboard has to mount that sink, including the eight
   whose boot this build refuses: a settings or credential refusal is a code path the
   suite exercises, and with no mount the collector's report dies with the container, so
-  every message those scenarios assert measured as uncovered new code - 59 of that
-  validator's lines were reported uncovered on one PR while the two scenarios that name
-  those messages were passing (2026-12-20; adding the eight mounts took this tree's
-  measured new-code coverage from 74% to 84%, and the gate needs 80). A container that
-  is not the scenario's dashboard can
-  join the same measurement: `compose run --rm -T docker-ui --hash-password` reuses the
-  service's image, entrypoint and sink, which is how the image's own password verbs are
-  tested - `collect.entrypoint.sh` forwards the command's arguments for exactly that, and
-  the release image's entrypoint takes them the same way; a collector entrypoint that
+  every message those scenarios assert measured as uncovered new code - that validator's
+  101 new lines read 42% covered on one PR while the two scenarios naming those messages
+  were passing. Measured on one tree, the only difference being those eight mounts: 79%
+  new-code coverage without them, 86% with them, and the gate needs 80 (2026-12-20). A
+  container that is not the scenario's dashboard can join the same measurement:
+  `compose run --rm -T docker-ui --hash-password` reuses the service's image, entrypoint
+  and sink, which is how the image's own password verbs are tested -
+  `collect.entrypoint.sh` forwards the command's arguments for exactly that, and the
+  release image's entrypoint takes them the same way; a collector entrypoint that
   swallowed them would make the two images disagree about one command.
   The build/CI helper scripts (`scripts/**`,
   `ui/scripts/**`: the icon importer, the Lighthouse summarizer) and the UI

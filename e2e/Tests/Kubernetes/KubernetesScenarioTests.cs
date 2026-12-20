@@ -30,6 +30,14 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
         await apps.WaitForStateAsync("k8s-agent", AppsPage.RunningState);
         await apps.WaitForStateAsync("k8s-standalone", AppsPage.RunningState);
 
+        // Those waits read a card's state element; this reads the card itself. A workload that
+        // the runtime knows about but never puts on the board would pass the waits and be useless.
+        var titles = await apps.CardNamesAsync();
+        titles.Should().Contain("k8s-web", "because a deployment's card is what the operator clicks")
+            .And.Contain("k8s-store", "because so is a stateful set's")
+            .And.Contain("k8s-agent", "because so is a daemon set's")
+            .And.Contain("k8s-standalone", "because so is a standalone pod's, which no workload owns");
+
         // The image that can never be pulled keeps its pod pending; the container that
         // exits right away shows a crash problem - 'Crash-looping' while the kubelet is
         // in backoff, 'Crashed (exit code N)' in the window right after an exit, so the

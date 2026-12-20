@@ -298,9 +298,7 @@ namespace Api.Features.Lan
             (File.Exists("/proc/1/cgroup") &&
                 File.ReadAllText("/proc/1/cgroup").Contains("docker", StringComparison.OrdinalIgnoreCase));
 
-#pragma warning disable S5332 // The scheme follows the port that answered, and 443 does become https. A private
-// address answering on some other port has no verifiable certificate, and a scan that assumed https would report
-// an endpoint it could not reach: the point of this method is to name the url that is actually open.
+#pragma warning disable S5332 // The scheme follows the port that answered: 443 does become https, and a private address answering on another port has no certificate anything verifies - a scan that assumed https there would report an endpoint it cannot reach, while this names the url that is open
         static string BuildUrl(IPAddress host, int port) => port switch
         {
             DefaultHttpPort => $"http://{host}",

@@ -18,7 +18,10 @@ through its socket.
   produce argon2id hashes, the login/me endpoints, the auth requirement and the
   sign-in rate limit). `Settings/` holds `DockerUISettings` (all settings, bound
   from the `DockerUI` appsettings section; the app-state monitor reloads the
-  configuration when a settings file changes) and its startup validator.
+  configuration when a settings file changes) and its startup validator, and
+  `ObservedState` + `AppStateStore` (the dashboard's own record — the cards it has
+  seen, what it measured about them — in `<DataPath>/appstate.json`, never in the
+  settings file).
   `Setup/` holds the boot-time wiring, including the two credential command-line
   verbs (`--hash-password`, `--verify-password`).
    `Program` composes DI (`AddDependencies`); `Configure()` adds the exception
@@ -48,16 +51,17 @@ through its socket.
 - The API response interceptor in the UI unwraps `response.data`; use the
   `http.get/post` helpers from `ui/src/lib/api-client.ts` for typed calls.
 - The first observation is a baseline, never an action: the app-newness baseline
-  (`SettingsStore.SaveAppNewness` seeding `DockerUI:KnownApps`) and the settings-file
+  (`AppStateStore.MarkAppsObserved` writing `KnownApps` in `appstate.json`) and the settings-file
   watch (`AppStateMonitor.RefreshConfigurationIfChanged`, its `DateTimeOffset.MinValue`
   sentinel) both treat their first observation as the baseline and act only on later
-  changes. `DockerUI:KnownApps` grows on purpose — pruning it would re-tag a
+  changes. The `KnownApps` baseline grows on purpose — pruning it would re-tag a
   redeployed stack as new.
 - A card's identity is its **card key**, never a name: `AppKey` (`api/Domain/`) is the
   grammar (`Docker:<project>`, `Docker:<project>:<service>`, `Docker:Container:<name>`,
   `Kubernetes:<ns>:<Kind>:<name>`, `Shortcut:<name>`, `Lan:<host>:<port>`) and the only way
-  to build or read one. Keys address the settings (`Apps`, `AppSplits`, `Order`, `KnownApps`,
-  `PodSpec`, `LastReplicas`) — but in `appsettings.json` a key is always a **value**
+  to build or read one. Keys address both persisted files: the settings file's `Apps`,
+  `AppSplits` and `Order`, and the state file's `KnownApps` and `Apps` (with `New`,
+  `LastReplicas` and `PodSpec`). In either file a key is always a **value**
   (`{"Key": "Docker:<project>", …}`; `Apps` and `AppSplits` are lists), never the JSON property
   name an entry is filed under: the configuration provider splits property names on `:`, which
   every key contains, so a key written as a name arrives cut in half (verified with a minimal
@@ -88,18 +92,27 @@ through its socket.
   the same card has to come back in the same color in a fresh process with an empty
   settings file.
 - Persistent state has exactly three homes, and every value belongs to one of them:
-  the **settings file** is intent (git-tracked, hand-editable, rewritten in place — cards,
-  order, shortcuts, the auth *mode* and *where* the credential lives); **the state
-  directory** (today the app's own directory, `DataPath` after the state-path card) is
-  app-owned state it regenerates when missing (`auth.key`, the session signing key);
-  and the **dashboard's credential** is a read-only file the *deployment* supplies
-  (`Auth:PasswordFile` or `Auth:AdminPasswordHashFile`) and that the app **never writes**.
+  the **settings file** is intent (git-tracked, hand-editable, rewritten in place — cards by
+  card key, order, splits, shortcuts, the auth *mode* and *where* the credential lives);
+  **the state directory** (`DockerUI:DataPath`, default the application directory — one
+  path, created and proven writable at boot, named in every error about it) holds what the
+  app owns and regenerates when missing: `auth.key`, the session signing key, and
+  `appstate.json`, what the app *observed* — the baseline of cards it has seen (which is
+  what makes a later one look new), a kubernetes workload's replica count from before its
+  last stop, a standalone pod's spec snapshot. An observed value never goes in the settings
+  file: that file's whole value is that a `git diff` of it is a change someone made on
+  purpose (#273). Per-card entries in both files are **lists whose entries carry a `Key`
+  value**, never maps keyed by the card: `:` is the configuration provider's path separator,
+  so a card key can never be a JSON property name; `SettingsStore` and `AppStateStore`
+  share that traversal (`CardEntries`).
+  The dashboard's **credential** is the third home: a read-only file the *deployment*
+  supplies (`Auth:PasswordFile`) and that the app **never writes**.
   There is deliberately no in-app change-password flow: writing the credential means taking
   responsibility for the secret store, which is the deployment's (Keepass, a secrets engine,
-  a swarm secret), not this app's. Nothing may hold the credential itself — an
-  `Auth:AdminPasswordHash` key in the settings file is a boot error that names the key as
-  removed, and the credential is never derived from the daemon. A password change is a file
-  edit plus a restart, and the boot log and `GET /api/auth` both say so.
+  a swarm secret), not this app's. Nothing may hold the credential itself — the settings
+  file never carries a password or a hash — and the credential is never derived from the
+  daemon. A password change is a file edit plus a restart, and the boot log and
+  `GET /api/auth` both say so.
 - Hash format is split the same way: `PhcString` knows only the PHC grammar (and its base64
   padding convention), `PasswordHash` owns the policy — argon2id, the accepted parameter
   floor, the legacy `PBKDF2-SHA256` format. A future algorithm change edits `PasswordHash`
@@ -268,7 +281,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
 - The published image runs as a non-root `dockerui` user (uid/gid 1000,
   created explicitly in the Dockerfile's runtime stage). `/app`, the packaged
   `appsettings.json` and `/var/lib/dockerui` (the default `DataPath` - the session
-  key ring, the fingerprint key and the state) are the paths owned by uid 1000.
+  key ring and the credential-fingerprint key) are the paths owned by uid 1000.
   Creating that last one in the image is load-bearing: a named volume mounted at a
   path the image never had comes up root-owned, uid 1000 can write nothing in it,
   and an unwritable state directory is a boot error naming the path. Settings saves
@@ -318,7 +331,19 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    e2e/scenarios/<name>/appsettings.json` before the next run: one run's leftover
    override - an explicit empty `Icon`, a pinned order, a hidden card - reads as a
    regression in the tests that follow, and the file they fail on is not the one
-   under review.
+   under review. `lighthouse/appsettings.json` is the same kind of fixture. Two
+   directions to read carefully: a baseline you edited for the feature under review
+   is not run output, and restoring it ships a file the build refuses to boot; and
+   when the settings *format* changes, sweep every tracked one
+   (`git ls-files | grep appsettings.json`), because a committed fixture is
+   hand-written and nothing rewrites it into the new shape. Both halves of that
+   fired on 2026-12-20: the settings scenario's fixture was left a card-name-keyed
+   map (its dashboard refused to boot - six failures), and the lighthouse fixture
+   carried a committed `KnownApps` baseline naming one card by bare name, which the
+   card-key validator refuses - failing the Lighthouse stage while all 134 e2e
+   tests passed. A committed fixture therefore holds no derived state: the first
+   observation is the baseline, so a scenario that wants no `New` badges needs no
+   `KnownApps` in its file either.
  - E2E kubernetes scenario: the fixture creates a kind cluster
    (`e2e/Environments/KubernetesCluster.cs`, cluster `dockerui-e2e-k8s`) before
    the dashboard boots, applies `e2e/scenarios/kubernetes/workloads.yaml`

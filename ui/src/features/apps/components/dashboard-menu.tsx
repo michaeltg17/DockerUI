@@ -1,5 +1,6 @@
 import {
   EyeOff,
+  Info,
   KeyRound,
   Palette,
   Pencil,
@@ -28,6 +29,13 @@ const themeLabels: Record<Theme, string> = {
 
 const RESTART_TIMEOUT_MS = 120_000;
 const RESTART_POLL_MS = 1_000;
+
+/**
+ * Prefix of the read-only line that names this build. The e2e suite addresses the item by
+ * its full accessible name (`Version 0.1.0-beta.3`), so the shape of the label is a
+ * contract, not styling.
+ */
+const versionLabel = (version: string) => `Version ${version}`;
 
 type DashboardMenuProps = {
   onAddShortcut: () => void;
@@ -114,6 +122,20 @@ export const DashboardMenu = ({
     void waitForDashboard();
   };
 
+  // Not an action: a disabled line naming this build, so a deployment pinned to a beta image
+  // can confirm the tag it pulled without going to the daemon. Absent only while the settings
+  // request is still in flight.
+  const versionItems: AppMenuItem[] = settings?.version
+    ? [
+        {
+          id: 'version',
+          label: versionLabel(settings.version),
+          icon: <Info className="size-4" aria-hidden="true" />,
+          disabled: true,
+        },
+      ]
+    : [];
+
   const items: AppMenuItem[] = [
     {
       id: 'add-shortcut',
@@ -172,6 +194,7 @@ export const DashboardMenu = ({
       icon: <KeyRound className="size-4" aria-hidden="true" />,
       onSelect: onAuthentication,
     },
+    ...versionItems,
   ];
 
   return (

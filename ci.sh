@@ -5,6 +5,16 @@ echo "========================================="
 echo "  CI - DockerUI"
 echo "========================================="
 
+# The release and beta workflows carry a little shell of their own: read <Version> out of
+# the csproj, take the next free beta number, copy the merged PR's `## Changes` section
+# into the release notes, pass the beta's VERSION build arg. None of it is reached by the
+# e2e suite, and a broken pattern there fails at release time - on main, with an image
+# half-pushed. These cases run the same pipelines against the inputs they will see.
+# They are copies on purpose: a snippet file that both the workflow and the test sourced
+# would make drift impossible to *see*, which is how a shared-helper refactor quietly
+# stops testing anything.
+bash ci/selftest-release-shell.sh
+
 # SonarQube Cloud analysis wraps the build steps (the C# analysis rides on the
 # dotnet builds, ui/**.ts(x) is picked up by multi-language analysis). Without
 # SONAR_TOKEN the pipeline behaves exactly as before. The scanner runs both

@@ -1,0 +1,86 @@
+name: release-notes
+description: >
+  Write a GitHub Release notes file from the pull request that produced a commit. By
+  convention (AGENTS.md §PR description format) a PR description begins with a
+  `## Changes` section written for users; that section is copied verbatim, and a
+  description without one falls back to the whole body so a release is never published
+  with empty notes. Used by both the release job (ci.yml) and the beta workflow, so the
+  release page always shows what the PR says it changed.
+inputs:
+  sha:
+    description: Commit whose pull request is the source of the notes (a merge commit on
+      main, or the beta's own commit on dev).
+    required: true
+  header:
+    description: >
+      Markdown written before the changes - what the build IS (how to pull the image,
+      where the docs are). Empty writes nothing.
+    required: false
+    default: ''
+outputs:
+  notes:
+    description: Workspace-relative path of the notes file that was written.
+    value: ${{ steps.collect.outputs.notes }}
+  title:
+    description: >
+      The pull request's title, empty when no pull request produced this commit (a direct
+      push to main) - the caller then titles the release itself.
+    value: ${{ steps.collect.outputs.title }}
+  source:
+    description: >
+      Which shape the notes took: `changes` (the Changes section), `body` (the whole
+      description, no Changes section present) or `none` (no PR was found for the commit).
+      Printed as a warning for `body` and `none`, because both mean a release page that
+      reads worse than it should.
+    value: ${{ steps.collect.outputs.source }}
+runs:
+  using: composite
+  steps:
+    - name: Collect the notes
+      id: collect
+      shell: bash
+      env:
+        SHA: ${{ inputs.sha }}
+        HEADER: ${{ inputs.header }}
+      run: |
+        set -euo pipefail
+
+        # `gh` infers the repository from the checkout, so the caller must have checked
+        # the repository out (both callers do). A commit with no pull request attached -
+        # a direct push to main, or a squashed commit GitHub cannot link - answers with an
+        # empty list rather than an error, and that is the `none` case. Two calls rather
+        # than one plus a jq parse: `gh --jq` is already the dependency here, and a
+        # multi-line body through a shell variable is exactly the thing that breaks.
+        TITLE=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/pulls" \
+          --jq '.[0].title // ""' 2>/dev/null || true)
+        BODY=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/pulls" \
+          --jq '.[0].body // ""' 2>/dev/null || true)
+
+        # Everything from `## Changes` up to the next level-2 heading. Tolerant on
+        # purpose: `## Changes`, `##  Changes` and `## Changes:` all count, because the
+        # cost of a missed match is a release page with no changelog.
+        CHANGES=$(printf '%s\n' "$BODY" \
+          | awk '/^##[[:space:]]*Changes/{f=1; next} /^## /{if (f) exit} f' \
+          | sed '/./,$!d')
+
+        SOURCE=none
+        {
+          if [ -n "$HEADER" ]; then printf '%s\n\n' "$HEADER"; fi
+          if [ -n "$CHANGES" ]; then
+            SOURCE=changes
+            printf -- '---\n\n## Changes\n\n%s\n' "$CHANGES"
+          elif [ -n "$BODY" ]; then
+            SOURCE=body
+            printf -- '---\n\n%s\n' "$BODY"
+          fi
+        } > release-notes.md
+
+        echo "notes=release-notes.md" >> "$GITHUB_OUTPUT"
+        echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+        echo "source=${SOURCE}" >> "$GITHUB_OUTPUT"
+        case "$SOURCE" in
+          body) echo "::warning::PR description has no '## Changes' section - the whole description became the release notes (AGENTS.md §PR description format)." ;;
+          none) echo "::warning::No pull request found for ${SHA} - the release notes are only the header." ;;
+        esac
+        echo "notes (${SOURCE}, $(wc -l < release-notes.md) lines):" >> "$GITHUB_STEP_SUMMARY"
+        printf '```md\n%s\n```\n' "$(cat release-notes.md)" >> "$GITHUB_STEP_SUMMARY"

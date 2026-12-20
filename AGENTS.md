@@ -309,6 +309,48 @@ When creating or updating the `dev` → `main` PR:
 4. If none exists, create one with title and description summarizing the changes.
 5. If one exists, update its title and description to reflect the actual current diff.
 
+## PR description format (it becomes the release notes)
+
+Use `.github/PULL_REQUEST_TEMPLATE.md`: `## Changes` first, then `## Why`,
+`## Verification`, `## Docs`. That first section is not prose for the reviewer — the
+release job and the beta job copy it **verbatim** into the GitHub Release notes
+(`.github/actions/release-notes`). Write those bullets for the person running the
+dashboard ("a stack that is removed and redeployed keeps its color"), not for the diff
+("`AssembleApp` now calls `IconHue`"). A description with no `## Changes` heading is
+published whole and the job warns about it, so in a release PR that heading is not
+optional.
+
+## Releases and beta builds
+
+- The product version is `<Version>` in `api/Api.csproj`, and it is the **only** place the
+  version is written. Do not restate it in a workflow, a docs page or a build arg: the
+  release job greps that file, the image takes the same value from it, and the release tag
+  is `v<version>`.
+- **Bumping `<Version>` is the release decision**, and it is made by the PR that should ship.
+  Merging it to `main` publishes `v<version>`: the image is tagged `<version>`, `latest` and
+  the merge sha, and a GitHub Release is created from the merged PR's `## Changes` section.
+  A merge that does not bump it still ships `latest` and its sha tag and creates **no**
+  release. Never bump the version during a development cycle — if the work is not ready to
+  release, use a beta instead.
+- To put unmerged work on a real machine, publish a **beta** instead of merging:
+  `git push origin dev:beta` (works from any branch, and works before `beta.yml` exists on
+  the default branch), or `gh workflow run beta.yml --ref dev` once it does. It refuses
+  unless the `build` job is green on that exact commit, reserves the tag
+  `v<version>-beta.N` *before* building anything (creating the ref is the free-name probe —
+  GitHub reserves deleted release tag names forever), then publishes
+  `ghcr.io/michaeltg17/docker-ui:<version>-beta.N` built with exactly that version
+  (`Dockerfile`'s `ARG VERSION` exists for this one case) and a GitHub *prerelease* with the
+  same notes contract. `latest` and the sha tags are untouched, so a deployment opts in by
+  pinning that single tag — say so in the deployment's own notes, since a beta pin is not a
+  release pin. The running app reports its own version (`api/Setup/ProductVersion.cs` →
+  `GET api/settings` → the dashboard menu shows `Version …`), which is how a beta pin is
+  checked without going to the daemon.
+- A failed beta run keeps its reserved tag, and deleting a beta tag burns its name forever:
+  never delete a beta of the current or next version, only prereleases of versions strictly
+  older than the newest stable release.
+- `Dockerfile.e2e` and `Dockerfile.ci` never pass a version: they are not shipped, and a
+  version on a test image would be a second number to keep honest.
+
 ## Automatic dev cycle
 
 Applies only when the user asks to start the automatic dev cycle.

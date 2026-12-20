@@ -105,6 +105,30 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Read the version this commit publishes
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # <Version> in the csproj is the only place the version is written, and bumping
+          # it IS the release decision (AGENTS.md §Releases and beta builds): merging a PR
+          # that bumps it publishes v<version>. A merge that does not bump it is still
+          # deployed as :latest and its sha tag - it just is not a release.
+          VERSION=$(grep -oPm1 '(?<=<Version>)[^<]+' api/Api.csproj)
+          if [ -z "$VERSION" ]; then
+            echo "::error::No <Version> found in api/Api.csproj - the release flow has no version to publish."
+            exit 1
+          fi
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Release **v${VERSION}** already exists - this merge ships \`:latest\` and \`:$(git rev-parse --short=7 HEAD)\`, no versioned tag." \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "v${VERSION} is new - this merge publishes it." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Metadata for Docker image
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
@@ -113,6 +137,7 @@ jobs:
           tags: |
             type=sha,prefix=,length=7
             type=raw,value=latest
+            ${{ steps.version.outputs.should_release == 'true' && format('type=raw,value={0}', steps.version.outputs.value) || '' }}
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -121,6 +146,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # No VERSION build arg here on purpose: the csproj value is the release version, so
+      # the image takes it from the source. Only the beta workflow overrides it, because
+      # only there does the built version differ from the released one.
       - name: Build and push Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -131,43 +159,34 @@ jobs:
           cache-from: type=gha,scope=docker-ui-production
           cache-to: type=gha,mode=max,scope=docker-ui-production
 
-      - name: Extract PR number from merge commit
-        id: extract-pr
-        run: |
-          MERGE_MSG=$(git log -1 --format=%B)
-          PR_NUMBER=$(echo "$MERGE_MSG" | grep -oP '#\K[0-9]+' | head -1)
-          if [ -z "$PR_NUMBER" ]; then
-            echo "No PR number found in commit message; skipping release creation."
-            echo "pr_number=" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-          echo "PR number: $PR_NUMBER"
-          echo "pr_number=$PR_NUMBER" >> $GITHUB_OUTPUT
-
-      - name: Fetch PR title and notes
-        if: steps.extract-pr.outputs.pr_number != ''
-        id: pr-notes
+      - name: Release notes from the merged PR
+        id: notes
+        uses: ./.github/actions/release-notes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          echo "::group::Fetching PR #${{ steps.extract-pr.outputs.pr_number }}"
-          PR_JSON=$(gh pr view ${{ steps.extract-pr.outputs.pr_number }} --json title,body)
-          PR_TITLE=$(echo "$PR_JSON" | jq -r '.title')
-          PR_BODY=$(echo "$PR_JSON" | jq -r '.body')
-          echo "::endgroup::"
-          echo "PR title: $PR_TITLE"
-          echo "pr_title=$PR_TITLE" >> $GITHUB_OUTPUT
-          echo "$PR_BODY" > release-notes.txt
-          cat release-notes.txt
+        with:
+          sha: ${{ github.sha }}
+          header: |
+            Image: `ghcr.io/michaeltg17/docker-ui:${{ steps.version.outputs.value }}` (also
+            `:latest`, and the merge's own sha tag). The git tag of this release is
+            `v${{ steps.version.outputs.value }}`; the image tag has no `v` prefix.
 
-      - name: Create tag and GitHub release
-        if: steps.extract-pr.outputs.pr_number != ''
+            Run it with the compose recipe in the wiki:
+            https://github.com/michaeltg17/DockerUI/wiki
+
+      # Only a version bump makes a release. The tag v<version> is created here, pointing
+      # at this merge commit, so the release, the image tag and the commit agree.
+      # Recovery for a bad release: delete the Release (and its tag) on the Releases page,
+      # then re-run this main-push run from the Actions UI.
+      - name: Create the GitHub release
+        if: steps.version.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+          TITLE: ${{ steps.notes.outputs.title }}
         run: |
-          SHORT_SHA=$(echo "${{ steps.meta.outputs.tags }}" | grep -Eo ':[0-9a-f]{7}$' | head -1 | tr -d ':')
-          gh release create "$SHORT_SHA" \
-            --target ${{ github.sha }} \
-            --title "${{ steps.pr-notes.outputs.pr_title }}" \
-            --notes-file release-notes.txt \
+          gh release create "v${VERSION}" \
+            --target "${GITHUB_SHA}" \
+            --title "${TITLE:-v${VERSION}}" \
+            --notes-file "${{ steps.notes.outputs.notes }}" \
             --latest

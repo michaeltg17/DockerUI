@@ -2,6 +2,23 @@
 
   <PropertyGroup>
     <UserSecretsId>7c9e5f2a-4b8d-4e6a-9f1c-2d3e4a5b6c7d</UserSecretsId>
+    <!--
+      The product version, and the only place it is written. Merging a PR that bumps
+      this to main is the release decision: the ci workflow's release job reads it,
+      tags the image with it and publishes the GitHub Release v<version> (merges that
+      do not bump it ship no versioned tag). The beta workflow builds "<version>-beta.N"
+      as a command-line override and never edits this file - see AGENTS.md §Releases
+      and beta builds.
+    -->
+    <Version>0.1.0</Version>
+    <!--
+      Keep InformationalVersion exactly equal to <Version>. The SDK's default appends
+      "+<commit>" to it when a git repository is present, which would make the version a
+      local build reports differ from the released one, and the version is only useful if
+      it means one thing: the image tag already carries the commit (AGENTS.md §Releases
+      and beta builds).
+    -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

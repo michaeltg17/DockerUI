@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Logo } from '@/components/ui/logo';
 import { getErrorMessage } from '@/lib/api-client';
 
-import { PasswordResetDialog } from './password-reset-dialog';
+import { PasswordSourceDialog } from './password-source-dialog';
 import { useAuth } from './use-auth';
 
 /**
@@ -91,12 +91,12 @@ export const LoginPage = () => {
               onClick={() => setForgotOpen(true)}
               className="text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
             >
-              Forgot password?
+              What is the password?
             </button>
           </div>
         </form>
 
-        <PasswordResetDialog
+        <PasswordSourceDialog
           open={forgotOpen}
           onClose={() => setForgotOpen(false)}
         />

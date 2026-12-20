@@ -1,0 +1,14 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-auth-without-credential
+    ports:
+      - "5020:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # No credential mount anywhere, and that is the fixture: 'Auth:Mode: "Password"'
+      # with nothing supplied must fail the boot naming the keys it wanted instead of
+      # quietly falling back to an open dashboard.
+      - ./appsettings.json:/app/appsettings.json
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

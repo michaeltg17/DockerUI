@@ -1,4 +1,3 @@
-using Api.Features.Auth;
 using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
@@ -7,7 +6,7 @@ namespace Api.Settings
 {
     /// <summary>Instantiated by DI as <see cref="IValidateOptions{TOptions}"/>; the analyzer cannot see that.</summary>
     [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Registered in the dependency container.")]
-    internal sealed partial class DockerUISettingsValidator : IValidateOptions<DockerUISettings>
+    internal sealed partial class DockerUISettingsValidator(IConfiguration configuration) : IValidateOptions<DockerUISettings>
     {
         /// <summary>The highest valid icon hue: hues are whole degrees of the 360-degree color wheel.</summary>
         const int MaxIconHue = 359;
@@ -105,14 +104,12 @@ namespace Api.Settings
                 }
             }
 
+            // The auth rules run against the defaults as well as against a written section: a missing
+            // 'Auth' section is the closed default, and saying so is the point of fail-closed.
+            validationErrors.AddRange(ValidateAuth(settings.Auth ?? new AuthSettings()));
+
             if (settings.Auth is { } auth)
             {
-                if (!string.IsNullOrWhiteSpace(auth.AdminPasswordHash) &&
-                    !PasswordHash.TryParse(auth.AdminPasswordHash, out _, out _, out _))
-                {
-                    validationErrors.Add($"The '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.AdminPasswordHash)}' setting must be a password hash of the form 'PBKDF2-SHA256$<iterations>$<saltB64>$<hashB64>'");
-                }
-
                 if (auth.SessionLifetimeDays is < 1 or > AuthSettings.MaximumSessionLifetimeDays)
                     validationErrors.Add($"The '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.SessionLifetimeDays)}' setting must be between 1 and {AuthSettings.MaximumSessionLifetimeDays}");
 
@@ -123,7 +120,80 @@ namespace Api.Settings
                     validationErrors.Add($"The '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.LoginRateLimitWindowMinutes)}' setting must be at least 1");
             }
 
+            // The inline credential this build removed. Binding no longer sees it, so the only way to
+            // tell an operator their deployment still carries it is to look at the configuration.
+            // A literal is deliberate here: the point is to name a key nothing in the code binds any more.
+            if (!string.IsNullOrWhiteSpace(configuration[RemovedAdminPasswordHashKey]))
+            {
+                validationErrors.Add(
+                    $"The '{RemovedAdminPasswordHashKey}' setting is no longer read: the credential is a file the deployment " +
+                    $"supplies, so that it stays out of git and out of the settings file the app may never write. Put the " +
+                    $"Argon2id hash in '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.AdminPasswordHashFile)}' or the " +
+                    $"password in '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.PasswordFile)}' (generate a hash with " +
+                    $"'--hash-password'), and delete the old key.");
+            }
+
             return validationErrors.Count > 0 ? ValidateOptionsResult.Fail(validationErrors) : ValidateOptionsResult.Success;
         }
+
+        /// <summary>
+        /// The rules that decide whether the 'Auth' section is self-consistent: the mode is a setting
+        /// and never a consequence of a credential being present, and the two credential inputs are
+        /// mutually exclusive. Shared with <see cref="Api.Features.Auth.CredentialProvider"/>'s load
+        /// step so a boot failure and a validation failure say the same thing.
+        /// </summary>
+        public static IEnumerable<string> ValidateAuth(AuthSettings auth)
+        {
+            ArgumentNullException.ThrowIfNull(auth);
+
+            var hasCredential = !string.IsNullOrWhiteSpace(auth.PasswordFile) ||
+                !string.IsNullOrWhiteSpace(auth.AdminPasswordHashFile);
+
+            if (auth.Mode == AuthMode.Open && hasCredential)
+            {
+                // Two knobs that disagree must not resolve silently: an 'Open' mode with a credential
+                // named next to it is almost certainly a half-finished edit.
+                yield return $"The '{AuthSetting(nameof(AuthSettings.Mode))}' setting is " +
+                    $"'{nameof(AuthMode.Open)}' but a credential is supplied" +
+                    (string.IsNullOrWhiteSpace(auth.PasswordFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.PasswordFile))}')") +
+                    (string.IsNullOrWhiteSpace(auth.AdminPasswordHashFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}')") +
+                    $". Set the mode to '{nameof(AuthMode.Password)}' or remove the credential.";
+            }
+
+            if (auth.Mode != AuthMode.Open &&
+                !string.IsNullOrWhiteSpace(auth.PasswordFile) &&
+                !string.IsNullOrWhiteSpace(auth.AdminPasswordHashFile))
+            {
+                yield return $"The '{AuthSetting(nameof(AuthSettings.PasswordFile))}' and " +
+                    $"'{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}' settings are mutually " +
+                    "exclusive: the first holds the password, the second its hash; supply one.";
+            }
+
+            if (auth.Mode == AuthMode.Password && !hasCredential)
+            {
+                // The default is deliberately the closed one: a missing or half-written Auth section
+                // must not be an open door.
+                yield return $"The '{AuthSetting(nameof(AuthSettings.Mode))}' setting is " +
+                    $"'{nameof(AuthMode.Password)}' (the default) but no credential is supplied: set " +
+                    $"'{AuthSetting(nameof(AuthSettings.PasswordFile))}' to a file holding the dashboard " +
+                    $"password, or '{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}' to a file " +
+                    $"holding its Argon2id hash (generate one with '--hash-password'). To run without a password, set the " +
+                    $"mode to '{nameof(AuthMode.Open)}'.";
+            }
+        }
+
+        /// <summary>
+        /// Names an auth setting the way the settings file nests it ('Auth:Mode'), the same shape the
+        /// other messages here use for a nested setting. Centralised so every auth message names the
+        /// section it means.
+        /// </summary>
+        static string AuthSetting(string setting) =>
+            string.Join(':', nameof(DockerUISettings.Auth), setting);
+
+        /// <summary>
+        /// The 'AdminPasswordHash' key this build stopped reading when the credential became a
+        /// deployment-supplied file. Named as a literal so an old deployment gets told, not ignored.
+        /// </summary>
+        const string RemovedAdminPasswordHashKey = DockerUISettings.Section + ":Auth:AdminPasswordHash";
     }
 }

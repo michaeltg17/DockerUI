@@ -1,0 +1,15 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-auth-open-with-credential
+    ports:
+      - "5019:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./appsettings.json:/app/appsettings.json
+      # Mounted only so the settings' contradiction is a real one: 'Mode: "Open"' with a
+      # credential named next to it. The boot must refuse the pair rather than pick a
+      # side; the file contents are a fixed test value (see auth-password-file).
+      - ./secrets/dashboard-password:/run/secrets/dashboard-password:ro
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

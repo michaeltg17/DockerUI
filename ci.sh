@@ -132,8 +132,14 @@ echo "E2E: preparing scenario settings files for the non-root dashboard."
 find e2e/scenarios lighthouse -name appsettings.json -exec chown 1000:1000 {} +
 # The scenario coverage volumes (the collector entrypoint writes the Cobertura
 # report into the mounted directory) need the same ownership to exist first.
-for scenario in basic settings error lan kubernetes; do
-  mkdir -p "e2e/scenarios/${scenario}/coverage"
+# Derived from the scenario directories, not from a hand-written list: a list
+# loses a name every time a scenario is added - silently, with that scenario's
+# coverage missing. A 'e2e/scenarios/*/coverage' glob is not the same thing and
+# does nothing here: a shell glob matches existing paths only, so the directories
+# that are missing are exactly the ones it skips. The boot-failure scenarios get
+# an unused directory, which is gitignored and cheap.
+for scenario in e2e/scenarios/*/; do
+  mkdir -p "${scenario}coverage"
 done
 find e2e/scenarios -type d -name coverage -exec chown 1000:1000 {} +
 # Session reports from an earlier local run must not leak into this one.

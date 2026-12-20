@@ -47,3 +47,51 @@ public sealed class KubernetesEnvironment : ScenarioEnvironment
     {
     }
 }
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for the password-file scenario (a credential the deployment supplies).</summary>
+public sealed class AuthPasswordFileEnvironment : ScenarioEnvironment
+{
+    public AuthPasswordFileEnvironment() : base(Scenarios.AuthPasswordFile)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for the hash-file scenario (a verifier instead of a password).</summary>
+public sealed class AuthHashFileEnvironment : ScenarioEnvironment
+{
+    public AuthHashFileEnvironment() : base(Scenarios.AuthHashFile)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for the open-mode-with-credential contradiction (boot failure).</summary>
+public sealed class AuthOpenWithCredentialEnvironment : ScenarioEnvironment
+{
+    public AuthOpenWithCredentialEnvironment() : base(Scenarios.AuthOpenWithCredential)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for password mode without a credential (boot failure).</summary>
+public sealed class AuthWithoutCredentialEnvironment : ScenarioEnvironment
+{
+    public AuthWithoutCredentialEnvironment() : base(Scenarios.AuthWithoutCredential)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for a hash below the accepted work factor (boot failure).</summary>
+public sealed class AuthWeakHashEnvironment : ScenarioEnvironment
+{
+    public AuthWeakHashEnvironment() : base(Scenarios.AuthWeakHash)
+    {
+    }
+}
+
+/// <summary>The <see cref="ScenarioEnvironment"/> for the sign-in attempt limit (a bounded brute force).</summary>
+public sealed class AuthRateLimitedEnvironment : ScenarioEnvironment
+{
+    public AuthRateLimitedEnvironment() : base(Scenarios.AuthRateLimited)
+    {
+    }
+}

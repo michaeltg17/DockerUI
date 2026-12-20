@@ -8,15 +8,16 @@ namespace Api.Features.Auth.Endpoints
 
         public static void Map(IEndpointRouteBuilder group)
         {
-            group.MapGet(Path, (HttpContext http, AuthService authService) =>
+            group.MapGet(Path, (HttpContext http, AuthService authService, CredentialProvider credentials) =>
             {
-                var passwordSet = authService.IsPasswordSet;
-
-                // While a password is set, only a valid session may query it; in open mode
-                // the answer is public so the login page can tell the two modes apart.
-                return passwordSet && http.User.Identity?.IsAuthenticated != true
+                // While a password is required, only a current session may query it; in open mode the
+                // answer is public, which is how the SPA learns it does not need a sign-in at all.
+                // A signed-in caller also gets where the credential came from: that is the answer to
+                // "can I change this here?" (no - it belongs to the deployment), and the path plus the
+                // work factor are all the status reveals.
+                return authService.IsPasswordRequired && !authService.SessionIsCurrent(http.User)
                     ? UnauthorizedResponse.Problem(UnauthorizedResponse.NotSignedInDetail)
-                    : Results.Ok(new AuthStatusResponse(passwordSet));
+                    : Results.Ok(AuthStatusResponse.From(credentials, showCredential: true));
             }).AllowAnonymous();
         }
     }

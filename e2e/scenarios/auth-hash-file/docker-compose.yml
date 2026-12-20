@@ -1,0 +1,18 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-auth-hash-file
+    stop_grace_period: 30s
+    ports:
+      - "5018:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./appsettings.json:/app/appsettings.json
+      # A verifier, not a password: the file carries a PHC string, so a deployment that
+      # cannot keep a secret (a ConfigMap, a gitops value) still supplies its own credential.
+      - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
+      - ./coverage:/app/coverage
+    environment:
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

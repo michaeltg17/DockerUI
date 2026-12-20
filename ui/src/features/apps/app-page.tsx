@@ -4,7 +4,7 @@ import { Logo } from '@/components/ui/logo';
 import { useNotifications } from '@/components/ui/notifications';
 import { SearchBar } from '@/components/ui/search-bar';
 import { Spinner } from '@/components/ui/spinner';
-import { PasswordDialog, PasswordResetDialog } from '@/features/auth';
+import { AuthStatusDialog } from '@/features/auth';
 import { cn } from '@/utils/cn';
 
 import { getLogs } from './api/get-logs';
@@ -32,8 +32,7 @@ export const AppsPage = () => {
   const [renameOpen, setRenameOpen] = useState(false);
   const [hiddenAppsOpen, setHiddenAppsOpen] = useState(false);
   const [lanScanOpen, setLanScanOpen] = useState(false);
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [removePasswordOpen, setRemovePasswordOpen] = useState(false);
+  const [authStatusOpen, setAuthStatusOpen] = useState(false);
 
   useAppsHub();
 
@@ -127,14 +126,9 @@ export const AppsPage = () => {
         onClose={() => setLanScanOpen(false)}
       />
 
-      <PasswordDialog
-        open={passwordOpen}
-        onClose={() => setPasswordOpen(false)}
-      />
-
-      <PasswordResetDialog
-        open={removePasswordOpen}
-        onClose={() => setRemovePasswordOpen(false)}
+      <AuthStatusDialog
+        open={authStatusOpen}
+        onClose={() => setAuthStatusOpen(false)}
       />
 
       <DashboardMenu
@@ -148,8 +142,7 @@ export const AppsPage = () => {
         onViewLogs={() => setLogsOpen(true)}
         onRename={() => setRenameOpen(true)}
         onViewHiddenApps={() => setHiddenAppsOpen(true)}
-        onPassword={() => setPasswordOpen(true)}
-        onRemovePassword={() => setRemovePasswordOpen(true)}
+        onAuthentication={() => setAuthStatusOpen(true)}
       >
         <main
           // The panel spans the full width as the apps area's scroll container,

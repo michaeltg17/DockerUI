@@ -13,9 +13,14 @@ through its socket.
 - `Api` — ASP.NET Core minimal API. Feature-based: `Features/Apps`
   (endpoints incl. split/join of stack services into their own cards,
   `AppService`, `AppCatalog`, SignalR hub, background monitor),
-  `Features/Health`. `Settings/` holds `DockerUISettings` (all settings, bound
+  `Features/Health`, `Features/Auth` (`CredentialProvider` reads the
+  deployment's credential at boot, `PasswordHash` + `PhcString` verify and
+  produce argon2id hashes, the login/me endpoints, the auth requirement and the
+  sign-in rate limit). `Settings/` holds `DockerUISettings` (all settings, bound
   from the `DockerUI` appsettings section; the app-state monitor reloads the
   configuration when a settings file changes) and its startup validator.
+  `Setup/` holds the boot-time wiring, including the two credential command-line
+  verbs (`--hash-password`, `--verify-password`).
    `Program` composes DI (`AddDependencies`); `Configure()` adds the exception
    handler, static files, and the SPA fallback.
 - `ui/` — Vite + React SPA. `src/features/apps` holds the single feature
@@ -58,6 +63,23 @@ through its socket.
   shortcut and LAN cards always use the derived one). Nothing may persist a decided hue:
   the same card has to come back in the same color in a fresh process with an empty
   settings file.
+- Persistent state has exactly three homes, and every value belongs to one of them:
+  the **settings file** is intent (git-tracked, hand-editable, rewritten in place — cards,
+  order, shortcuts, the auth *mode* and *where* the credential lives); **the state
+  directory** (today the app's own directory, `DataPath` after the state-path card) is
+  app-owned state it regenerates when missing (`auth.key`, the session signing key);
+  and the **dashboard's credential** is a read-only file the *deployment* supplies
+  (`Auth:PasswordFile` or `Auth:AdminPasswordHashFile`) and that the app **never writes**.
+  There is deliberately no in-app change-password flow: writing the credential means taking
+  responsibility for the secret store, which is the deployment's (Keepass, a secrets engine,
+  a swarm secret), not this app's. Nothing may hold the credential itself — an
+  `Auth:AdminPasswordHash` key in the settings file is a boot error that names the key as
+  removed, and the credential is never derived from the daemon. A password change is a file
+  edit plus a restart, and the boot log and `GET /api/auth` both say so.
+- Hash format is split the same way: `PhcString` knows only the PHC grammar (and its base64
+  padding convention), `PasswordHash` owns the policy — argon2id, the accepted parameter
+  floor, the legacy `PBKDF2-SHA256` format. A future algorithm change edits `PasswordHash`
+  alone; the parser never needs to know what a good hash is.
 
 ## Code standards
 
@@ -91,9 +113,12 @@ docker compose up -d --build                # http://localhost:5000
 dotnet build e2e/DockerUIE2E.slnx
 dotnet e2e/bin/Debug/net11.0/E2E.dll
 # Builds the DockerUI image once, then brings up the basic/settings/error/
-# lan/readonly-settings/kubernetes scenarios (ports 5010-5016) and tears them
-# all down afterwards. The kubernetes scenario needs kind + kubectl in PATH,
-# and creates a kind cluster on the daemon (see the k8s gotcha below).
+# lan/readonly-settings/kubernetes scenarios and the auth scenarios
+# (auth-password-file/-hash-file/-open-with-credential/-without-credential/-weak-hash/-rate-limited,
+# ports 5010-5022) and tears them all down afterwards. The kubernetes scenario
+# needs kind + kubectl in PATH, and creates a kind cluster on the daemon (see the
+# k8s gotcha below). The auth boot-failure scenarios never become ready - their
+# fixtures assert the dashboard refuses to start and say why.
 
 # Local CI (same checks as GitHub CI: Dockerfile.ci runs ci.sh, which also
 # audits the dashboard with Lighthouse CI after the e2e scenarios)

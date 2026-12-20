@@ -12,7 +12,6 @@ import { useState, type ReactNode } from 'react';
 
 import { AppMenu, type AppMenuItem } from '@/components/ui/app-menu';
 import { Spinner } from '@/components/ui/spinner';
-import { useAuth } from '@/features/auth';
 import { useTheme } from '@/hooks/use-theme';
 import { themes, type Theme } from '@/lib/theme';
 
@@ -37,8 +36,8 @@ type DashboardMenuProps = {
   onViewLogs: () => void;
   onRename: () => void;
   onViewHiddenApps: () => void;
-  onPassword: () => void;
-  onRemovePassword: () => void;
+  /** Opens the read-only card describing how this dashboard authenticates. */
+  onAuthentication: () => void;
   /** Extra classes for the wrapper that defines the menu's trigger zone. */
   className?: string;
   children: ReactNode;
@@ -51,14 +50,12 @@ export const DashboardMenu = ({
   onViewLogs,
   onRename,
   onViewHiddenApps,
-  onPassword,
-  onRemovePassword,
+  onAuthentication,
   className,
   children,
 }: DashboardMenuProps) => {
   const { theme, setTheme } = useTheme();
   const { data: settings } = useSettings();
-  const passwordSet = useAuth((auth) => auth.passwordSet);
   const [selfAction, setSelfAction] = useState<'restarting' | 'stopped' | null>(
     null,
   );
@@ -167,24 +164,14 @@ export const DashboardMenu = ({
       disabled: selfProject === null,
       onSelect: runRestart,
     },
+    // Read-only: the credential belongs to the deployment, so this names the file
+    // and the restart instead of offering to change the password here.
     {
-      id: 'password',
-      label: passwordSet ? 'Change password' : 'Set password',
+      id: 'authentication',
+      label: 'Authentication',
       icon: <KeyRound className="size-4" aria-hidden="true" />,
-      onSelect: onPassword,
+      onSelect: onAuthentication,
     },
-    // Removing is only possible while a password is set; it explains the
-    // manual reset in the settings file instead of acting in the UI.
-    ...(passwordSet
-      ? [
-          {
-            id: 'remove-password',
-            label: 'Remove password',
-            icon: <KeyRound className="size-4" aria-hidden="true" />,
-            onSelect: onRemovePassword,
-          },
-        ]
-      : []),
   ];
 
   return (

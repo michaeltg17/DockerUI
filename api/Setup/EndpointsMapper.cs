@@ -56,7 +56,6 @@ internal static class EndpointsMapper
         var auth = app.MapGroup(AuthPath);
         GetMeEndpoint.Map(auth);
         LoginEndpoint.Map(auth);
-        ChangePasswordEndpoint.Map(auth);
 
         var lan = app.MapGroup(LanPath);
         ScanLanEndpoint.Map(lan);

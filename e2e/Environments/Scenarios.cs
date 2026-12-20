@@ -122,6 +122,71 @@ public static class Scenarios
     };
 
     /// <summary>
+    /// A password the deployment supplies as a read-only file: the dashboard asks for it, verifies
+    /// it through a hash derived in memory, and offers no way to change it. The sign-in budget is
+    /// raised here because several tests in this scenario sign in, and a rate limit is not what
+    /// they are testing (the auth-rate-limited scenario covers that).
+    /// </summary>
+    public static readonly Scenario AuthPasswordFile = new()
+    {
+        Name = "auth-password-file",
+        BaseUrl = new Uri("http://localhost:5017"),
+        Dashboard = "scenarios/auth-password-file",
+    };
+
+    /// <summary>
+    /// A credential supplied as a hash file: the deployment holds no password, only a PHC string,
+    /// and sign-ins are checked against it exactly as written - which is what lets a ConfigMap or
+    /// a gitops value carry one.
+    /// </summary>
+    public static readonly Scenario AuthHashFile = new()
+    {
+        Name = "auth-hash-file",
+        BaseUrl = new Uri("http://localhost:5018"),
+        Dashboard = "scenarios/auth-hash-file",
+    };
+
+    /// <summary>'Mode: Open' next to a credential; the dashboard must refuse to start on the contradiction.</summary>
+    public static readonly Scenario AuthOpenWithCredential = new()
+    {
+        Name = "auth-open-with-credential",
+        BaseUrl = new Uri("http://localhost:5019"),
+        Dashboard = "scenarios/auth-open-with-credential",
+        ExpectReady = false,
+    };
+
+    /// <summary>'Mode: Password' with no credential; the closed default must fail the boot, not open the door.</summary>
+    public static readonly Scenario AuthWithoutCredential = new()
+    {
+        Name = "auth-without-credential",
+        BaseUrl = new Uri("http://localhost:5020"),
+        Dashboard = "scenarios/auth-without-credential",
+        ExpectReady = false,
+    };
+
+    /// <summary>A hash file whose work factor is below the accepted floor; the boot must refuse it.</summary>
+    public static readonly Scenario AuthWeakHash = new()
+    {
+        Name = "auth-weak-hash",
+        BaseUrl = new Uri("http://localhost:5021"),
+        Dashboard = "scenarios/auth-weak-hash",
+        ExpectReady = false,
+    };
+
+    /// <summary>
+    /// The sign-in route's attempt limit ('MaxLoginAttemptsPerWindow: 2'): a password is a
+    /// brute-force target, so the route stops answering after a bounded number of attempts per
+    /// client. The limit is low here because it is what this scenario tests; the scenarios that
+    /// sign in repeatedly either raise it (auth-password-file) or stay far under the default.
+    /// </summary>
+    public static readonly Scenario AuthRateLimited = new()
+    {
+        Name = "auth-rate-limited",
+        BaseUrl = new Uri("http://localhost:5022"),
+        Dashboard = "scenarios/auth-rate-limited",
+    };
+
+    /// <summary>
     /// The Kubernetes runtime: a kind cluster with demo workloads (deployment with a
     /// NodePort service, stateful set, daemon set, an unstartable deployment and a
     /// standalone pod), watched through the kubeconfig exported by the fixture.
@@ -135,5 +200,6 @@ public static class Scenarios
         CleanupAsync = (scenario, token) => KubernetesCluster.DeleteAsync(token),
     };
 
-    public static IReadOnlyList<Scenario> All { get; } = [Basic, Settings, Error, Lan, ReadOnlySettings, Kubernetes];
+    public static IReadOnlyList<Scenario> All { get; } =
+        [Basic, Settings, Error, Lan, ReadOnlySettings, AuthPasswordFile, AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential, AuthWeakHash, AuthRateLimited, Kubernetes];
 }

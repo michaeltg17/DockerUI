@@ -15,6 +15,9 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
 {
     const int ReadyTimeoutSeconds = 300;
 
+    /// <summary>How long a scenario whose dashboard is expected to exit at boot is given to do it.</summary>
+    const int DashboardStateTimeoutSeconds = 120;
+
     const string DashboardService = "docker-ui";
 
     const string Ipv4LoopbackHost = "127.0.0.1";
@@ -60,6 +63,78 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         await using var _ = await AcquireScenarioLockAsync(Scenario.Name);
         await EnsureDashboardImageAsync();
         await BringUpAsync(Scenario, CoverageOutput);
+    }
+
+    /// <summary>
+    /// Restarts the scenario's dashboard in place ('compose restart'): the same container, so its
+    /// writable layer - the session signing key and the data-protection key ring - survives and only
+    /// the boot runs again. That is the distinction the credential-rotation test needs: a recreate
+    /// would drop those files too, and its failure would say nothing about the credential.
+    /// </summary>
+    public async Task RestartDashboardAsync(CancellationToken cancellationToken = default)
+    {
+        await using var _ = await AcquireScenarioLockAsync(Scenario.Name);
+
+        await DockerCli.EnsureSucceededAsync(
+            Scenario.DashboardDirectory,
+            ["compose", "restart", "docker-ui"],
+            cancellationToken);
+
+        if (Scenario.ExpectReady)
+            await WaitUntilReadyAsync(Scenario);
+    }
+
+    /// <summary>
+    /// Waits until the dashboard's container reaches the given state ('exited' for a scenario
+    /// meant to fail at boot) and returns its id. '-a' is what makes a container that exited
+    /// during the boot still show up.
+    /// </summary>
+    public async Task<string> WaitUntilDashboardStateAsync(
+        string expectedState,
+        int timeoutSeconds = DashboardStateTimeoutSeconds,
+        CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        var lastState = "no container listed";
+
+        while (true)
+        {
+            var listing = await DockerCli.RunAsync(
+                Scenario.DashboardDirectory,
+                ["compose", "ps", "-aq", DashboardService],
+                cancellationToken);
+
+            var containerId = listing.StandardOutput.Trim();
+
+            if (containerId.Length > 0)
+            {
+                var inspect = await DockerCli.RunAsync(
+                    Paths.RepoRoot,
+                    ["inspect", "--format", "{{.State.Status}}", containerId],
+                    cancellationToken);
+
+                lastState = inspect.StandardOutput.Trim();
+                if (inspect.Succeeded && lastState == expectedState)
+                    return containerId;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException(
+                    $"The '{Scenario.Name}' dashboard stayed in state '{lastState}' instead of '{expectedState}' within {timeoutSeconds}s.");
+
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+    }
+
+    /// <summary>The dashboard's logs (stdout and stderr together) - what a boot failure is read from.</summary>
+    public async Task<string> GetDashboardLogTextAsync(CancellationToken cancellationToken = default)
+    {
+        var logs = await DockerCli.RunAsync(
+            Scenario.DashboardDirectory,
+            ["compose", "logs", "--no-color", DashboardService],
+            cancellationToken);
+
+        return logs.StandardOutput + logs.StandardError;
     }
 
     /// <summary>The Cobertura sink this instance's dashboard container writes on stop.</summary>

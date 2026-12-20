@@ -18,9 +18,23 @@ services:
       # is a boot error: the dashboard refuses to start). The dashboard
       # rewrites the file in place as uid 1000, so the file must be owned by
       # uid 1000 (chown 1000:1000 appsettings.json if your host user is not).
-      # There is no password by default; set one from the dashboard's
-      # right-click menu (it writes the hash into this file) or add
-      # 'DockerUI:Auth:AdminPasswordHash' here.
+      # The packaged settings are 'DockerUI:Auth:Mode: "Open"', so out of the
+      # box the dashboard asks for no password. It keeps no password of its own
+      # and never writes one: to put a password in front of it, set 'Mode' to
+      # 'Password' in appsettings.json and mount a credential here — one of the
+      # two, never both. Either a file holding the password, owned by whatever
+      # holds your secrets (Keepass, a secrets engine, a swarm secret):
+      # - ./dashboard-password:/run/secrets/dashboard-password:ro
+      # ... with 'DockerUI:Auth:PasswordFile': '/run/secrets/dashboard-password';
+      # or a file holding its Argon2id hash, generated once and stored as a
+      # normal file (the image hashes for you, reading the password from stdin):
+      #   docker run --rm -i ghcr.io/michaeltg17/docker-ui --hash-password \
+      #     > dashboard-hash.txt
+      # - ./dashboard-hash.txt:/run/secrets/dashboard-hash:ro
+      # ... with 'DockerUI:Auth:AdminPasswordHashFile': '/run/secrets/dashboard-hash'.
+      # Either mount is read-only on purpose: changing the password is editing
+      # that file and restarting the container. See the wiki, Configuration →
+      # Authentication.
       # - ./appsettings.json:/app/appsettings.json
     # The non-root dashboard reaches the daemon socket through the group
     # granted here (the image ships no socket groups of its own). The

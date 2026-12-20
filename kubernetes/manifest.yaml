@@ -79,6 +79,11 @@ spec:
         app: docker-ui
     spec:
       serviceAccountName: docker-ui
+      securityContext:
+        # The state volume is mounted over the directory the image created and chowned, so the
+        # volume itself has to be given to the container's user (uid 1000 = dockerui) — an
+        # otherwise root-owned mount is what the boot error about the state directory means.
+        fsGroup: 1000
       containers:
         - name: docker-ui
           image: ghcr.io/michaeltg17/docker-ui:latest
@@ -92,6 +97,13 @@ spec:
             # are skipped).
             - name: DockerUI__Kubernetes__Namespace
               value: docker-ui
+            # Where the dashboard keeps its own files: what it observed about the
+            # cluster (a standalone pod's spec snapshot, a workload's pre-stop
+            # replica count) plus the key ring that signs sessions. Set in the
+            # environment because this manifest ships no settings file — the
+            # dashboard refuses the same value set in both places.
+            - name: DockerUI__DataPath
+              value: /var/lib/dockerui
           ports:
             - containerPort: 8080
               name: http
@@ -106,6 +118,9 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: false # the dashboard persists settings to /app
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/dockerui
           resources:
             requests:
               cpu: 50m
@@ -114,10 +129,27 @@ spec:
               ephemeral-storage: 32Mi
             limits:
               memory: 256Mi
-# Note: app state the dashboard persists (standalone pod snapshots, remembered
-# replica counts, hidden apps, colors) is written to /app in the container's
-# writable layer and resets when the pod is replaced. Mount a PVC at /app
-# (pre-seeded with an appsettings.json) to make it durable.
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: docker-ui-state
+# The state directory (DockerUI__DataPath above) is on a volume, so what the dashboard observed —
+# standalone pod snapshots, remembered replica counts, the cards it has already seen — survives a
+# pod being replaced, and so do the signed-in sessions. Hidden cards, names, icons and the order are
+# *settings*: until the ConfigMap form is used they are written to /app in the container's writable
+# layer and reset when the pod is replaced. A Deployment must not share this volume with more than
+# one pod (ReadWriteOnce).
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: docker-ui-state
+  namespace: docker-ui
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 32Mi
 ---
 apiVersion: v1
 kind: Service

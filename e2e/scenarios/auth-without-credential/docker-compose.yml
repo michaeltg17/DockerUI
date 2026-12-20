@@ -10,5 +10,11 @@ services:
       # with nothing supplied must fail the boot naming the keys it wanted instead of
       # quietly falling back to an open dashboard.
       - ./appsettings.json:/app/appsettings.json
+      # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector). A boot this
+      # build refuses still ran under the collector, and the code that refused it is exactly what
+      # this scenario exercises - without the mount that report dies with the container.
+      - ./coverage:/app/coverage
+    environment:
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
     group_add:
       - "${SOCKET_GROUP_GID:-0}"

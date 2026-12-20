@@ -344,6 +344,14 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    tests passed. A committed fixture therefore holds no derived state: the first
    observation is the baseline, so a scenario that wants no `New` badges needs no
    `KnownApps` in its file either.
+ - E2E: a test never spells out a scenario's file path. The settings file is read and written
+   through `ScenarioEnvironment.ReadSettingsAsync` / `ReadSettingsDocumentAsync` /
+   `WriteSettingsAsync`, the state file through `ReadAppStateAsync` / `AppStateFilePath` ΓÇö both
+   resolve from the scenario the test was given, while a hand-written
+   `Paths.CombineE2e("scenarios/<other>/appsettings.json")` inside a test class is how a test
+   ends up reading the fixture of the scenario it was copied from. Looking an entry up in either
+   file is `ScenarioSettingsJson.Records` / `EntryFor`: the per-card lists have the same shape in
+   both files (#269), only the section around them differs.
  - E2E kubernetes scenario: the fixture creates a kind cluster
    (`e2e/Environments/KubernetesCluster.cs`, cluster `dockerui-e2e-k8s`) before
    the dashboard boots, applies `e2e/scenarios/kubernetes/workloads.yaml`

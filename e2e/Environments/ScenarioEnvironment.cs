@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -43,6 +44,38 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
 
     /// <summary>The dashboard's compose directory (its appsettings.json and demo stacks live there).</summary>
     public string DashboardDirectory => Scenario.DashboardDirectory;
+
+    /// <summary>
+    /// The settings file this scenario's dashboard runs with — the fixture in the scenario's own
+    /// directory, bind-mounted into the container. Every scenario has exactly one, so a test that
+    /// wants to know what the dashboard stored asks for this instead of spelling the path out: the
+    /// path it derives is the one the dashboard was started with, and a test that guesses usually
+    /// guesses the scenario it was copied from.
+    /// </summary>
+    public string SettingsFilePath => Path.Combine(DashboardDirectory, "appsettings.json");
+
+    /// <summary>
+    /// The current text of that settings file — for asserting what a write stored (a key, a value)
+    /// and what it did not store. The dashboard writes this file in place, so reading it is reading
+    /// what the running instance believes.
+    /// </summary>
+    public Task<string> ReadSettingsAsync(CancellationToken cancellationToken = default) =>
+        File.ReadAllTextAsync(SettingsFilePath, cancellationToken);
+
+    /// <summary>
+    /// The same file parsed, for a test that looks up a per-card entry by its card key — see
+    /// <see cref="ScenarioSettingsJson"/> for why those sections are lists rather than objects.
+    /// </summary>
+    public async Task<JsonDocument> ReadSettingsDocumentAsync(CancellationToken cancellationToken = default) =>
+        JsonDocument.Parse(await ReadSettingsAsync(cancellationToken).ConfigureAwait(false));
+
+    /// <summary>
+    /// Writes this scenario's settings file: how a test reaches a state the interface cannot produce
+    /// (a truncated file, an entry written by hand). The dashboard owns this file at runtime and
+    /// reloads it on every change, so a test that writes it restores it afterwards.
+    /// </summary>
+    public Task WriteSettingsAsync(string content, CancellationToken cancellationToken = default) =>
+        File.WriteAllTextAsync(SettingsFilePath, content, cancellationToken);
 
     /// <summary>The dashboard service's container logs since the given instant (per-test diagnostics).</summary>
     public Task<DockerResult> GetDashboardLogsSinceAsync(

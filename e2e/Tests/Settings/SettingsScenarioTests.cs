@@ -145,8 +145,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
 
         // And the settings file stays free of them: the monitor writes its per-app state ('new'
         // flags) into the same 'Apps' section, so a persisted hue would show up here too.
-        var appSettingsPath = Paths.CombineE2e("scenarios/settings/appsettings.json");
-        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+        using var document = await environment.ReadSettingsDocumentAsync(cancellationToken);
 
         var withColor = document.RootElement
             .GetProperty("DockerUI")

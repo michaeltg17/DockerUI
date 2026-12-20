@@ -27,9 +27,6 @@ public sealed class AppStateSplitScenarioTests(StatePathEnvironment environment)
     const string ProbeShortcutCard = "Shortcut:State Path Probe";
     const string ProbeUrl = "https://example.com/state-path-probe";
 
-    /// <summary>The scenario's settings file, on the host: the file is bind-mounted, so this is the same bytes.</summary>
-    string ScenarioSettingsPath => Path.Combine(environment.DashboardDirectory, "appsettings.json");
-
     [Fact]
     public async Task A_choice_the_operator_made_is_written_to_the_settings_file_and_never_to_the_state_file()
     {
@@ -210,7 +207,7 @@ public sealed class AppStateSplitScenarioTests(StatePathEnvironment environment)
     }
 
     Task<string> ReadScenarioSettingsAsync(CancellationToken cancellationToken) =>
-        File.ReadAllTextAsync(ScenarioSettingsPath, cancellationToken);
+        environment.ReadSettingsAsync(cancellationToken);
 
     /// <summary>
     /// Polls <paramref name="read"/> until <paramref name="isDone"/> accepts what it returned, and

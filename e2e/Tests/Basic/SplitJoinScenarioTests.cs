@@ -312,9 +312,8 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     /// Waits until the scenario's appsettings (bind-mounted into the dashboard) carry the
     /// expected split of the web stack.
     /// </summary>
-    static async Task WaitForSplitStoredAsync(string[] services, CancellationToken cancellationToken)
+    async Task WaitForSplitStoredAsync(string[] services, CancellationToken cancellationToken)
     {
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
         var deadline = DateTime.UtcNow.AddSeconds(SettingsWriteTimeoutSeconds);
 
         while (true)
@@ -323,7 +322,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
             try
             {
-                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                using var document = JsonDocument.Parse(await environment.ReadSettingsAsync(cancellationToken));
                 stored =
                 [
                     .. ScenarioSettingsJson.FindEntry(
@@ -356,9 +355,8 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     }
 
     /// <summary>Waits until the scenario's appsettings carry no split of the web stack anymore.</summary>
-    static async Task WaitForSplitRemovedAsync(CancellationToken cancellationToken)
+    async Task WaitForSplitRemovedAsync(CancellationToken cancellationToken)
     {
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
         var deadline = DateTime.UtcNow.AddSeconds(SettingsWriteTimeoutSeconds);
 
         while (true)
@@ -367,7 +365,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
             try
             {
-                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                using var document = JsonDocument.Parse(await environment.ReadSettingsAsync(cancellationToken));
                 splitStored = document.RootElement
                     .TryGetProperty("DockerUI", out var dockerUi) &&
                     dockerUi.TryGetProperty("AppSplits", out var splits) &&

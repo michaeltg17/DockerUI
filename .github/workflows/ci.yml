@@ -122,20 +122,22 @@ jobs:
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
           if gh release view "v${VERSION}" >/dev/null 2>&1; then
             echo "should_release=false" >> "$GITHUB_OUTPUT"
-            echo "Release **v${VERSION}** already exists - this merge ships \`:latest\` and \`:$(git rev-parse --short=7 HEAD)\`, no versioned tag." \
+            echo "Release **v${VERSION}** already exists - this merge moves \`:latest\` and publishes no versioned tag." \
               >> "$GITHUB_STEP_SUMMARY"
           else
             echo "should_release=true" >> "$GITHUB_OUTPUT"
-            echo "v${VERSION} is new - this merge publishes it." >> "$GITHUB_STEP_SUMMARY"
+            echo "v${VERSION} is new - this merge publishes \`:${VERSION}\` and \`v${VERSION}\`." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Only the version and `latest`. No sha tags: a build you cannot name is a build you
+      # cannot decide about, and the release tag plus the digest in the release notes already
+      # identify the commit exactly. (The old flow tagged every merge with its short sha.)
       - name: Metadata for Docker image
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/docker-ui
           tags: |
-            type=sha,prefix=,length=7
             type=raw,value=latest
             ${{ steps.version.outputs.should_release == 'true' && format('type=raw,value={0}', steps.version.outputs.value) || '' }}
 
@@ -150,6 +152,7 @@ jobs:
       # the image takes it from the source. Only the beta workflow overrides it, because
       # only there does the built version differ from the released one.
       - name: Build and push Docker image
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -166,10 +169,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           sha: ${{ github.sha }}
+          pull: |
+            ```
+            docker pull ghcr.io/michaeltg17/docker-ui:${{ steps.version.outputs.value }}
+            # pinned, unchanging:
+            docker pull ghcr.io/michaeltg17/docker-ui@${{ steps.image.outputs.digest }}
+            ```
+
+            `:latest` moves with every merge; the version tag and the digest never do.
           header: |
-            Image: `ghcr.io/michaeltg17/docker-ui:${{ steps.version.outputs.value }}` (also
-            `:latest`, and the merge's own sha tag). The git tag of this release is
-            `v${{ steps.version.outputs.value }}`; the image tag has no `v` prefix.
+            Image: `ghcr.io/michaeltg17/docker-ui:${{ steps.version.outputs.value }}`.
+            The git tag of this release is `v${{ steps.version.outputs.value }}`.
 
             Run it with the compose recipe in the wiki:
             https://github.com/michaeltg17/DockerUI/wiki

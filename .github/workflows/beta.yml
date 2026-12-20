@@ -14,7 +14,7 @@ name: beta
 # Either publishes the image ghcr.io/michaeltg17/docker-ui:<csproj-version>-beta.N and a
 # GitHub PRERELEASE named v<csproj-version>-beta.N whose notes are that commit's pull
 # request Changes section. A deployment opts in by pinning that tag in its compose file -
-# `latest` and the sha tags from main are untouched, and prereleases never appear in
+# `latest` and the version tags keep pointing at main, and prereleases never appear in
 # releases/latest.
 #
 # The number is RESERVED BEFORE ANY BUILD: beta-meta creates the bare git tag
@@ -62,31 +62,54 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Refuse to beta a commit CI has not greened
+      - name: Refuse to beta a commit the checks have not passed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The product gate is the `build` job, and only that one: it is the job that
-          # builds both solutions warning-free and runs the whole e2e suite through ci.sh.
-          # Other check-runs on a commit (GitGuardian, dependabot, …) are third-party
-          # observations — gating on them would block a beta over a secret scanner, and
-          # passing on them would claim a green build that never ran a test. A job's
-          # check-run name IS the job name ("build"), verified against the API.
-          # --paginate: this repository also has third-party checks on every commit.
-          # `// "pending"` keeps an in-progress job visible as a refusal reason instead of
-          # an empty list, so the message says what is missing.
-          CONCLUSIONS=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
-            --paginate --jq '[.check_runs[] | select(.name == "build") | .conclusion // "pending"] | .[]')
-          if [ -z "$CONCLUSIONS" ]; then
+          # Two conditions, both read from the commit's check-runs (one API call, then jq -
+          # jq is on the runner and in Dockerfile.ci, and the old release step already used it):
+          #
+          # 1. the `build` job must have SUCCEEDED. It is the job that builds both solutions
+          #    warning-free and runs the whole e2e suite through ci.sh, so it is the only check
+          #    that can say "this code works". A job's check-run name IS its job name
+          #    ("build"), verified against the API. --paginate: this repository has
+          #    third-party checks on every commit, more than one page.
+          # 2. NO check-run on the commit may have failed. A red check is somebody telling us
+          #    something is wrong - GitGuardian (a secret in the diff) or the SonarCloud
+          #    quality gate among them - and publishing a beta past it would mean shipping the
+          #    thing the check was complaining about. The answer to a red third-party check is
+          #    to fix it or mark it a false positive at the source, not to skip it here. (The
+          #    argon2 test vectors that once turned GitGuardian red are tagged false positives,
+          #    and the check now reports "no secrets uncovered" - which is what makes this
+          #    condition fair rather than theoretical.)
+          #
+          # A still-running job surfaces as "pending" and fails condition 1, which is the right
+          # answer: do not publish a build nobody has tested yet.
+          CHECKS=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
+            --paginate --jq '[.check_runs[] | {name: .name, conclusion: (.conclusion // "pending")}]')
+          # One answer for the build job even if two runs report a "build" check (a push run and
+          # a PR run on the same commit): success only when every one of them succeeded, and the
+          # first non-success name otherwise, so the message says what is still wrong.
+          BUILD=$(jq -r '[.[] | select(.name == "build") | .conclusion] as $b
+            | if ($b | length) == 0 then ""
+              elif ($b | all(. == "success")) then "success"
+              else ($b | map(select(. != "success")) | first) end' <<<"$CHECKS")
+          FAILED=$(jq -r '[.[] | select(.conclusion == "failure") | .name] | unique | join(", ")' <<<"$CHECKS")
+
+          if [ -z "$BUILD" ]; then
             echo "::error::No CI run for ${GITHUB_SHA} at all — push the commit and let CI finish first."
             exit 1
           fi
-          if echo "$CONCLUSIONS" | grep -vqx success; then
-            # Quoted on purpose (shellcheck SC2086 would otherwise flag it, and it is right
-            # in general): the value is several lines and only their content matters here.
-            echo "::error::CI is not green on this commit (build: $(echo "$CONCLUSIONS" | tr '\n' ' ')) — not publishing a beta from it."
+          if [ "$BUILD" != "success" ]; then
+            echo "::error::The build job on this commit is '${BUILD}' — not publishing a beta from it."
             exit 1
           fi
+          if [ -n "$FAILED" ]; then
+            echo "::error::Checks failing on this commit: ${FAILED} — fix them (or mark the finding a false positive at the source) before betaing it."
+            exit 1
+          fi
+          echo "CI is green on ${GITHUB_SHA} (build success, no failing checks) — proceeding." \
+            >> "$GITHUB_STEP_SUMMARY"
 
       - name: Reserve the beta number (create the git tag before any build)
         id: reserve
@@ -129,7 +152,17 @@ jobs:
     needs: beta-meta
     runs-on: ubuntu-latest
     permissions:
+      # A job's `permissions` block REPLACES the workflow-level one, so the checkout's
+      # contents:read has to be repeated here — the same pair the release job carries for
+      # the same reason. Omit it and the checkout step fails with "Resource not accessible
+      # by integration", which reads like a token bug and is a missing line.
+      contents: read
       packages: write
+    outputs:
+      # The pushed image's manifest digest. Step outputs stop at the job boundary, so the
+      # publish job reaches it through this - it is what makes "this release page, these
+      # bytes" a statement anyone can check later.
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -157,6 +190,7 @@ jobs:
       # difference is the version override: it is EXACTLY the reserved tag's version, so
       # `docker image inspect` and the release page agree.
       - name: Build and push the beta image
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -184,15 +218,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           sha: ${{ github.sha }}
+          pull: |
+            ```
+            docker pull ghcr.io/michaeltg17/docker-ui:${{ needs.beta-meta.outputs.version }}
+            # the exact bytes, if you want them to stay exact:
+            docker pull ghcr.io/michaeltg17/docker-ui@${{ needs.beta-image.outputs.digest }}
+            ```
+
+            Set that tag in the deployment's compose file, then check it in the app: the
+            dashboard menu shows `Version ${{ needs.beta-meta.outputs.version }}`.
           header: |
             **Pre-release for testing — not a release.** Built from `${{ github.ref_name }}@${{ github.sha }}`.
 
-            Pin it in a deployment's compose file:
-            `image: ghcr.io/michaeltg17/docker-ui:${{ needs.beta-meta.outputs.version }}`
-
-            `latest` and the sha tags keep pointing at `main`; this tag is built from the
-            branch this workflow ran on, and the dashboard's own menu reports this version.
-            Docs: https://github.com/michaeltg17/DockerUI/wiki
+            `latest` and the version tags keep pointing at `main`; this tag is built from the
+            branch this workflow ran on. Docs: https://github.com/michaeltg17/DockerUI/wiki
 
       - name: Publish the reserved prerelease
         env:

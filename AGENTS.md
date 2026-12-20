@@ -327,20 +327,32 @@ optional.
   release job greps that file, the image takes the same value from it, and the release tag
   is `v<version>`.
 - **Bumping `<Version>` is the release decision**, and it is made by the PR that should ship.
-  Merging it to `main` publishes `v<version>`: the image is tagged `<version>`, `latest` and
-  the merge sha, and a GitHub Release is created from the merged PR's `## Changes` section.
-  A merge that does not bump it still ships `latest` and its sha tag and creates **no**
-  release. Never bump the version during a development cycle — if the work is not ready to
-  release, use a beta instead.
+  Merging it to `main` publishes `v<version>`: the image is tagged `<version>` and `latest`, and
+  a GitHub Release is created from the merged PR's `## Changes` section. A merge that does not
+  bump it moves `latest` and creates **no** release. Never bump the version during a development
+  cycle — if the work is not ready to release, use a beta instead.
+- **There are no sha tags.** Since the version exists, a merge is no longer published as
+  `:d426518`: what ships is `:<version>` (a release), `:<version>-beta.N` (a beta) and `:latest`
+  (whatever `main` last did). A build you cannot name is a build you cannot decide about, and the
+  commit is still identified exactly — the release page carries the **digest**-pinned reference
+  (`ghcr.io/…@sha256:…`), which is what an operator keeps when "the same bytes next month" matters.
+- **No release assets, on purpose.** keepassxc-mcp attaches one binary per platform because a
+  terminal app *is* its binaries; this project's artifact is the OCI image in GHCR, and GHCR is
+  not the release's asset list. What the release page must therefore carry is the `## Pull`
+  section — the tag to type and the digest to pin — which `.github/actions/release-notes` writes
+  from the build step's `digest` output. Do not add a fake tarball to make the page look complete.
 - To put unmerged work on a real machine, publish a **beta** instead of merging:
   `git push origin dev:beta` (works from any branch, and works before `beta.yml` exists on
-  the default branch), or `gh workflow run beta.yml --ref dev` once it does. It refuses
-  unless the `build` job is green on that exact commit, reserves the tag
-  `v<version>-beta.N` *before* building anything (creating the ref is the free-name probe —
-  GitHub reserves deleted release tag names forever), then publishes
+  the default branch), or `gh workflow run beta.yml --ref dev` once it does. It refuses unless
+  the `build` job succeeded on that exact commit **and no check on it is red** — a red
+  GitGuardian or quality-gate check is somebody saying something is wrong, and the answer is to
+  fix it or mark it a false positive at the source (the argon2 test vectors are tagged false
+  positives in GitGuardian for exactly that reason), never to skip the check here. It then
+  reserves the tag `v<version>-beta.N` *before* building anything (creating the ref is the
+  free-name probe — GitHub reserves deleted release tag names forever), and publishes
   `ghcr.io/michaeltg17/docker-ui:<version>-beta.N` built with exactly that version
-  (`Dockerfile`'s `ARG VERSION` exists for this one case) and a GitHub *prerelease* with the
-  same notes contract. `latest` and the sha tags are untouched, so a deployment opts in by
+  (`Dockerfile`'s `ARG VERSION` exists for this one case) plus a GitHub *prerelease* with the
+  same notes contract. `latest` and the version tags are untouched, so a deployment opts in by
   pinning that single tag — say so in the deployment's own notes, since a beta pin is not a
   release pin. The running app reports its own version (`api/Setup/ProductVersion.cs` →
   `GET api/settings` → the dashboard menu shows `Version …`), which is how a beta pin is
@@ -350,6 +362,10 @@ optional.
   older than the newest stable release.
 - `Dockerfile.e2e` and `Dockerfile.ci` never pass a version: they are not shipped, and a
   version on a test image would be a second number to keep honest.
+- `ci/selftest-release-shell.sh` (run from `ci.sh`) tests the shell these two flows are made of —
+  the version grep, the next-beta-number arithmetic, the check-run gate's jq, the `## Changes`
+  extraction and the `${VERSION:+…}` expansion. Extend it when any of them changes; a mistake
+  there otherwise surfaces on `main`, with an image half-pushed.
 
 ## Automatic dev cycle
 

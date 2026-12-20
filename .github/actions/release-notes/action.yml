@@ -17,6 +17,14 @@ inputs:
       where the docs are). Empty writes nothing.
     required: false
     default: ''
+  pull:
+    description: >
+      The `## Pull` section: the image tag AND the digest-pinned reference for this build.
+      A container app has no release assets, so this is the part of the page that makes the
+      build reproducible - the tag is what you type, the digest is what you keep. Empty
+      writes no section.
+    required: false
+    default: ''
 outputs:
   notes:
     description: Workspace-relative path of the notes file that was written.
@@ -42,6 +50,7 @@ runs:
       env:
         SHA: ${{ inputs.sha }}
         HEADER: ${{ inputs.header }}
+        PULL: ${{ inputs.pull }}
       run: |
         set -euo pipefail
 
@@ -66,6 +75,7 @@ runs:
         SOURCE=none
         {
           if [ -n "$HEADER" ]; then printf '%s\n\n' "$HEADER"; fi
+          if [ -n "$PULL" ]; then printf -- '## Pull\n\n%s\n\n' "$PULL"; fi
           if [ -n "$CHANGES" ]; then
             SOURCE=changes
             printf -- '---\n\n## Changes\n\n%s\n' "$CHANGES"

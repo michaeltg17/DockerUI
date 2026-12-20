@@ -1,13 +1,20 @@
 #!/bin/bash
-# Checks the two pieces of shell logic the beta/release flow depends on, with the same
-# inputs they will see in CI: reading the version out of the csproj, taking the next free
-# beta number, copying a PR's `## Changes` section into release notes, and the Dockerfile's
-# optional VERSION build arg. Run from anywhere: bash ci/selftest-release-shell.sh
+# The shell the release and beta flows are made of, checked against the inputs they will see
+# in CI: read the version out of the csproj, take the next free beta number, refuse a commit
+# whose checks are not green, copy a PR's `## Changes` section into release notes, and expand
+# the Dockerfile's optional VERSION build arg. Run from anywhere: bash ci/selftest-release-shell.sh
 set -uo pipefail
 
 # The repository root, relative to this file - the csproj check must not depend on the
 # caller's working directory (ci.sh runs it from the root, a person runs it from anywhere).
 root=$(cd "$(dirname "$0")/.." && pwd)
+
+# The check-run gate is two jq selections, so it needs jq (present on the ubuntu runner and in
+# Dockerfile.ci). Missing here, say that - otherwise every gate case fails as a mystery.
+if ! command -v jq >/dev/null; then
+  echo "FAIL jq is required for the check-run gate cases" >&2
+  exit 1
+fi
 
 fail=0
 
@@ -41,21 +48,37 @@ check "reserve: a tag with a suffix still counts" 3 \
 check "reserve: 9 after 09 (numeric, not lexical, and not octal)" 10 \
   "$(printf 'v0.1.0-beta.09\n' | next_from_tags)"
 
-# ---- the beta CI gate: only the `build` job's conclusion counts, and only success ----
-# The workflow's two branches: no check-run at all -> refuse; any line that is not
-# exactly "success" -> refuse. An in-progress job reaches the second branch as "pending"
-# because the jq expression maps a null conclusion to that word.
-gate() { # gate <conclusions, one per line>
-  local out
-  if [ -z "${1-}" ]; then echo refuse; return; fi
-  if echo "$1" | grep -vqx success; then echo refuse; else echo allow; fi
+# ---- the beta CI gate: the build job must have succeeded AND no check may be red ----
+# Exactly the two jq selections in beta.yml, over the check-runs array GitHub returns for a
+# commit (a null conclusion is an in-progress job and maps to "pending"). The answer names WHY
+# it refused, because the workflow's message has to be actionable.
+gate() { # gate <check-runs json>
+  local checks build failed
+  checks=$(jq -c '[.[] | {name: .name, conclusion: (.conclusion // "pending")}]' <<<"$1")
+  build=$(jq -r '[.[] | select(.name == "build") | .conclusion] as $b
+    | if ($b | length) == 0 then ""
+      elif ($b | all(. == "success")) then "success"
+      else ($b | map(select(. != "success")) | first) end' <<<"$checks")
+  failed=$(jq -r '[.[] | select(.conclusion == "failure") | .name] | unique | join(", ")' <<<"$checks")
+  if [ -z "$build" ]; then echo "refuse:no-ci"; return; fi
+  if [ "$build" != "success" ]; then echo "refuse:build=$build"; return; fi
+  if [ -n "$failed" ]; then echo "refuse:failed=$failed"; return; fi
+  echo allow
 }
-check "gate: no CI run at all -> refuse" refuse "$(gate '')"
-check "gate: still running -> refuse" refuse "$(gate 'pending')"
-check "gate: failed -> refuse" refuse "$(gate 'failure')"
-check "gate: success + a second failed build -> refuse" refuse "$(gate 'success
-failure')"
-check "gate: green -> allow" allow "$(gate 'success')"
+
+check "gate: no checks at all -> no CI yet" refuse:no-ci "$(gate '[]')"
+check "gate: build still running" refuse:build=pending \
+  "$(gate '[{"name":"build","conclusion":null}]')"
+check "gate: build failed" refuse:build=failure "$(gate '[{"name":"build","conclusion":"failure"}]')"
+check "gate: build green, nothing else red -> allow" allow \
+  "$(gate '[{"name":"build","conclusion":"success"},{"name":"GitGuardian Security Checks","conclusion":"skipped"},{"name":"SonarCodeQuality","conclusion":"neutral"}]')"
+check "gate: build green but a third-party check is red -> refuse, and name it" \
+  "refuse:failed=GitGuardian Security Checks" \
+  "$(gate '[{"name":"build","conclusion":"success"},{"name":"GitGuardian Security Checks","conclusion":"failure"}]')"
+check "gate: two build runs (push + PR), one red -> refuse" refuse:build=failure \
+  "$(gate '[{"name":"build","conclusion":"success"},{"name":"build","conclusion":"failure"}]')"
+check "gate: two build runs, both green -> allow" allow \
+  "$(gate '[{"name":"build","conclusion":"success"},{"name":"build","conclusion":"success"}]')"
 
 # ---- the release version grep ----
 check "release: version read from the csproj" "0.1.0" \

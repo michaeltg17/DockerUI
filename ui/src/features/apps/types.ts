@@ -58,6 +58,4 @@ export interface Shortcut {
   name: string;
   icon: string | null;
   url: string;
-  /** The hue of the initials icon, decided once at creation and never changed. */
-  color: number;
 }

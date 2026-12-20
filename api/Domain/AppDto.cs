@@ -27,8 +27,10 @@ namespace Api.Domain
         Uri? Url,
         IReadOnlyList<AppServiceDto> Services,
         AppSource Source,
-        // Decided once (at first sight, or read from the settings) and never changes
-        // afterwards; the API resolves a random hue before any app reaches the wire.
+        // The icon hue (0-359) for the card. Always resolved before an app reaches the wire:
+        // the user's 'DockerUI:Apps.<name>.Color' override when there is one, otherwise the
+        // hue AppCatalog.IconHue derives from the card's source and name. Never null and never
+        // stored: the same card always gets the same hue.
         int Color,
         // Whether the docker app is still tagged 'new': detected after the dashboard's
         // first observation and not yet interacted with (persisted in the settings).

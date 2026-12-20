@@ -40,7 +40,6 @@ internal interface IAppRuntime
     /// <param name="baseUrl">The dashboard's base url, used to resolve app urls.</param>
     /// <param name="settings">The current settings (per-app overrides and the 'DockerUI:Icons' catalog), when available.</param>
     /// <param name="logger">Logs backend-specific warnings (e.g. invalid url overrides).</param>
-    /// <param name="missingColorHue">Resolves the hue for an app whose settings carry no color yet.</param>
     /// <param name="iconCatalog">The built-in icon catalog.</param>
     /// <param name="selfApp">The app the dashboard runs in this backend, so it can be hidden by default.</param>
     /// <param name="cancellationToken">Cancels the build.</param>
@@ -48,7 +47,6 @@ internal interface IAppRuntime
         Uri? baseUrl,
         DockerUISettings? settings,
         ILogger logger,
-        Func<string, int> missingColorHue,
         IAppIconCatalog iconCatalog,
         string? selfApp,
         CancellationToken cancellationToken);

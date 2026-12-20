@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using AwesomeAssertions;
 using E2E.Environments;
 using E2E.Playwright;
@@ -8,13 +12,18 @@ namespace E2E.Tests.Settings;
 
 /// <summary>
 /// End-to-end tests against a DockerUI instance configured with per-app settings:
-/// hidden apps, custom order, the Icons image mapping, the dockerui.icon label, and
-/// per-app Url/Icon overrides.
+/// hidden apps, custom order, the Icons image mapping, the dockerui.icon label,
+/// per-app Url/Icon/Color overrides, and the icon hues the app derives instead.
 /// </summary>
 [Trait("Scenario", "settings")]
 [Collection(nameof(E2eCollectionFixture))]
 public sealed class SettingsScenarioTests(SettingsEnvironment environment, BrowserFixture browser) : IClassFixture<SettingsEnvironment>
 {
+    // The 'DockerUI:Apps.custom.Color' value scenarios/settings/appsettings.json configures,
+    // and the highest hue the settings validator accepts (DockerUISettingsValidator.MaxIconHue).
+    const string ConfiguredApp = "custom";
+    const int ConfiguredColor = 42;
+    const int MaxIconHue = 359;
     [Fact]
     public async Task Hidden_apps_are_not_shown()
     {
@@ -97,5 +106,77 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
         await openedPage.WaitForLoadStateAsync();
         openedPage.Url.Should().StartWith("http://localhost:8082", "because the settings override 'custom''s url");
         await openedPage.CloseAsync();
+    }
+
+    [Fact]
+    public async Task Icon_hues_are_derived_and_never_written_back_to_settings()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new HttpClient();
+
+        var cards = await GetApiIconHuesAsync(client, environment.BaseUrl, cancellationToken);
+        cards.Should().NotBeEmpty();
+        cards.Values.Should().OnlyContain(card => card.Hue >= 0 && card.Hue <= MaxIconHue);
+
+        // 'custom' is the one card whose hue the scenario configures; every other card's is
+        // what AppCatalog.IconHue derives from the source and name the API itself reports,
+        // so a client could compute the same colors without asking for them.
+        cards.Should().ContainKey(ConfiguredApp);
+        cards[ConfiguredApp].Hue.Should().Be(ConfiguredColor, "because the settings override that app's color");
+
+        foreach (var (name, (source, hue)) in cards.Where(card => card.Key != ConfiguredApp))
+            hue.Should().Be(DerivedIconHue(source, name), $"because {name}'s hue comes from its identity, not from a stored or random value");
+
+        // A steady dashboard rewrites nothing, so the same cards keep the same colors across
+        // the monitor's own polls (the scenario polls every 2 s). Other compose projects on the
+        // host appear and disappear while the suite runs, so only the shared cards are compared.
+        await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+        var repeated = await GetApiIconHuesAsync(client, environment.BaseUrl, cancellationToken);
+
+        var seenTwice = cards.Keys.Intersect(repeated.Keys).ToArray();
+        seenTwice.Should().NotBeEmpty("because the scenario's own apps are listed on both calls");
+
+        foreach (var name in seenTwice)
+            repeated[name].Hue.Should().Be(cards[name].Hue, $"because {name}'s hue is derived, so it never changes between polls");
+
+        // And the settings file stays free of them: the monitor writes its per-app state ('new'
+        // flags) into the same 'Apps' section, so a persisted hue would show up here too.
+        var appSettingsPath = Paths.CombineE2e("scenarios/settings/appsettings.json");
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+
+        var withColor = document.RootElement
+            .GetProperty("DockerUI")
+            .GetProperty("Apps")
+            .EnumerateObject()
+            .Where(entry => entry.Value.TryGetProperty("Color", out _))
+            .Select(entry => entry.Name)
+            .ToArray();
+
+        withColor.Should().BeEquivalentTo([ConfiguredApp], "because the only stored color is the one the scenario configures");
+    }
+
+    /// <summary>The source and icon hue the API reports for every app it lists, by app name.</summary>
+    static async Task<Dictionary<string, (string Source, int Hue)>> GetApiIconHuesAsync(HttpClient client, Uri baseUrl, CancellationToken cancellationToken)
+    {
+        var response = await client.GetAsync(new Uri(baseUrl, "api/apps"), cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+
+        return document.RootElement.EnumerateArray().ToDictionary(
+            element => element.GetProperty("name").GetString() ?? string.Empty,
+            element => (element.GetProperty("source").GetString() ?? string.Empty, element.GetProperty("color").GetInt32()));
+    }
+
+    /// <summary>
+    /// The hue AppCatalog.IconHue computes, kept here deliberately: the API's answer has to
+    /// follow from the public (source, name) pair, so the test re-derives it rather than
+    /// reusing an implementation detail. A change here or there is a visible identity change.
+    /// </summary>
+    static int DerivedIconHue(string source, string name)
+    {
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"docker-ui.icon-hue.v1\0{source}\0{name}"));
+
+        // Same big-endian read and modulo as the API: the result must not depend on the host.
+        return (int)(BinaryPrimitives.ReadUInt32BigEndian(digest) % (MaxIconHue + 1));
     }
 }

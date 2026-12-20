@@ -56,9 +56,6 @@ internal sealed class ShortcutStore(AppSettingsStore store)
         if (!string.IsNullOrWhiteSpace(shortcut.DisplayName))
             node[nameof(Shortcut.DisplayName)] = shortcut.DisplayName;
 
-        if (shortcut.Color is { } color)
-            node[nameof(Shortcut.Color)] = color;
-
         return node;
     }
 }

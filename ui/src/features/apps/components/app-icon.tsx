@@ -12,16 +12,15 @@ type AppIconProps = {
   className?: string;
 };
 
-// The hue for the should-never-happen case of an app with no persisted color.
+// Every card hue comes from the API (AppCatalog.IconHue, or a user-set Apps.<name>.Color
+// override), so a hue is always known here. This is the fallback for the one case that
+// has no card yet: the icon preview of a shortcut that is being created.
 const NeutralHue = 222;
 
 // The initials tile's background; the tile text color is derived from it
 // (readableTileTextColor in utils/color).
 const TileSaturation = 0.6;
 const TileLightness = 0.55;
-
-/** A random hue (0–359); the color a new app or shortcut gets, decided once. */
-export const randomHue = () => Math.floor(Math.random() * 360);
 
 const getInitials = (name: string) =>
   name

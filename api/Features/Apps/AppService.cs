@@ -13,7 +13,8 @@ namespace Api.Features.Apps
     /// shortcuts) and the app resolution the app endpoints build on. The runtime-specific
     /// mechanics (snapshots, actions, logs, self-detection) live in the active
     /// <see cref="IAppRuntime"/>; this service adds the dashboard-level concerns: shortcuts,
-    /// the base url, and the per-app settings (colors, the 'new' observation).
+    /// the base url, and the per-app settings (the name/icon/url overrides and the 'new'
+    /// observation). Icon hues are not a setting: AppCatalog.IconHue derives them.
     /// </summary>
     internal sealed partial class AppService(
         IAppRuntime runtime,
@@ -24,11 +25,6 @@ namespace Api.Features.Apps
         ShortcutStore shortcutStore,
         ILogger<AppService> logger)
     {
-        // Icon hues decided in memory but not yet persisted (a save failed transiently);
-        // kept for the lifetime of the process so the colors stay stable across polls.
-        readonly Dictionary<(string Scope, string Name), int> unpersistedHues = [];
-        readonly Lock unpersistedHuesGate = new();
-
         public async Task<IReadOnlyList<AppDto>> GetAppsAsync(CancellationToken cancellationToken = default)
         {
             var settings = settingsStore.Current;
@@ -37,7 +33,6 @@ namespace Api.Features.Apps
                 ResolveBaseUrl(settings),
                 settings,
                 logger,
-                name => DecideIconHue(runtime.Source.ToString(), name),
                 iconCatalog,
                 selfApp,
                 cancellationToken).ConfigureAwait(false);
@@ -45,7 +40,6 @@ namespace Api.Features.Apps
 
             // The baseline and the 'new' flags cover hidden apps too: the dashboard
             // observes them even though the dashboard card list does not show them.
-            PersistAppColors(apps);
             PersistAppNewness(apps.Concat(hidden));
 
             var (shortcutApps, _) = BuildShortcutApps();
@@ -63,7 +57,6 @@ namespace Api.Features.Apps
                 ResolveBaseUrl(settings),
                 settings,
                 logger,
-                name => DecideIconHue(runtime.Source.ToString(), name),
                 iconCatalog,
                 selfApp,
                 cancellationToken).ConfigureAwait(false);
@@ -72,7 +65,6 @@ namespace Api.Features.Apps
             var hiddenApps = hidden
                 .Where(app => !string.Equals(app.Name, selfApp, StringComparison.Ordinal))
                 .ToList();
-            PersistAppColors(hiddenApps);
 
             var (_, hiddenShortcuts) = BuildShortcutApps();
 
@@ -133,23 +125,7 @@ namespace Api.Features.Apps
         /// <summary>User-defined shortcuts, surfaced as always-available apps in the same grid as the runtime apps.</summary>
         (IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden) BuildShortcutApps()
         {
-            const string shortcutScope = nameof(AppSource.Shortcut);
-
             var shortcuts = shortcutStore.Load().ToList();
-
-            // One-time backfill for entries that predate the color field: the hue is decided
-            // once, at creation, and never changes afterwards.
-            if (shortcuts.Any(shortcut => shortcut.Color is null))
-            {
-                for (var i = 0; i < shortcuts.Count; i++)
-                {
-                    if (shortcuts[i].Color is null)
-                        shortcuts[i] = shortcuts[i] with { Color = DecideIconHue(shortcutScope, shortcuts[i].Name) };
-                }
-
-                if (TryPersistIconHues(() => shortcutStore.Save(shortcuts)))
-                    ForgetIconHues(shortcuts.Select(shortcut => (shortcutScope, shortcut.Name)));
-            }
 
             var visible = new List<AppDto>();
             var hidden = new List<AppDto>();
@@ -159,8 +135,10 @@ namespace Api.Features.Apps
                 if (!Uri.TryCreate(shortcut.Url, UriKind.Absolute, out var url))
                     continue;
 
-                // The backfill above already decided a hue for every entry, so the color is
-                // guaranteed non-null here.
+                // A shortcut's source is part of its hue input, so a lan card and a manual
+                // card of the same name are colored independently, like runtime cards are.
+                var source = shortcut.Source == ShortcutSource.Lan ? AppSource.Lan : AppSource.Shortcut;
+
                 var app = new AppDto(
                     shortcut.Name,
                     shortcut.DisplayName ?? shortcut.Name,
@@ -168,58 +146,14 @@ namespace Api.Features.Apps
                     AppState.Running,
                     url,
                     [],
-                    shortcut.Source == ShortcutSource.Lan ? AppSource.Lan : AppSource.Shortcut,
-                    shortcut.Color!.Value);
+                    source,
+                    AppCatalog.IconHue(source, shortcut.Name));
 
                 (shortcut.Hidden ? hidden : visible).Add(app);
             }
 
             return (visible, hidden);
         }
-
-        /// <summary>
-        /// Makes the icon hues durable: the app list build already decided a hue in memory
-        /// for every app whose settings carry no color yet (a cache hit here, so the very
-        /// first response carries the same hue), and this persists those decisions. An app's
-        /// in-memory fallback hue is dropped only once the settings carry the stored color,
-        /// so a decided hue is never re-rolled, even if a poll reads the settings before the
-        /// save's configuration reload has landed. A transient save failure must not break
-        /// the app list: an unpersistable hue simply stays in memory for this process.
-        /// </summary>
-        void PersistAppColors(IEnumerable<AppDto> apps)
-        {
-            var scope = runtime.Source.ToString();
-
-            var storedApps = settingsStore.Current?.Apps;
-
-            var missing = new List<AppDto>();
-            var stored = new List<AppDto>();
-
-            foreach (var app in apps.Where(app => app.Source == runtime.Source))
-            {
-                if (HasStoredColor(storedApps, app.Name))
-                    stored.Add(app);
-                else
-                    missing.Add(app);
-            }
-
-            var missingHues = missing
-                .Select(app => (app.Name, Color: DecideIconHue(scope, app.Name)))
-                .ToList();
-
-            if (missingHues.Count > 0)
-                TryPersistIconHues(() => settingsStore.SaveAppColors(missingHues));
-
-            // The in-memory fallback is only needed until the settings carry the hue, so
-            // apps with a stored color lose it here: the stored hue becomes authoritative
-            // and the cache can't outlive the settings it backs up.
-            ForgetIconHues(stored.Select(app => (scope, app.Name)));
-        }
-
-        static bool HasStoredColor(IReadOnlyDictionary<string, AppUserSettings>? storedApps, string name) =>
-            storedApps is not null &&
-            storedApps.TryGetValue(name, out var stored) &&
-            stored.Color is not null;
 
         /// <summary>
         /// Makes the 'new' observation durable: the first app list build writes the baseline
@@ -250,53 +184,6 @@ namespace Api.Features.Apps
         }
 
         /// <summary>
-        /// The hue for an app without a stored hue yet: one decided earlier in this process
-        /// but not persisted (a save failed transiently), or a fresh random hue.
-        /// </summary>
-        int DecideIconHue(string scope, string name)
-        {
-            lock (unpersistedHuesGate)
-            {
-                var key = (scope, name);
-
-                if (unpersistedHues.TryGetValue(key, out var hue))
-                    return hue;
-
-                var decided = AppCatalog.RandomIconHue();
-                unpersistedHues[key] = decided;
-                return decided;
-            }
-        }
-
-        /// <summary>
-        /// Persists hues best-effort: a transient save failure must not break the app list,
-        /// so an unpersistable hue simply stays in memory for this process.
-        /// </summary>
-        bool TryPersistIconHues(Action persist)
-        {
-            try
-            {
-                persist();
-                return true;
-            }
-            catch (IOException)
-            {
-                LogIconHuesNotPersisted(logger);
-                return false;
-            }
-        }
-
-        /// <summary>Drops hues from the in-memory fallback once the settings file holds them.</summary>
-        void ForgetIconHues(IEnumerable<(string Scope, string Name)> keys)
-        {
-            lock (unpersistedHuesGate)
-            {
-                foreach (var key in keys)
-                    unpersistedHues.Remove(key);
-            }
-        }
-
-        /// <summary>
         /// Resolves the base URL used to build app links: 'DockerUI:BaseUrl' wins;
         /// otherwise the current client request is used (and remembered); otherwise
         /// the last client seen (used by background broadcasts). With none of those,
@@ -323,11 +210,6 @@ namespace Api.Features.Apps
 
             return baseUrlTracker.Current;
         }
-
-        [LoggerMessage(
-            Level = LogLevel.Warning,
-            Message = "The icon hues could not be persisted (unexpected now that boot verified the settings file is writable); they stay stable for this process only.")]
-        static partial void LogIconHuesNotPersisted(ILogger logger);
 
         [LoggerMessage(
             Level = LogLevel.Warning,

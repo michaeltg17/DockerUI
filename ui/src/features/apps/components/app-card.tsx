@@ -199,8 +199,8 @@ export const AppCard = ({
             name: app.name,
             icon: app.icon,
             url: app.url ?? '',
-            color: app.color,
           }}
+          hue={app.color}
           onClose={() => setEditing(false)}
         />
         {deleteOpen && (

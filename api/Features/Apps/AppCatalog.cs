@@ -1,5 +1,8 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Api.Domain;
 using Api.Features.Apps.Icons;
@@ -31,8 +34,29 @@ namespace Api.Features.Apps
         /// <summary>The number of possible icon hues: a hue is an integer in [0, IconHueCount).</summary>
         const int IconHueCount = 360;
 
-        /// <summary>A random icon hue (0–359), decided once at creation and never changed afterwards.</summary>
-        public static int RandomIconHue() => RandomNumberGenerator.GetInt32(0, IconHueCount);
+        // Prefix of the hashed hue input, so this encoding can never collide with another use
+        // of a hash, and a future change of the input shape gets a new prefix instead.
+        const string IconHueDomainPrefix = "docker-ui.icon-hue.v1\0";
+
+        /// <summary>
+        /// The icon hue of a card: a pure function of (source, name), so the same card always
+        /// gets the same hue and nothing has to be persisted to keep it stable — a stack that is
+        /// removed and recreated comes back in its own color, and no hue is ever written to the
+        /// settings file. A user-set 'DockerUI:Apps.&lt;name&gt;.Color' overrides it. The hue is
+        /// decoration, so changing this function only re-colors the default cards.
+        /// </summary>
+        public static int IconHue(AppSource source, string name)
+        {
+            // The source token is the one the API puts on the wire (JsonStringEnumConverter
+            // with the camelCase policy), so the hue can be re-derived from what a client sees.
+            var digest = SHA256.HashData(
+                Encoding.UTF8.GetBytes($"{IconHueDomainPrefix}{JsonNamingPolicy.CamelCase.ConvertName(source.ToString())}\0{name}"));
+
+            // Big-endian on purpose: the result must not depend on the host's byte order.
+            // The modulo bias of a 32-bit value over 360 hues is below 1e-7, which is noise
+            // for a color.
+            return (int)(BinaryPrimitives.ReadUInt32BigEndian(digest) % IconHueCount);
+        }
 
         // Docker daemon container states (the 'State' values of the list response).
         public const string StateCreated = "created";
@@ -59,7 +83,6 @@ namespace Api.Features.Apps
         public static (IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden) BuildApps(
             ILogger logger,
             IEnumerable<ContainerSnapshot> containers,
-            Func<string, int> missingColorHue,
             IAppIconCatalog? iconCatalog = null,
             Uri? baseUrl = null,
             DockerUISettings? settings = null,
@@ -94,7 +117,6 @@ namespace Api.Features.Apps
                         baseUrl,
                         settings,
                         logger,
-                        missingColorHue,
                         cardName: service,
                         splitFrom: projectName));
                 }
@@ -104,7 +126,7 @@ namespace Api.Features.Apps
                     .ToList();
 
                 if (remaining.Count > 0)
-                    apps.Add(BuildApp(projectName, remaining, iconCatalog, baseUrl, settings, logger, missingColorHue, splitServices: [.. splitServices]));
+                    apps.Add(BuildApp(projectName, remaining, iconCatalog, baseUrl, settings, logger, splitServices: [.. splitServices]));
             }
 
             var standalone = groups.SingleOrDefault(group => group.Key is null);
@@ -112,7 +134,7 @@ namespace Api.Features.Apps
             {
                 foreach (var container in standalone)
                 {
-                    apps.Add(BuildApp(container.Name, [container], iconCatalog, baseUrl, settings, logger, missingColorHue));
+                    apps.Add(BuildApp(container.Name, [container], iconCatalog, baseUrl, settings, logger));
                 }
             }
 
@@ -272,9 +294,10 @@ namespace Api.Features.Apps
         /// <summary>
         /// The shared card assembly both runtimes build on: the per-app display name, icon,
         /// and url overrides (a valid url override wins over the backend-resolved url), the
-        /// icon fallback chain, the aggregated state, the joined problems, and the 'new'
-        /// tag. The backend supplies the units, the resolved url, and (docker only) the
-        /// 'dockerui.icon' label icon.
+        /// icon fallback chain, the icon hue (the user's color override, otherwise the hue
+        /// <see cref="IconHue"/> derives from the card's source and name), the aggregated
+        /// state, the joined problems, and the 'new' tag. The backend supplies the units, the
+        /// resolved url, and (docker only) the 'dockerui.icon' label icon.
         /// </summary>
         /// <param name="name">The app's identity: the project name, a part's 'project-service' name, the container name, the workload name, or the pod name.</param>
         /// <param name="source">The backend the app card comes from ('docker' or 'kubernetes').</param>
@@ -285,10 +308,6 @@ namespace Api.Features.Apps
         /// <param name="iconCatalog">The built-in icon catalog.</param>
         /// <param name="settings">The current settings (per-app overrides and the 'DockerUI:Icons' catalog), when available.</param>
         /// <param name="logger">Logs invalid url overrides and builds the live icon catalog.</param>
-        /// <param name="missingColorHue">
-        /// Resolves the hue for an app whose settings carry no color yet (the in-memory,
-        /// process-stable decision), so the card always leaves the catalog with a color.
-        /// </param>
         /// <param name="cardName">
         /// The name the card shows (and the icon catalog's name lookup uses) for a split
         /// part: the plain service name, unlike the part's 'project-service' identity.
@@ -305,7 +324,6 @@ namespace Api.Features.Apps
             IAppIconCatalog? iconCatalog,
             DockerUISettings? settings,
             ILogger logger,
-            Func<string, int> missingColorHue,
             string? cardName = null,
             string? splitFrom = null,
             string[]? splitServices = null)
@@ -361,7 +379,7 @@ namespace Api.Features.Apps
                 ResolveUrlOverride(name, perApp, logger) ?? resolvedUrl,
                 services,
                 source,
-                perApp?.Color ?? missingColorHue(name),
+                perApp?.Color ?? IconHue(source, name),
                 IsNew: isNew,
                 Problem: problem,
                 SplitFrom: splitFrom)
@@ -381,7 +399,6 @@ namespace Api.Features.Apps
         /// <param name="baseUrl">The dashboard's base url, used to resolve the app url.</param>
         /// <param name="settings">The current settings (per-app overrides and splits), when available.</param>
         /// <param name="logger">Logs invalid url overrides.</param>
-        /// <param name="missingColorHue">Resolves the hue for an app whose settings carry no color yet.</param>
         /// <param name="cardName">The card title for a split part: the plain service name.</param>
         /// <param name="splitFrom">The project a split part was split out of; null otherwise.</param>
         /// <param name="splitServices">The services split out of the stack; null when none.</param>
@@ -392,7 +409,6 @@ namespace Api.Features.Apps
             Uri? baseUrl,
             DockerUISettings? settings,
             ILogger logger,
-            Func<string, int> missingColorHue,
             string? cardName = null,
             string? splitFrom = null,
             string[]? splitServices = null)
@@ -420,7 +436,6 @@ namespace Api.Features.Apps
                 iconCatalog,
                 settings,
                 logger,
-                missingColorHue,
                 cardName: cardName,
                 splitFrom: splitFrom,
                 splitServices: splitServices);

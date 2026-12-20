@@ -24,7 +24,6 @@ namespace Api.Domain
         string? Icon = null,
         bool Hidden = false,
         string Source = ShortcutSource.Manual,
-        string? DisplayName = null,
-        int? Color = null);
+        string? DisplayName = null);
 #pragma warning restore CA1054, CA1056
 }

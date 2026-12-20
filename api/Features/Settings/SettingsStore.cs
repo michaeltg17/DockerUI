@@ -163,23 +163,6 @@ internal sealed class SettingsStore(AppSettingsStore store)
             return true;
         });
 
-    public void SaveAppColors(IEnumerable<(string AppName, int Color)> colors)
-        => store.UpdateSection(section =>
-        {
-            var changed = false;
-            foreach (var (appName, color) in colors)
-            {
-                var entry = GetAppEntry(section, appName);
-                if (entry[nameof(AppUserSettings.Color)] is null)
-                {
-                    entry[nameof(AppUserSettings.Color)] = color;
-                    changed = true;
-                }
-            }
-
-            return changed;
-        });
-
     /// <summary>
     /// Updates the observed-apps baseline ('DockerUI:KnownApps') with the names the app
     /// list just built: the first observation writes the whole baseline without tagging

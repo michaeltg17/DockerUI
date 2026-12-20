@@ -89,7 +89,7 @@ namespace Api.Features.Lan
                 if (endpoint is { } knownEndpoint && shortcutEndpoints.Contains(knownEndpoint))
                     continue;
 
-                var shortcut = new Shortcut(finding.Name, finding.Url, Source: ShortcutSource.Lan, Color: AppCatalog.RandomIconHue());
+                var shortcut = new Shortcut(finding.Name, finding.Url, Source: ShortcutSource.Lan);
                 existing.Add(shortcut);
                 byName[finding.Name] = shortcut;
 

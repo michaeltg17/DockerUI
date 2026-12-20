@@ -51,6 +51,13 @@ through its socket.
 - The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any address
   a docker/kubernetes app or an existing shortcut already opens, and drops an existing
   `lan` shortcut once a runtime starts exposing its address.
+- Icon hues are derived, never stored: `AppCatalog.IconHue(source, name)` is the only
+  place a card's default hue is resolved (a hash of the source and the card name), and
+  `DockerUI:Apps.<name>.Color` — a value only the *user* sets, never the app — is the one
+  hue that can appear in the settings file (it overrides a runtime card's derived hue;
+  shortcut and LAN cards always use the derived one). Nothing may persist a decided hue:
+  the same card has to come back in the same color in a fresh process with an empty
+  settings file.
 
 ## Code standards
 

@@ -34,13 +34,12 @@ internal sealed partial class DockerAppRuntime(
         Uri? baseUrl,
         DockerUISettings? settings,
         ILogger logger,
-        Func<string, int> missingColorHue,
         IAppIconCatalog builtInCatalog,
         string? selfApp,
         CancellationToken cancellationToken)
     {
         var snapshots = await GetSnapshotsAsync(cancellationToken).ConfigureAwait(false);
-        return AppCatalog.BuildApps(logger, snapshots, missingColorHue, builtInCatalog, baseUrl, settings, selfApp);
+        return AppCatalog.BuildApps(logger, snapshots, builtInCatalog, baseUrl, settings, selfApp);
     }
 
     public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken)

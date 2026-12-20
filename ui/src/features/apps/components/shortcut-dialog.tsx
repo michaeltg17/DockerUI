@@ -15,13 +15,19 @@ import {
 } from '../hooks/use-shortcuts';
 import type { Shortcut } from '../types';
 
-import { AppIcon, randomHue } from './app-icon';
+import { AppIcon } from './app-icon';
 import { IconPickerDialog } from './icon-picker-dialog';
 
 type ShortcutDialogProps = {
   open: boolean;
   /** The shortcut to edit; when null a new shortcut is created. */
   initial?: Shortcut | null;
+  /**
+   * The hue the edited card shows. Hues are derived by the API (a pure function of
+   * the card's source and name), so a new shortcut has none to show and its preview
+   * uses the neutral tile until the card exists.
+   */
+  hue?: number;
   onClose: () => void;
 };
 
@@ -43,10 +49,11 @@ const validateShortcut = (name: string, url: string): ShortcutValidation => ({
 export const ShortcutDialog = ({
   open,
   initial,
+  hue,
   onClose,
 }: ShortcutDialogProps) => {
   if (!open) return null;
-  return <ShortcutDialogForm initial={initial} onClose={onClose} />;
+  return <ShortcutDialogForm initial={initial} hue={hue} onClose={onClose} />;
 };
 
 /**
@@ -56,6 +63,7 @@ export const ShortcutDialog = ({
  */
 const ShortcutDialogForm = ({
   initial,
+  hue,
   onClose,
 }: Omit<ShortcutDialogProps, 'open'>) => {
   const isEditing = isEditingShortcut(initial);
@@ -74,10 +82,6 @@ const ShortcutDialogForm = ({
   const [error, setError] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
   const [urlTouched, setUrlTouched] = useState(false);
-
-  // A new shortcut gets a random hue, an existing one keeps its stored color;
-  // it never changes afterwards.
-  const [color] = useState(() => (initial ? initial.color : randomHue()));
 
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -118,7 +122,6 @@ const ShortcutDialogForm = ({
       name: trimmedName,
       icon: icon === '' ? null : icon,
       url: normalizeUrl(url),
-      color,
     };
 
     try {
@@ -154,7 +157,7 @@ const ShortcutDialogForm = ({
           <AppIcon
             icon={icon === '' ? null : icon}
             name={trimmedName || '?'}
-            hue={color}
+            hue={hue}
             className="size-24 text-3xl"
           />
         </button>

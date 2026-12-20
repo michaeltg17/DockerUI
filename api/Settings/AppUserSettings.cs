@@ -20,7 +20,12 @@ namespace Api.Settings
         /// <summary>Hide the app from the dashboard.</summary>
         public bool Hidden { get; set; }
 
-        /// <summary>Random icon hue decided when the app was first seen; never changes afterwards.</summary>
+        /// <summary>
+        /// Icon hue override (0–359) for this app. The app never writes it: a card's default hue
+        /// is derived from its source and name (AppCatalog.IconHue), so only a value set by the
+        /// user belongs here, and an app that is removed and recreated keeps its color without
+        /// anything being stored.
+        /// </summary>
         public int? Color { get; set; }
 
         /// <summary>

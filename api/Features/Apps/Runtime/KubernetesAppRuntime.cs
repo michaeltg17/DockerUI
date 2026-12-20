@@ -106,7 +106,6 @@ namespace Api.Features.Apps.Runtime
             Uri? baseUrl,
             DockerUISettings? settings,
             ILogger logger,
-            Func<string, int> missingColorHue,
             IAppIconCatalog builtInCatalog,
             string? selfApp,
             CancellationToken cancellationToken)
@@ -134,7 +133,7 @@ namespace Api.Features.Apps.Runtime
                     .ToList();
 
                 claimedPods.AddRange(pods);
-                apps.Add(BuildWorkloadApp(workload, pods, view, baseUrl, settings, builtInCatalog, missingColorHue, logger));
+                apps.Add(BuildWorkloadApp(workload, pods, view, baseUrl, settings, builtInCatalog, logger));
             }
 
             // Pods no workload selected are standalone apps (like standalone containers).
@@ -149,7 +148,7 @@ namespace Api.Features.Apps.Runtime
                 }
 
                 EnsurePodSpecSnapshotSaved(pod, settings);
-                apps.Add(BuildPodApp(pod, view, baseUrl, settings, builtInCatalog, missingColorHue, logger));
+                apps.Add(BuildPodApp(pod, view, baseUrl, settings, builtInCatalog, logger));
             }
 
             var (visible, hidden) = AppCatalog.RemoveHidden(apps, settings, selfApp);
@@ -458,7 +457,6 @@ namespace Api.Features.Apps.Runtime
             Uri? baseUrl,
             DockerUISettings? settings,
             IAppIconCatalog builtInCatalog,
-            Func<string, int> missingColorHue,
             ILogger logger)
         {
             // The url is only reachable while the workload has a running pod; a scaled-to-zero
@@ -482,8 +480,7 @@ namespace Api.Features.Apps.Runtime
                 workload.TemplateImages,
                 builtInCatalog,
                 settings,
-                logger,
-                missingColorHue);
+                logger);
         }
 
         static AppDto BuildPodApp(
@@ -492,7 +489,6 @@ namespace Api.Features.Apps.Runtime
             Uri? baseUrl,
             DockerUISettings? settings,
             IAppIconCatalog builtInCatalog,
-            Func<string, int> missingColorHue,
             ILogger logger)
         {
             var name = pod.Metadata?.Name ?? string.Empty;
@@ -513,8 +509,7 @@ namespace Api.Features.Apps.Runtime
                     : [],
                 builtInCatalog,
                 settings,
-                logger,
-                missingColorHue);
+                logger);
         }
 
         /// <summary>

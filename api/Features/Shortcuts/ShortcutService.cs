@@ -32,7 +32,7 @@ namespace Api.Features.Shortcuts
             if (shortcuts.Any(shortcut => string.Equals(shortcut.Name, name, StringComparison.OrdinalIgnoreCase)))
                 throw new ConflictException($"A shortcut named '{name}' already exists.");
 
-            shortcuts.Add(new Shortcut(name, url, NormalizeIcon(input.Icon), Color: input.Color ?? AppCatalog.RandomIconHue()));
+            shortcuts.Add(new Shortcut(name, url, NormalizeIcon(input.Icon)));
             return await SaveAndBroadcastAsync(shortcuts, cancellationToken).ConfigureAwait(false);
         }
 

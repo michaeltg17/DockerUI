@@ -105,15 +105,6 @@ namespace Api.Settings
                 }
             }
 
-            if (settings.Shortcuts is { } shortcuts)
-            {
-                foreach (var shortcut in shortcuts)
-                {
-                    if (!IsValidIconHue(shortcut.Color))
-                        validationErrors.Add($"The color of the shortcut '{shortcut.Name}' must be between 0 and {MaxIconHue}");
-                }
-            }
-
             if (settings.Auth is { } auth)
             {
                 if (!string.IsNullOrWhiteSpace(auth.AdminPasswordHash) &&

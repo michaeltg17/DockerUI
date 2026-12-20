@@ -129,6 +129,10 @@ spec:
               ephemeral-storage: 32Mi
             limits:
               memory: 256Mi
+              # A limit, not only a request: this is the ceiling on that writable layer, so an
+              # oversized settings file costs this pod its own space instead of the node's. What
+              # goes to the state volume is bounded by the PVC below, not by this number.
+              ephemeral-storage: 128Mi
       volumes:
         - name: state
           persistentVolumeClaim:

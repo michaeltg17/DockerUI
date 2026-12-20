@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace E2E.Environments;
@@ -167,6 +168,69 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         return result.Succeeded
             ? result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             : null;
+    }
+
+    /// <summary>
+    /// The name the dashboard's own record is written under - the same constant the api's
+    /// <c>AppStateStore</c> writes. The e2e project does not reference the api assembly, so the name is
+    /// repeated here rather than imported; a test that asks for a different file is asking the wrong
+    /// question.
+    /// </summary>
+    const string AppStateFileName = "appstate.json";
+
+    /// <summary>The settings section every dashboard setting (including 'DataPath') is filed under.</summary>
+    const string DockerUiSection = "DockerUI";
+
+    /// <summary>The directory the dashboard keeps its own files in when the settings do not say otherwise.</summary>
+    const string DefaultStateDirectory = "/app";
+
+    /// <summary>
+    /// The container path of the app-state file this scenario's dashboard writes, resolved the way the
+    /// dashboard resolves it at boot: 'DockerUI:DataPath' from the scenario's own appsettings.json
+    /// (a relative value is taken under the application directory), and that directory's default when
+    /// the setting is absent. Read from the fixture instead of being written out per test, because a
+    /// scenario that moved its state directory is testing exactly that setting.
+    /// </summary>
+    public string AppStateFilePath
+    {
+        get
+        {
+            var fixture = Path.Combine(DashboardDirectory, "appsettings.json");
+
+            var configured = File.Exists(fixture)
+                ? JsonNode.Parse(File.ReadAllText(fixture))?[DockerUiSection]?["DataPath"]?.GetValue<string>()
+                : null;
+
+            // Container paths are POSIX: joining with Path.Combine would use the host's separators.
+            var directory = string.IsNullOrWhiteSpace(configured)
+                ? DefaultStateDirectory
+                : configured.StartsWith('/', StringComparison.Ordinal)
+                    ? configured.TrimEnd('/')
+                    : $"{DefaultStateDirectory}/{configured.TrimEnd('/')}";
+
+            return $"{directory}/{AppStateFileName}";
+        }
+    }
+
+    /// <summary>
+    /// Reads the running dashboard's app-state file, or <c>null</c> when it has not written one yet:
+    /// what the dashboard observed (the card baseline, a pod's spec snapshot), as opposed to what its
+    /// settings say.
+    /// </summary>
+    public Task<string?> ReadAppStateAsync(CancellationToken cancellationToken = default) =>
+        ReadDashboardFileAsync(AppStateFilePath, cancellationToken);
+
+    /// <summary>
+    /// Deletes the app-state file inside the running dashboard - the reset a test reaches for when it
+    /// needs the dashboard to observe its apps from scratch, since the first observation is the
+    /// baseline. The next poll writes the file again.
+    /// </summary>
+    public async Task DeleteAppStateAsync(CancellationToken cancellationToken = default)
+    {
+        await DockerCli.EnsureSucceededAsync(
+            Scenario.DashboardDirectory,
+            ["compose", "exec", "-T", DashboardService, "rm", "-f", AppStateFilePath],
+            cancellationToken);
     }
 
     /// <summary>The Cobertura sink this instance's dashboard container writes on stop.</summary>

@@ -96,14 +96,6 @@ namespace Api.Settings
         public IReadOnlyCollection<string>? Order { get; set; }
 
         /// <summary>
-        /// The card keys the dashboard has observed so far: the baseline that
-        /// separates apps that were already there from ones detected later, which the
-        /// dashboard tags 'new' until the first interaction with them. Managed by the
-        /// app list, not by the user; its absence is the dashboard's first observation.
-        /// </summary>
-        public IReadOnlyCollection<string>? KnownApps { get; set; }
-
-        /// <summary>
         /// Services split out of a compose stack, one entry per stack, each naming the stack by its
         /// card key ('Docker:&lt;project&gt;') and listing the plain service names. Each listed
         /// service is shown as its own card (key 'Docker:&lt;project&gt;:&lt;service&gt;', titled

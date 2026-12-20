@@ -20,11 +20,12 @@ namespace Api.Features.Apps.Runtime
     /// from its remembered replica count; a DaemonSet has no scale, so it is stopped by
     /// marking its pod template with a node selector no node matches. Restart rolls a
     /// workload out via the 'restartedAt' pod template annotation, and standalone pods are
-    /// deleted and recreated from a spec snapshot the dashboard keeps in the settings.
+    /// deleted and recreated from a spec snapshot the dashboard keeps in its own state file.
     /// </summary>
     internal sealed partial class KubernetesAppRuntime(
         IKubernetes kubernetes,
         SettingsStore settingsStore,
+        AppStateStore appStateStore,
         ILogger<KubernetesAppRuntime> logger) : IAppRuntime
     {
         const string PodKind = "Pod";
@@ -136,7 +137,7 @@ namespace Api.Features.Apps.Runtime
                 if (pod.Metadata?.Name is not { Length: > 0 })
                     continue;
 
-                EnsurePodSpecSnapshotSaved(pod, settings);
+                EnsurePodSpecSnapshotSaved(pod);
                 apps.Add(BuildPodApp(pod, view, baseUrl, settings, builtInCatalog, logger));
             }
 
@@ -177,8 +178,8 @@ namespace Api.Features.Apps.Runtime
                 return [new RuntimeUnit(target.Name, UnitId(PodKind, target.Namespace, target.Name), IsPodUp(pod))];
 
             // A standalone pod that is not in the cluster stays resolvable while its spec
-            // snapshot is persisted (it was stopped): start recreates it from the snapshot.
-            var storedNamespace = GetStoredPodNamespace(settings, appKey);
+            // snapshot is stored (it was stopped): start recreates it from the snapshot.
+            var storedNamespace = GetStoredPodNamespace(appKey);
 
             return storedNamespace is null
                 ? []
@@ -519,21 +520,21 @@ namespace Api.Features.Apps.Runtime
         }
 
         /// <summary>
-        /// Keeps a spec snapshot of each standalone pod in the per-card settings (taken when
-        /// the pod is first seen): a pod has no controller to recreate it, so the snapshot
-        /// is what start and restart restore it from.
+        /// Keeps a spec snapshot of each standalone pod in the dashboard's state file (taken when the
+        /// pod is first seen): a pod has no controller to recreate it, so the snapshot is what start
+        /// and restart restore it from.
         /// </summary>
-        void EnsurePodSpecSnapshotSaved(V1Pod pod, DockerUISettings? settings)
+        void EnsurePodSpecSnapshotSaved(V1Pod pod)
         {
             if (CardKeyOfPod(pod) is not { } appKey)
                 return;
 
-            if (!string.IsNullOrWhiteSpace(settings.FindApp(appKey)?.PodSpec))
+            if (!string.IsNullOrWhiteSpace(appStateStore.FindPodSpec(appKey)))
                 return;
 
             try
             {
-                settingsStore.SaveAppPodSpec(appKey, ToPodSpecJson(pod));
+                appStateStore.SavePodSpec(appKey, ToPodSpecJson(pod));
             }
             catch (IOException)
             {
@@ -560,13 +561,13 @@ namespace Api.Features.Apps.Runtime
         }
 
         /// <summary>
-        /// The namespace stored in the spec snapshot of a standalone pod that is not in the
-        /// cluster (it was stopped), or null when no snapshot is persisted or is readable:
-        /// only pods the dashboard saw before (and snapshotted) stay resolvable after a stop.
+        /// The namespace stored in the spec snapshot of a standalone pod that is not in the cluster
+        /// (it was stopped), or null when no snapshot is stored or it cannot be read: only pods the
+        /// dashboard saw before (and snapshotted) stay resolvable after a stop.
         /// </summary>
-        static string? GetStoredPodNamespace(DockerUISettings? settings, string appKey)
+        string? GetStoredPodNamespace(string appKey)
         {
-            var spec = settings.FindApp(appKey)?.PodSpec;
+            var spec = appStateStore.FindPodSpec(appKey);
 
             if (string.IsNullOrWhiteSpace(spec))
                 return null;
@@ -618,8 +619,9 @@ namespace Api.Features.Apps.Runtime
 
             // A workload starts at the replica count it had before its last stop
             // (Kubernetes forgets the count when a workload is scaled to zero), defaulting
-            // to one. The count is stored under the card key, as every per-card setting is.
-            var remembered = settingsStore.Current.FindApp(AppKey.Kubernetes(namespaceName, kind, name))?.LastReplicas;
+            // to one. The count is what the dashboard observed, so it is stored in its own
+            // state file, under the card key.
+            var remembered = appStateStore.FindLastReplicas(AppKey.Kubernetes(namespaceName, kind, name));
             await ScaleWorkloadAsync(kind, namespaceName, name, remembered ?? DefaultReplicas, cancellationToken).ConfigureAwait(false);
         }
 
@@ -648,7 +650,7 @@ namespace Api.Features.Apps.Runtime
             await ScaleWorkloadAsync(kind, namespaceName, name, 0, cancellationToken).ConfigureAwait(false);
 
             // Remember the replica count the dashboard restores on start (under the card key).
-            settingsStore.SaveAppLastReplicas(AppKey.Kubernetes(namespaceName, kind, name), current?.Spec?.Replicas);
+            appStateStore.SaveLastReplicas(AppKey.Kubernetes(namespaceName, kind, name), current?.Spec?.Replicas);
         }
 
         async Task RestartUnitAsync(RuntimeUnit unit, CancellationToken cancellationToken)
@@ -765,7 +767,7 @@ namespace Api.Features.Apps.Runtime
                 await WaitForPodGoneAsync(namespaceName, name, cancellationToken).ConfigureAwait(false);
             }
 
-            var spec = settingsStore.Current.FindApp(AppKey.Kubernetes(namespaceName, PodKind, name))?.PodSpec;
+            var spec = appStateStore.FindPodSpec(AppKey.Kubernetes(namespaceName, PodKind, name));
 
             if (string.IsNullOrWhiteSpace(spec))
             {

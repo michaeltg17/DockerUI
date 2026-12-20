@@ -188,6 +188,11 @@ internal static class Program
         //The single writer of appsettings.json; the feature stores build on it.
         services.AddSingleton<AppSettingsStore>();
 
+        //The single writer of appstate.json - what the dashboard observed (the card baseline, a
+        //kubernetes workload's previous size, a pod's spec). Kept apart from the settings store on
+        //purpose: settings are what the operator chose, and that file stays reviewable in git.
+        services.AddSingleton<AppStateStore>();
+
         return services;
     }
 

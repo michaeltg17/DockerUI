@@ -1,7 +1,7 @@
 using Api.Exceptions;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
+using Api.Settings;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -9,7 +9,8 @@ namespace Api.Features.Apps.Endpoints
 {
     /// <summary>
     /// POST /api/apps/seen?app=&lt;key&gt; — the first interaction with a 'new' card clears the
-    /// tag: the per-app 'New' flag is dropped and every client gets the fresh list.
+    /// tag: the card's 'new' flag is dropped from the dashboard's state file and every client
+    /// gets the fresh list.
     /// </summary>
     internal static class MarkAppSeenEndpoint
     {
@@ -17,7 +18,7 @@ namespace Api.Features.Apps.Endpoints
         {
             group.MapPost("/seen", async (
                 [FromQuery] string app,
-                SettingsStore settingsStore,
+                AppStateStore appStateStore,
                 AppService appService,
                 IHubContext<AppAppsHub> hubContext,
                 IAppStateMonitor monitor,
@@ -29,7 +30,7 @@ namespace Api.Features.Apps.Endpoints
                 if (!await appService.TryResolveAppAsync(app, cancellationToken).ConfigureAwait(false))
                     throw new AppNotFoundException(app);
 
-                settingsStore.SaveAppSeen(app);
+                appStateStore.MarkAppSeen(app);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
             });

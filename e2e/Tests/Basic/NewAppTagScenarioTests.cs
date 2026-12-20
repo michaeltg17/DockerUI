@@ -12,10 +12,10 @@ namespace E2E.Tests.Basic;
 /// End-to-end tests for the 'new' tag on newly detected docker apps: the dashboard's
 /// first observation of the app list is the baseline (tagging nothing), a stack that
 /// appears later is tagged 'new' until the user's first interaction with its card, and
-/// the tag survives reloads in between. The observation persists in the scenario's
-/// appsettings.json across runs, so the test stops a leftover stack, resets the
-/// observation on the host, and waits for the dashboard to re-baseline before it
-/// brings the stack up.
+/// the tag survives reloads in between. The observation lives in the state file the
+/// dashboard writes for itself (appstate.json, in its state directory), so the test
+/// deletes that file to make the dashboard observe from scratch, stops a leftover stack,
+/// and waits for the fresh baseline before it brings the stack up.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -33,21 +33,20 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
         // dashboard re-baselines, and compose down is a no-op when it is already down.
         await DockerCli.EnsureSucceededAsync(NewStackDirectory, ["compose", "down"], cancellationToken);
 
-        // A previous run left the stack it brought up in the observed-apps baseline; reset
-        // the observation on the host so the dashboard re-baselines on its next poll.
-        ResetNewAppObservationInScenarioSettings();
+        // A previous run left the stack it brought up in the observed baseline; drop the
+        // dashboard's record so it re-baselines on its next poll.
+        await environment.DeleteAppStateAsync(cancellationToken);
 
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        // The dashboard re-observes the apps it sees (and persists the baseline) on every
+        // The dashboard re-observes the apps it sees (and writes the baseline) on every
         // poll, so wait for the reset to land: the baseline is back and no longer includes
-        // the stack the test brings up later.
-        // The baseline is a list of card keys, so the stack the test brings up later shows up
-        // as 'Docker:new-stack' once it is observed.
-        await WaitUntilBaselineExcludesAsync(environment.BaseUrl, $"Docker:{NewStackName}", cancellationToken);
+        // the stack the test brings up later. The baseline is a list of card keys, so the
+        // stack shows up as 'Docker:new-stack' once it is observed.
+        await WaitUntilBaselineExcludesAsync($"Docker:{NewStackName}", cancellationToken);
 
         // The baseline covers every app the dashboard already sees, so none of them is
         // tagged.
@@ -86,76 +85,35 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
     }
 
     /// <summary>
-    /// Polls the settings endpoint until the dashboard's observed-apps baseline is back
-    /// after the reset and no longer includes the given app: the monitor's settings poll
-    /// reloads the edited file, and the very next poll re-persists the baseline.
+    /// Polls the state file inside the dashboard until its observed baseline is back after the reset
+    /// and no longer includes the given card key. The dashboard rewrites the file on the poll after it
+    /// finds it gone, and the stack this test brings up later is not in what it writes then.
     /// </summary>
-    static async Task WaitUntilBaselineExcludesAsync(Uri baseUrl, string excludedAppName, CancellationToken cancellationToken)
+    async Task WaitUntilBaselineExcludesAsync(string excludedKey, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs / 1000);
 
         while (DateTime.UtcNow < deadline)
         {
+            var raw = await environment.ReadAppStateAsync(cancellationToken);
+
             try
             {
-                var rawSettings = await client.GetStringAsync(new Uri(baseUrl, "api/settings"), cancellationToken);
-                var settings = JsonNode.Parse(rawSettings);
-
-                if (settings?["knownApps"] is JsonArray knownApps &&
-                    !knownApps.Select(node => node?.GetValue<string>()).Contains(excludedAppName, StringComparer.Ordinal))
+                // The save rewrites the file in place, so a read can land on a truncated
+                // document; that reads as 'not written yet' and the next poll retries.
+                if (JsonNode.Parse(raw ?? "null")?["KnownApps"] is JsonArray baseline &&
+                    !baseline.Select(node => node?.GetValue<string>()).Contains(excludedKey, StringComparer.Ordinal))
                 {
                     return;
                 }
             }
-            catch (HttpRequestException)
+            catch (JsonException)
             {
-                // The dashboard may not be accepting requests yet; the next poll retries.
             }
 
             await Task.Delay(500, cancellationToken);
         }
 
-        throw new TimeoutException($"The dashboard's observed-apps baseline still includes '{excludedAppName}' after the reset.");
-    }
-
-    /// <summary>
-    /// Removes the 'new' observation from the scenario's appsettings.json on the host (the
-    /// observed-apps baseline and the per-app 'new' flags a previous run left behind). The
-    /// file is bind-mounted into the dashboard, whose settings poll reloads the
-    /// configuration and re-baselines the apps it sees on the next cycle.
-    /// </summary>
-    static void ResetNewAppObservationInScenarioSettings()
-    {
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-
-        var settings = JsonNode.Parse(File.ReadAllText(appSettingsPath)) as JsonObject
-            ?? throw new InvalidOperationException("The scenario's appsettings.json must contain a JSON object.");
-
-        if (settings["DockerUI"] is not JsonObject dockerUi)
-            return;
-
-        var changed = false;
-
-        if (dockerUi["KnownApps"] is not null)
-        {
-            dockerUi.Remove("KnownApps");
-            changed = true;
-        }
-
-        if (dockerUi["Apps"] is JsonArray apps)
-        {
-            foreach (var entry in apps.OfType<JsonObject>())
-            {
-                if (entry.Remove("New"))
-                    changed = true;
-            }
-        }
-
-        if (!changed)
-            return;
-
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
-        File.WriteAllText(appSettingsPath, settings.ToJsonString(options) + Environment.NewLine);
+        throw new TimeoutException($"The dashboard's observed baseline still includes '{excludedKey}' after the reset.");
     }
 }

@@ -13,13 +13,16 @@ namespace Api.Features.Apps
     /// shortcuts) and the app resolution the app endpoints build on. The runtime-specific
     /// mechanics (snapshots, actions, logs, self-detection) live in the active
     /// <see cref="IAppRuntime"/>; this service adds the dashboard-level concerns: shortcuts,
-    /// the base url, and the per-app settings (the name/icon/url overrides and the 'new'
-    /// observation). Icon hues are not a setting: AppCatalog.IconHue derives them.
+    /// the base url, the per-card settings (<see cref="SettingsStore"/>: name, icon, url and
+    /// color overrides) and the dashboard's own observations (<see cref="AppStateStore"/>: the
+    /// card baseline behind the 'new' badge). Icon hues are not a setting: AppCatalog.IconHue
+    /// derives them.
     /// </summary>
     internal sealed partial class AppService(
         IAppRuntime runtime,
         IAppIconCatalog iconCatalog,
         SettingsStore settingsStore,
+        AppStateStore appStateStore,
         AppBaseUrlTracker baseUrlTracker,
         IHttpContextAccessor httpContextAccessor,
         ShortcutStore shortcutStore,
@@ -28,6 +31,11 @@ namespace Api.Features.Apps
         public async Task<IReadOnlyList<AppDto>> GetAppsAsync(CancellationToken cancellationToken = default)
         {
             var settings = settingsStore.Current;
+
+            // The badges are read from the state as it stands when the list is built, before this same
+            // build extends it: a card the dashboard has never seen is tagged by the observation that
+            // first saw it, and stays tagged by the flag that observation writes.
+            var observed = appStateStore.Current;
             var selfKey = await runtime.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
             var (visible, hidden) = await runtime.BuildAppsAsync(
                 ResolveBaseUrl(settings),
@@ -36,7 +44,7 @@ namespace Api.Features.Apps
                 iconCatalog,
                 selfKey,
                 cancellationToken).ConfigureAwait(false);
-            var apps = visible.ToList();
+            var apps = WithNewBadges(visible, observed).ToList();
 
             // The baseline and the 'new' flags cover hidden apps too: the dashboard
             // observes them even though the dashboard card list does not show them.
@@ -52,6 +60,7 @@ namespace Api.Features.Apps
         public async Task<IReadOnlyList<AppDto>> GetHiddenAppsAsync(CancellationToken cancellationToken = default)
         {
             var settings = settingsStore.Current;
+            var observed = appStateStore.Current;
             var selfKey = await runtime.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
             var (_, hidden) = await runtime.BuildAppsAsync(
                 ResolveBaseUrl(settings),
@@ -68,7 +77,7 @@ namespace Api.Features.Apps
 
             var (_, hiddenShortcuts) = BuildShortcutApps();
 
-            return AppCatalog.OrderApps([.. hiddenApps, .. hiddenShortcuts], settings);
+            return AppCatalog.OrderApps([.. WithNewBadges(hiddenApps, observed), .. hiddenShortcuts], settings);
         }
 
         public async Task<AppDto> GetAppAsync(string appKey, CancellationToken cancellationToken)
@@ -158,12 +167,12 @@ namespace Api.Features.Apps
         }
 
         /// <summary>
-        /// Makes the 'new' observation durable: the first app list build writes the baseline
-        /// of every app it sees (so none of them is tagged), and every later build appends
-        /// the card keys it has not seen before, tagging them 'new' until the first
-        /// interaction clears the flag. Runs on every build (the monitor polls constantly), so
-        /// a steady state must be a no-op, and a transient save failure must not break the app
-        /// list: an unpersisted observation is simply persisted again on the next build.
+        /// Makes the 'new' observation durable in the dashboard's own state file: the first app list
+        /// built records every card it sees (so none of them is tagged), and every later build appends
+        /// the card keys it has not seen, tagging those 'new' until the first interaction clears the
+        /// flag. Runs on every build (the monitor polls constantly), so a steady state must be a no-op,
+        /// and a transient write failure must not break the app list: an unpersisted observation is
+        /// simply persisted again on the next build.
         /// </summary>
         void PersistAppNewness(IEnumerable<AppDto> apps)
         {
@@ -177,13 +186,21 @@ namespace Api.Features.Apps
 
             try
             {
-                settingsStore.SaveAppNewness(keys);
+                appStateStore.MarkAppsObserved(keys);
             }
             catch (IOException)
             {
                 LogAppNewnessNotPersisted(logger);
             }
         }
+
+        /// <summary>
+        /// Stamps the 'new' badge of runtime cards from the observed state (see
+        /// <see cref="ObservedState.IsNewCard"/>). Called only with cards the active runtime built:
+        /// shortcuts and lan cards are not part of the observation, so they are never tagged.
+        /// </summary>
+        static IReadOnlyList<AppDto> WithNewBadges(IReadOnlyList<AppDto> apps, ObservedState? observed) =>
+            [.. apps.Select(app => app with { IsNew = observed?.IsNewCard(app.Key) ?? false })];
 
         /// <summary>
         /// Resolves the base URL used to build app links: 'DockerUI:BaseUrl' wins;
@@ -215,7 +232,7 @@ namespace Api.Features.Apps
 
         [LoggerMessage(
             Level = LogLevel.Warning,
-            Message = "The observed apps could not be persisted (unexpected now that boot verified the settings file is writable); the 'new' observation is persisted again on the next build.")]
+            Message = "The observed cards could not be persisted to the app state file (unexpected now that boot verified the state directory is writable); the 'new' observation is persisted again on the next build.")]
         static partial void LogAppNewnessNotPersisted(ILogger logger);
     }
 }

@@ -185,106 +185,6 @@ internal sealed class SettingsStore(AppSettingsStore store)
             return true;
         });
 
-    /// <summary>
-    /// Updates the observed-apps baseline ('DockerUI:KnownApps') with the card keys the app
-    /// list just built: the first observation writes the whole baseline without tagging
-    /// anything, and a later observation appends the keys it has not seen before and flags
-    /// them 'new' until the first interaction clears the flag. Does nothing when every key
-    /// is already observed, so a steady state never rewrites the settings file.
-    /// </summary>
-    public void SaveAppNewness(IReadOnlyCollection<string> appKeys)
-        => store.UpdateSection(section =>
-        {
-            if (section[nameof(DockerUISettings.KnownApps)] is not JsonArray knownApps)
-            {
-                // The first observation is the baseline: everything observed now was
-                // already there, so nothing is tagged.
-                section[nameof(DockerUISettings.KnownApps)] = new JsonArray([.. appKeys.Select(key => (JsonNode)key)]);
-                return true;
-            }
-
-            var newKeys = appKeys
-                .Where(key => !knownApps.Select(node => node?.GetValue<string>()).Contains(key, StringComparer.Ordinal))
-                .ToList();
-
-            if (newKeys.Count == 0)
-                return false;
-
-            foreach (var key in newKeys)
-            {
-                knownApps.Add((JsonNode)key);
-                GetAppEntry(section, key)[nameof(AppUserSettings.New)] = true;
-            }
-
-            return true;
-        });
-
-    /// <summary>
-    /// Clears the 'new' flag of the given card once the user interacts with it. The
-    /// flag defaults to false, so only the non-default value is persisted and the key is
-    /// removed again (with the app entry when it becomes empty).
-    /// </summary>
-    public void SaveAppSeen(string appKey)
-        => store.UpdateSection(section =>
-        {
-            if (section[nameof(DockerUISettings.Apps)] is not JsonArray apps)
-                return false;
-
-            var index = IndexOfEntry(apps, nameof(AppUserSettings.Key), appKey);
-
-            if (index < 0 || apps[index] as JsonObject is not { } entry)
-                return false;
-
-            if (entry[nameof(AppUserSettings.New)]?.GetValue<bool>() != true)
-                return false;
-
-            entry.Remove(nameof(AppUserSettings.New));
-            return PruneAppEntry(section, appKey);
-        });
-
-    /// <summary>
-    /// Saves the replica count the kubernetes backend remembers for a stopped workload, so
-    /// 'Start' can bring the workload back at its previous size. Null removes the override
-    /// (the workload had no scale of its own, e.g. a DaemonSet).
-    /// </summary>
-    public void SaveAppLastReplicas(string appKey, int? replicas)
-        => store.UpdateSection(section =>
-        {
-            var entry = GetAppEntry(section, appKey);
-            var current = entry[nameof(AppUserSettings.LastReplicas)]?.GetValue<int?>();
-
-            if (current == replicas)
-                return false;
-
-            if (replicas is null)
-                entry.Remove(nameof(AppUserSettings.LastReplicas));
-            else
-                entry[nameof(AppUserSettings.LastReplicas)] = replicas.Value;
-
-            return PruneAppEntry(section, appKey);
-        });
-
-    /// <summary>
-    /// Saves the pod spec snapshot the kubernetes backend takes of a standalone pod (json),
-    /// so the pod can be recreated after a stop. An empty spec removes the snapshot.
-    /// </summary>
-    public void SaveAppPodSpec(string appKey, string? spec)
-        => store.UpdateSection(section =>
-        {
-            var entry = GetAppEntry(section, appKey);
-            var current = entry[nameof(AppUserSettings.PodSpec)]?.GetValue<string>();
-
-            if (current == spec)
-                return false;
-
-            if (string.IsNullOrEmpty(spec))
-                entry.Remove(nameof(AppUserSettings.PodSpec));
-            else
-                entry[nameof(AppUserSettings.PodSpec)] = spec;
-
-            return PruneAppEntry(section, appKey);
-        });
-
     /// <summary>Saves the subnet a LAN scan used in the 'DockerUI:Lan:Subnet' setting.</summary>
     public void SaveLanSubnet(string subnet)
         => store.UpdateSection(section =>
@@ -303,49 +203,16 @@ internal sealed class SettingsStore(AppSettingsStore store)
     /// The list entry holding the overrides of one card, created (with its <c>Key</c> member) when
     /// the card has no entry yet.
     /// </summary>
-    static JsonArray GetAppsSection(JsonObject section) =>
-        section[nameof(DockerUISettings.Apps)] as JsonArray ?? CreateAppsSection(section);
-
-    static JsonArray CreateAppsSection(JsonObject section)
-    {
-        var apps = new JsonArray();
-        section[nameof(DockerUISettings.Apps)] = apps;
-        return apps;
-    }
-
-    static JsonObject GetAppEntry(JsonObject section, string appKey)
-    {
-        var apps = GetAppsSection(section);
-        var index = IndexOfEntry(apps, nameof(AppUserSettings.Key), appKey);
-
-        if (index >= 0 && apps[index] is JsonObject existing)
-            return existing;
-
-        var entry = new JsonObject { [nameof(AppUserSettings.Key)] = appKey };
-        apps.Add(entry);
-
-        return entry;
-    }
+    static JsonObject GetAppEntry(JsonObject section, string appKey) =>
+        CardEntries.Entry(section, nameof(DockerUISettings.Apps), appKey);
 
     /// <summary>
     /// Drops the card's entry once no override is left in it; the section itself stays, like any
     /// other section the dashboard owns. The 'Key' member does not count as an override: an entry
     /// holding nothing else describes no setting.
     /// </summary>
-    static bool PruneAppEntry(JsonObject section, string appKey)
-    {
-        var apps = GetAppsSection(section);
-        var index = IndexOfEntry(apps, nameof(AppUserSettings.Key), appKey);
-
-        if (index >= 0 &&
-            apps[index] is JsonObject entry &&
-            !entry.Any(pair => !string.Equals(pair.Key, nameof(AppUserSettings.Key), StringComparison.Ordinal)))
-        {
-            apps.RemoveAt(index);
-        }
-
-        return true;
-    }
+    static bool PruneAppEntry(JsonObject section, string appKey) =>
+        CardEntries.Prune(section, nameof(DockerUISettings.Apps), appKey);
 
     /// <summary>
     /// The index of the entry that names this card in one of the per-card lists, or -1 when there
@@ -353,7 +220,12 @@ internal sealed class SettingsStore(AppSettingsStore store)
     /// the configuration system that reads this file splits property names on ':', which every card
     /// key contains, so a key written as a name would arrive split in half.
     /// </summary>
-    static int IndexOfEntry(JsonArray? entries, string keyMember, string key)
+    static int IndexOfEntry(JsonArray? entries, string keyMember, string key) =>
+        keyMember == CardEntries.KeyMember
+            ? CardEntries.IndexOf(entries, key)
+            : IndexOfNamedEntry(entries, keyMember, key);
+
+    static int IndexOfNamedEntry(JsonArray? entries, string keyMember, string key)
     {
         if (entries is null)
             return -1;
@@ -364,7 +236,9 @@ internal sealed class SettingsStore(AppSettingsStore store)
                 entry[keyMember] is JsonValue value &&
                 value.TryGetValue(out string? entryKey) &&
                 string.Equals(entryKey, key, StringComparison.Ordinal))
+            {
                 return index;
+            }
         }
 
         return -1;
@@ -375,16 +249,6 @@ internal sealed class SettingsStore(AppSettingsStore store)
     /// replaces it. Reports whether the entry actually changed, so a save that repeats the current
     /// state never rewrites the settings file.
     /// </summary>
-    static bool SetEntryValue(JsonObject entry, string member, string? target)
-    {
-        if (string.Equals(entry[member]?.GetValue<string>(), target, StringComparison.Ordinal))
-            return false;
-
-        if (target is null)
-            entry.Remove(member);
-        else
-            entry[member] = target;
-
-        return true;
-    }
+    static bool SetEntryValue(JsonObject entry, string member, string? target) =>
+        CardEntries.SetValue(entry, member, target);
 }

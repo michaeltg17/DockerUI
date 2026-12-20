@@ -43,28 +43,10 @@ namespace Api.Settings
         /// </summary>
         public int? Color { get; set; }
 
-        /// <summary>
-        /// Whether the app is still tagged 'new': detected after the dashboard's first
-        /// observation and not yet interacted with. Managed by the app list and cleared by
-        /// the first interaction; defaults to false.
-        /// </summary>
-        public bool New { get; set; }
-
-        /// <summary>
-        /// The replica count a kubernetes workload had before it was last stopped, so
-        /// 'Start' can bring it back at the same size (Kubernetes forgets the count when a
-        /// workload is scaled to zero). Managed by the kubernetes backend, not by the user;
-        /// always null for docker apps.
-        /// </summary>
-        public int? LastReplicas { get; set; }
-
-        /// <summary>
-        /// The spec (json) the kubernetes backend snapshotted when it first saw a standalone
-        /// pod: a pod has no controller to recreate it, so 'Start' and 'Restart' restore it
-        /// from this snapshot. Managed by the kubernetes backend, not by the user; always
-        /// null for docker apps and kubernetes workloads.
-        /// </summary>
-        public string? PodSpec { get; set; }
+        // Nothing below this line: what the dashboard *observed* about a card — the 'new' flag, a
+        // kubernetes workload's previous replica count, a standalone pod's spec — is in
+        // Api.Settings.ObservedState, written to appstate.json. This record is the operator's side of a
+        // card; a member belongs here only when a person wrote it because they wanted something.
     }
 #pragma warning restore CA1056
 }

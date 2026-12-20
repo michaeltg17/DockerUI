@@ -217,13 +217,16 @@ public static class Scenarios
     /// <summary>
     /// A deployment that names its state directory: 'DataPath' points at a volume the image
     /// pre-creates, so the session key ring and the app state live there instead of next to the
-    /// application. The volume is the point - it is what survives a recreate.
+    /// application. The volume is the point - it is what survives a recreate. One demo stack is up
+    /// so the split between the two files has something to be seen in: the stack is a card the
+    /// dashboard only ever observes, and hiding it is the one thing its operator may choose.
     /// </summary>
     public static readonly Scenario StatePath = new()
     {
         Name = "state-path",
         BaseUrl = new Uri("http://localhost:5025"),
         Dashboard = "scenarios/state-path",
+        Stacks = ["scenarios/state-path/stacks/observed-stack"],
     };
 
     /// <summary>

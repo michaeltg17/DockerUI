@@ -32,8 +32,7 @@ public sealed class LegacyCardNamesScenarioTests(LegacyCardNamesEnvironment envi
         // whose entries carry their key.
         logs.Should().Contain("'DockerUI:Apps' section is written as a map keyed by card name ('web-stack')", "because the per-app section is the one an old file carries")
             .And.Contain("'DockerUI:AppSplits'", "because the split section names the stack the same way")
-            .And.Contain("'DockerUI:Order' entry 'web-stack'", "because a pinned order of names cannot be matched to a card")
-            .And.Contain("'DockerUI:KnownApps'", "because the observed-apps baseline names cards the same way");
+            .And.Contain("'DockerUI:Order' entry 'web-stack'", "because a pinned order of names cannot be matched to a card");
 
         // And the messages teach the grammar rather than only rejecting the old one.
         logs.Should().Contain("'Docker:<project>'", "because the message shows the key for a compose stack")

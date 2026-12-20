@@ -1,0 +1,242 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using AwesomeAssertions;
+using E2E.Environments;
+using E2E.Playwright;
+using Xunit;
+
+namespace E2E.Tests.StatePath;
+
+/// <summary>
+/// End-to-end coverage for the line between the two files the dashboard writes: the settings file
+/// holds what its operator chose, the state file in the state directory holds what the dashboard
+/// observed. Those are different records with different owners, and the point of keeping them apart
+/// is what each of these tests shows - an intention never reaches the state file, an observation
+/// never reaches the settings file, and losing the state (an emptied directory, a volume that went
+/// away) costs the badges and the snapshots and not the choices: a card its operator hid stays hidden.
+/// </summary>
+[Trait("Scenario", "state-path")]
+[Collection(nameof(E2eCollectionFixture))]
+public sealed class AppStateSplitScenarioTests(StatePathEnvironment environment) : IClassFixture<StatePathEnvironment>
+{
+    /// <summary>The card the scenario's own demo stack makes: a card the dashboard only ever sees.</summary>
+    const string ObservedCard = "Docker:observed-stack";
+
+    const string ProbeShortcut = "State Path Probe";
+    const string ProbeShortcutCard = "Shortcut:State Path Probe";
+    const string ProbeUrl = "https://example.com/state-path-probe";
+
+    /// <summary>The scenario's settings file, on the host: the file is bind-mounted, so this is the same bytes.</summary>
+    string ScenarioSettingsPath => Path.Combine(environment.DashboardDirectory, "appsettings.json");
+
+    [Fact]
+    public async Task A_choice_the_operator_made_is_written_to_the_settings_file_and_never_to_the_state_file()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new HttpClient { BaseAddress = environment.BaseUrl };
+
+        using (var body = new StringContent($$"""{"name":"{{ProbeShortcut}}","url":"{{ProbeUrl}}"}""", Encoding.UTF8, "application/json"))
+        using (var created = await client.PostAsync(new Uri("api/shortcuts", UriKind.Relative), body, cancellationToken))
+        {
+            created.StatusCode.Should().Be(HttpStatusCode.OK, "because the shortcut is the operator's own setting");
+        }
+
+        try
+        {
+            // The app list is what makes the dashboard observe, so reading it first also proves the
+            // state file exists - and the shortcut is served as a card, which is the half that works.
+            (await CardKeysAsync(client, "api/apps", cancellationToken)).Should().Contain(ProbeShortcutCard);
+
+            var settings = await WaitUntilAsync(
+                () => ReadScenarioSettingsAsync(cancellationToken),
+                text => text.Contains(ProbeShortcut, StringComparison.Ordinal),
+                "until the settings file holds the shortcut",
+                cancellationToken);
+
+            settings.Should().Contain(ProbeUrl, "because a shortcut is intent, and intent belongs in the file under version control");
+
+            var state = await environment.ReadAppStateAsync(cancellationToken);
+
+            state.Should().NotBeNull("because the dashboard has observed its apps by now");
+
+            // The other file knows nothing about it: a shortcut is not something that was detected,
+            // and its url and name are not an observation.
+            state.Should().NotContain(ProbeShortcut)
+                .And.NotContain(ProbeUrl, "because the state file records what the dashboard saw, and it saw nothing here");
+
+            var knownApps = KnownAppsOf(state!);
+            knownApps.Should().NotContain(ProbeShortcutCard, "because a card the operator added is never part of the observed baseline")
+                .And.NotContain(key => key.StartsWith("Shortcut:", StringComparison.Ordinal),
+                    "because no shortcut card is ever observed");
+        }
+        finally
+        {
+            using var deleted = await client.DeleteAsync(
+                new Uri($"api/shortcuts?name={Uri.EscapeDataString(ProbeShortcut)}", UriKind.Relative), cancellationToken);
+            deleted.StatusCode.Should().Be(HttpStatusCode.NoContent, "because the fixture is left as it was found");
+        }
+    }
+
+    [Fact]
+    public async Task A_card_the_dashboard_detected_is_recorded_in_the_state_file_and_not_in_the_settings_file()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new HttpClient { BaseAddress = environment.BaseUrl };
+
+        // The stack is part of the scenario, so the only thing that can put its key anywhere is the
+        // dashboard's own observation of it.
+        (await CardKeysAsync(client, "api/apps", cancellationToken)).Should().Contain(ObservedCard);
+
+        var state = await WaitUntilAsync(
+            () => environment.ReadAppStateAsync(cancellationToken),
+            text => text is not null && text.Contains($"\"{ObservedCard}\"", StringComparison.Ordinal),
+            "until the state file records the card",
+            cancellationToken);
+
+        KnownAppsOf(state!).Should().Contain(ObservedCard,
+            "because the baseline is what separates a card that was already there from one that appeared later");
+
+        // Nothing the operator chose is involved in a card merely existing, so the settings file stays
+        // out of it: no entry for the card, no name, no url, no badge.
+        var settings = await ReadScenarioSettingsAsync(cancellationToken);
+
+        settings.Should().NotContain(ObservedCard,
+                "because a detected card needs no settings entry, and a 'new' badge is an observation, not a preference");
+    }
+
+    [Fact]
+    public async Task Losing_the_state_file_keeps_every_choice_and_loses_only_the_observation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new HttpClient { BaseAddress = environment.BaseUrl };
+
+        using (var body = new StringContent("""{"hidden":true}""", Encoding.UTF8, "application/json"))
+        using (var hidden = await client.PutAsync(
+                new Uri($"api/apps/visibility?app={Uri.EscapeDataString(ObservedCard)}", UriKind.Relative), body, cancellationToken))
+        {
+            hidden.StatusCode.Should().Be(HttpStatusCode.NoContent, "because hiding a card is one of the operator's settings");
+        }
+
+        try
+        {
+            // The hidden card is served where hidden cards are served, and its entry is in the
+            // settings file - that is the record the hide wrote.
+            await WaitUntilAsync(
+                () => CardKeysAsync(client, "api/apps/hidden", cancellationToken),
+                keys => keys.Contains(ObservedCard),
+                "until the card is listed among the hidden apps",
+                cancellationToken);
+
+            (await ReadScenarioSettingsAsync(cancellationToken))
+                .Should().Contain(ObservedCard, "because the hidden flag is a setting, so it lives in the settings file");
+
+            // Now lose what the dashboard observed - an emptied state directory, a volume that went
+            // away, a state file a person deleted.
+            await environment.DeleteAppStateAsync(cancellationToken);
+
+            // The dashboard keeps answering, and the choice still stands: the card is not back in the
+            // visible list, and it is still hidden.
+            var visible = await CardKeysAsync(client, "api/apps", cancellationToken);
+
+            visible.Should().NotContain(ObservedCard,
+                "because hiding a card is not part of the observation, so losing the state cannot undo it");
+
+            (await CardKeysAsync(client, "api/apps/hidden", cancellationToken))
+                .Should().Contain(ObservedCard, "because the hidden flag survived with the settings that hold it");
+
+            // What came back is only the observation, rewritten from scratch: the baseline of the cards
+            // in front of it, and no per-card record for the hidden one.
+            var state = await WaitUntilAsync(
+                () => environment.ReadAppStateAsync(cancellationToken),
+                text => text is not null && text.Contains(ObservedCard, StringComparison.Ordinal),
+                "until the dashboard has written its state again",
+                cancellationToken);
+
+            KnownAppsOf(state!).Should().Contain(ObservedCard,
+                "because observing the cards again is exactly what a fresh baseline is");
+
+            HasNoCardEntries(state!).Should().BeTrue(
+                "because a hidden card carries no observed state, and the state file holds nothing else");
+        }
+        finally
+        {
+            using var body = new StringContent("""{"hidden":false}""", Encoding.UTF8, "application/json");
+            using var shown = await client.PutAsync(
+                new Uri($"api/apps/visibility?app={Uri.EscapeDataString(ObservedCard)}", UriKind.Relative), body, cancellationToken);
+            shown.StatusCode.Should().Be(HttpStatusCode.NoContent, "because the fixture is left as it was found");
+        }
+    }
+
+    /// <summary>The card keys the given app-list endpoint serves.</summary>
+    static async Task<List<string>> CardKeysAsync(HttpClient client, string path, CancellationToken cancellationToken)
+    {
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var cards = JsonElement.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+
+        return [.. cards.EnumerateArray().Select(card => card.GetProperty("key").GetString() ?? string.Empty)];
+    }
+
+    /// <summary>The 'KnownApps' baseline of a state file - the card keys the dashboard has seen.</summary>
+    static List<string> KnownAppsOf(string state) =>
+        TryGetMember(JsonElement.Parse(state), "KnownApps", out var knownApps)
+            ? [.. knownApps.EnumerateArray().Select(entry => entry.GetString() ?? string.Empty)]
+            : [];
+
+    /// <summary>Whether the state file records no per-card observations.</summary>
+    static bool HasNoCardEntries(string state) =>
+        !TryGetMember(JsonElement.Parse(state), "Apps", out var cards) || cards.GetArrayLength() == 0;
+
+    /// <summary>
+    /// Reads an object member ignoring case. These tests read the record the dashboard wrote for itself,
+    /// and what they depend on is which member holds the baseline - not the casing the writer happened
+    /// to choose for it.
+    /// </summary>
+    static bool TryGetMember(JsonElement element, string member, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, member, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    Task<string> ReadScenarioSettingsAsync(CancellationToken cancellationToken) =>
+        File.ReadAllTextAsync(ScenarioSettingsPath, cancellationToken);
+
+    /// <summary>
+    /// Polls <paramref name="read"/> until <paramref name="isDone"/> accepts what it returned, and
+    /// answers that value. Every one of these waits is for a file the dashboard writes on its own
+    /// schedule, so waiting is the only correct thing a test can do with it.
+    /// </summary>
+    static async Task<T> WaitUntilAsync<T>(
+        Func<Task<T>> read,
+        Func<T, bool> isDone,
+        string description,
+        CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs / 1000);
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var value = await read();
+
+            if (isDone(value))
+                return value;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"The scenario never got {description}.");
+
+            await Task.Delay(500, cancellationToken);
+        }
+    }
+}

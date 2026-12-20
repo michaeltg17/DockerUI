@@ -225,9 +225,10 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
 
         await apps.WaitForStateAsync("k8s-standalone", AppsPage.RunningState);
 
-        // The snapshot that made the recreation possible is persisted in the scenario settings.
-        var scenarioSettings = await File.ReadAllTextAsync(Paths.CombineE2e("scenarios", "kubernetes", "appsettings.json"), cancellationToken);
-        scenarioSettings.Should().Contain("k8s-standalone").And.Contain("PodSpec", "because the dashboard keeps the pod spec snapshot that recreates it");
+        // The snapshot that made the recreation possible is in the state file the dashboard writes for
+        // itself: what it observed about a card, not what its operator asked for.
+        var observedState = await environment.ReadAppStateAsync(cancellationToken);
+        observedState.Should().Contain("k8s-standalone").And.Contain("PodSpec", "because the dashboard keeps the pod spec snapshot that recreates it");
     }
 
     [Fact]

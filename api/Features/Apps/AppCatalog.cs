@@ -349,7 +349,8 @@ namespace Api.Features.Apps
 
             var displayName = !string.IsNullOrWhiteSpace(perApp?.Name) ? perApp.Name : name;
 
-            var isNew = IsNewApp(key, perApp, settings);
+            // The 'new' badge is not decided here: it comes from what the dashboard observed, not
+            // from what its operator set, and AppService stamps it from the state file.
 
             // In a multi-unit app the unit name prefixes each problem so it is clear
             // which unit is failing.
@@ -370,7 +371,6 @@ namespace Api.Features.Apps
                 services,
                 source,
                 perApp?.Color ?? IconHue(source, key),
-                IsNew: isNew,
                 Problem: problem,
                 SplitFrom: splitFrom)
             {
@@ -559,17 +559,6 @@ namespace Api.Features.Apps
                 : images
                     .Select(image => iconCatalog.TryGetIcon(image, out var icon) ? icon : null)
                     .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-
-        /// <summary>
-        /// The 'new' tag: an app outside the observed-apps baseline was detected after the
-        /// dashboard's first observation; one inside it stays tagged only while its settings
-        /// carry the flag (set on detection, cleared on the first interaction). An absent
-        /// baseline is the dashboard's first observation, which tags nothing. Shared by the
-        /// runtimes.
-        /// </summary>
-        internal static bool IsNewApp(string appKey, AppUserSettings? perApp, DockerUISettings? settings) =>
-            (perApp?.New ?? false) ||
-            (settings?.KnownApps is { } knownApps && !knownApps.Contains(appKey));
 
         /// <summary>
         /// Joins the problems of a multi-unit app, prefixing each with its unit's name so it

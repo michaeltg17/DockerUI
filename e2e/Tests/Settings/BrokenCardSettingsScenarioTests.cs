@@ -37,9 +37,7 @@ public sealed class BrokenCardSettingsScenarioTests(BrokenCardSettingsEnvironmen
         logs.Should().Contain("'DockerUI:Apps' entry 'watchyourlan' is an app name, not a card key",
                 "because a bare name is not an identity")
             .And.Contain("'DockerUI:Order' entry 'solo-stack' is an app name, not a card key",
-                "because a pinned order of names cannot be matched to a card")
-            .And.Contain("'DockerUI:KnownApps' entry 'tor' is an app name, not a card key",
-                "because the observed-apps baseline keys cards the same way");
+                "because a pinned order of names cannot be matched to a card");
 
         // Two entries for one card make that card's settings depend on the order of the file.
         logs.Should().Contain("names the card 'Docker:web-stack' more than once",

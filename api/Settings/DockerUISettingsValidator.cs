@@ -178,15 +178,6 @@ namespace Api.Settings
                 }
             }
 
-            if (settings.KnownApps is { } knownApps)
-            {
-                foreach (var appKey in knownApps)
-                {
-                    if (!AppKey.IsQualified(appKey))
-                        validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.KnownApps), appKey));
-                }
-            }
-
             // The auth rules run against the defaults as well as against a written section: a missing
             // 'Auth' section is the closed default, and saying so is the point of fail-closed.
             validationErrors.AddRange(ValidateAuth(settings.Auth ?? new AuthSettings()));
@@ -201,19 +192,6 @@ namespace Api.Settings
 
                 if (auth.LoginRateLimitWindowMinutes < 1)
                     validationErrors.Add($"The '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.LoginRateLimitWindowMinutes)}' setting must be at least 1");
-            }
-
-            // The inline credential this build removed. Binding no longer sees it, so the only way to
-            // tell an operator their deployment still carries it is to look at the configuration.
-            // A literal is deliberate here: the point is to name a key nothing in the code binds any more.
-            if (!string.IsNullOrWhiteSpace(configuration[RemovedAdminPasswordHashKey]))
-            {
-                validationErrors.Add(
-                    $"The '{RemovedAdminPasswordHashKey}' setting is no longer read: the credential is a file the deployment " +
-                    $"supplies, so that it stays out of git and out of the settings file the app may never write. Put the " +
-                    $"Argon2id hash in '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.AdminPasswordHashFile)}' or the " +
-                    $"password in '{nameof(DockerUISettings.Auth)}:{nameof(AuthSettings.PasswordFile)}' (generate a hash with " +
-                    $"'--hash-password'), and delete the old key.");
             }
 
             return validationErrors.Count > 0 ? ValidateOptionsResult.Fail(validationErrors) : ValidateOptionsResult.Success;
@@ -352,11 +330,5 @@ namespace Api.Settings
         /// </summary>
         static string AuthSetting(string setting) =>
             string.Join(':', nameof(DockerUISettings.Auth), setting);
-
-        /// <summary>
-        /// The 'AdminPasswordHash' key this build stopped reading when the credential became a
-        /// deployment-supplied file. Named as a literal so an old deployment gets told, not ignored.
-        /// </summary>
-        const string RemovedAdminPasswordHashKey = DockerUISettings.Section + ":Auth:AdminPasswordHash";
     }
 }

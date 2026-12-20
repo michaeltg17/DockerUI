@@ -33,7 +33,10 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("alpha");
 
-        (await apps.Card("DockerUI").CountAsync()).Should().Be(0, "because 'DockerUI' is hidden in the settings");
+        // The card key here is the compose project name as the daemon reports it, which is the
+        // scenario's directory name lower-cased: a settings entry that does not spell the key the
+        // runtime uses hides nothing, and the assertion below would pass for the wrong reason.
+        (await apps.Card("dockerui").CountAsync()).Should().Be(0, "because 'Docker:dockerui' is hidden in the settings");
         (await apps.Card("settings").CountAsync()).Should().Be(0, "because the dashboard's own stack is hidden by default");
     }
 

@@ -94,6 +94,14 @@ through its socket.
   place in the order - is the same `DockerUI:Apps[key]` + `DockerUI:Order` setting whether the
   card came from a container, a shortcut or a scan (`AppService.TryResolveCardAsync`,
   `SettingsStore.SaveAppHidden`).
+- A settings verb patches, it does not overwrite. `SetAppSettingsEndpoint` reads its body as a JSON
+  merge patch (RFC 7386) and `SettingsStore.SaveAppSettings` takes each member as a `SettingsMember`:
+  a member the request leaves out is untouched, a string writes one, `null` removes one — which is how
+  a field goes back to what the runtime resolves. A card's `Icon` is tri-state and its three answers
+  are three settings: a path, `""` (the operator's own "no icon", which suppresses the inference
+  below) and no member at all (no decision). `AppDto` keeps that apart too — `IconOverride`/`UrlOverride`
+  are what the operator set, `Icon`/`Url` what the card shows — and a dialog prefills from the
+  overrides: a form prefilled from resolved values turns an ordinary save into an override nobody chose.
 - Icon hues are derived, never stored: `AppCatalog.IconHue(source, key)` is the only
   place a card's default hue is resolved (a hash of the source and the card key), and
   the `Color` member of the card's `DockerUI:Apps` entry — a value only the *user*

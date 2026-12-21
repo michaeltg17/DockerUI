@@ -92,3 +92,75 @@ export interface Shortcut {
   icon: string | null;
   url: string;
 }
+
+/** Where the dashboard's one LAN scan stands. A second scan is refused while one runs. */
+export type LanScanStage =
+  'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
+
+/** Which pass of a scan is running: who is home, then the ports of the machines that answered. */
+export type LanScanPhase = 'liveness' | 'ports';
+
+/** Whether an endpoint answers HTTP. A port that answers nothing speakable HTTP is machine plumbing. */
+export type LanEndpointKind = 'web' | 'other';
+
+/**
+ * Why a scan does not need to add an address it reached, spelled as the API spells it (an enum member,
+ * camelCase). Codes, never sentences: the wording is the dialog's. The last one is the reason a hidden
+ * card exists — an endpoint a person hid on purpose is not offered again.
+ */
+export type LanCoverageReason =
+  'coveredByRuntime' | 'existingShortcut' | 'existingCard';
+
+export interface LanScanOptions {
+  subnet: string;
+  portFrom: number;
+  portTo: number;
+}
+
+/**
+ * How far a running scan has come. The counts are what the scan did, not an estimate, so the last
+ * report of a cancelled scan says where the search stopped.
+ */
+export interface LanScanProgress {
+  phase: LanScanPhase;
+  hostsTotal: number;
+  hostsSkipped: number;
+  hostsAlive: number;
+  hostsChecked: number;
+  probesCompleted: number;
+  probesTotal: number;
+  endpointsFound: number;
+}
+
+/**
+ * One endpoint a scan reached: the row of the scanner's list, and the card it becomes when the operator
+ * selects it. A row is one endpoint (`host:port`), never one machine.
+ */
+export interface LanScanRow {
+  /** The key of the card this endpoint would become, and of the card it already is. */
+  key: string;
+  host: string;
+  port: number;
+  url: string;
+  /** What the endpoint's address calls it — the only name an endpoint always has. */
+  name: string;
+  /** What the endpoint's own page called itself, when it had one. */
+  title: string | null;
+  icon: string | null;
+  kind: LanEndpointKind;
+  /** Why this address is already on the dashboard, or null when no card shows it yet. */
+  coverage: LanCoverageReason | null;
+  /** The card that already opens this address, by its key. */
+  coveredBy: string | null;
+}
+
+/** Everything the dashboard's one LAN scan knows. A push over the hub and `GET /api/lan/scan` are this. */
+export interface LanScanSnapshot {
+  stage: LanScanStage;
+  /** What the scan was asked for, so the dialog can name the range its numbers describe. */
+  options: LanScanOptions | null;
+  progress: LanScanProgress | null;
+  rows: LanScanRow[];
+  /** Why a scan stopped on its own terms; the dialog words it. */
+  error: string | null;
+}

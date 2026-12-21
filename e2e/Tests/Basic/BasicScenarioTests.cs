@@ -511,7 +511,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var menu = await apps.OpenDashboardMenuAsync();
 
         string[] expectedItems =
-            ["Add shortcut", "Scan LAN", "View logs", "Rename", "Theme", "Restart"];
+            ["Add shortcut", "LAN Scanner", "View logs", "Rename", "Theme", "Restart"];
 
         foreach (var label in expectedItems)
         {
@@ -531,33 +531,38 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     }
 
     [Fact]
-    public async Task Lan_scan_without_a_saved_subnet_scans_the_default_and_saves_it()
+    public async Task The_LAN_Scanner_starts_empty_and_a_scan_writes_no_subnet_down()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        // The scenario sets no 'DockerUI:Lan:Subnet', so the scan dialog's field is left
-        // empty (or pre-filled with a previous run's scan, which saved the same value):
-        // the scan runs over the default subnet.
-        await apps.ScanLanAsync();
+        // This scenario sets no 'DockerUI:Lan:Subnet', so the dialog opens with an empty field: a scan is
+        // asked for, not configured, and nobody's idea of a home network is quietly assumed.
+        await apps.OpenLanScannerAsync();
+        (await apps.LanScanDialog.GetByLabel("Subnet").InputValueAsync())
+            .Should().BeEmpty("because nothing is saved to prefill, and no hidden default belongs in a field a person reads");
 
-        await apps.ScanCompleteNotification
+        // The empty field is the api's default subnet - one default, stated in both places it is read. The
+        // scan is stopped where it stands: what is checked here is what a scan changes, which is nothing.
+        await apps.StartScanInDialogAsync(string.Empty);
+        await apps.LanScanStatus.GetByText("Looking for hosts")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        // The effective subnet is saved, so the next scan (and the dialog's prefill) uses it.
         using var client = new HttpClient();
-        var settingsJson = await client.GetStringAsync(
-            new Uri(environment.BaseUrl, "api/settings"),
-            TestContext.Current.CancellationToken);
+        using var snapshot = JsonDocument.Parse(await client.GetStringAsync(
+            new Uri(environment.BaseUrl, "api/lan/scan"),
+            TestContext.Current.CancellationToken));
+        snapshot.RootElement.GetProperty("options").GetProperty("subnet").GetString()
+            .Should().Be("192.168.1.0/24", "because an empty field means the default subnet the dialog names");
 
-        using var document = JsonDocument.Parse(settingsJson);
-        document.RootElement
-            .GetProperty("lan")
-            .GetProperty("subnet")
-            .GetString()
-            .Should().Be("192.168.1.0/24", "because the scanned subnet is saved for the next scan");
+        await apps.CancelScanInDialogAsync();
+        await apps.LanScanStatus.GetByText("Scan stopped")
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        (await environment.ReadSettingsAsync(TestContext.Current.CancellationToken))
+            .Should().NotContain("Subnet", "because the network a scan looked at belongs to the run, not to the settings");
     }
 
     [Fact]

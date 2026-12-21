@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Logo } from '@/components/ui/logo';
-import { useNotifications } from '@/components/ui/notifications';
 import { SearchBar } from '@/components/ui/search-bar';
 import { Spinner } from '@/components/ui/spinner';
 import { AuthStatusDialog } from '@/features/auth';
@@ -18,7 +17,6 @@ import { ShortcutDialog } from './components/shortcut-dialog';
 import { filterApps } from './filter-apps';
 import { useApps, useMarkAppSeen, useSetAppOrder } from './hooks/use-apps';
 import { useAppsHub } from './hooks/use-apps-hub';
-import { useScanLan } from './hooks/use-lan';
 import { useSettings } from './hooks/use-settings';
 
 export const AppsPage = () => {
@@ -41,37 +39,6 @@ export const AppsPage = () => {
   useEffect(() => {
     if (settings?.name) document.title = settings.name;
   }, [settings?.name]);
-
-  const scanLan = useScanLan();
-
-  const runScanLan = (subnet: string) => {
-    // A LAN scan can take a while, so show a persistent notification with a
-    // spinner while it runs and update it in place once the result arrives.
-    const pendingId = useNotifications.getState().addNotification({
-      type: 'info',
-      title: 'Scanning LAN…',
-      message: 'Looking for services on your network.',
-      pending: true,
-    });
-
-    void scanLan
-      .mutateAsync(subnet)
-      .then((result) => {
-        useNotifications.getState().updateNotification(pendingId, {
-          type: 'success',
-          title: 'LAN scan complete',
-          message: `Found ${result.found} service${
-            result.found === 1 ? '' : 's'
-          } and added ${result.added} new.`,
-          pending: false,
-        });
-      })
-      .catch(() => {
-        // The api-client interceptor already surfaces the error as a toast;
-        // clear the in-progress notification so its spinner doesn't linger.
-        useNotifications.getState().dismissNotification(pendingId);
-      });
-  };
 
   const apps = useMemo(() => filterApps(data ?? [], query), [data, query]);
   const hasQuery = query.trim().length > 0;
@@ -129,11 +96,7 @@ export const AppsPage = () => {
         onClose={() => setHiddenAppsOpen(false)}
       />
 
-      <LanScanDialog
-        open={lanScanOpen}
-        onScan={runScanLan}
-        onClose={() => setLanScanOpen(false)}
-      />
+      <LanScanDialog open={lanScanOpen} onClose={() => setLanScanOpen(false)} />
 
       <AuthStatusDialog
         open={authStatusOpen}
@@ -146,8 +109,7 @@ export const AppsPage = () => {
         // remaining viewport height so the panel inside can scroll on its own.
         className="min-h-0 flex-1"
         onAddShortcut={() => setShortcutOpen(true)}
-        onScanLan={() => setLanScanOpen(true)}
-        isScanningLan={scanLan.isPending}
+        onOpenLanScanner={() => setLanScanOpen(true)}
         onViewLogs={() => setLogsOpen(true)}
         onRename={() => setRenameOpen(true)}
         onViewHiddenApps={() => setHiddenAppsOpen(true)}

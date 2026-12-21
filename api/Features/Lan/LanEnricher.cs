@@ -1,12 +1,23 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Api.Features.Lan
 {
-    /// <summary>The enrichment fetched for a service: its best page name and a favicon as a data URI.</summary>
-    internal sealed record Enrichment(string? IconDataUri, string? Title);
+    /// <summary>
+    /// What was learned about a service by opening it: its best page name, a favicon as a data URI, and
+    /// whether the endpoint answered HTTP at all.
+    /// </summary>
+    /// <remarks>
+    /// Whether the endpoint spoke HTTP is the only thing that separates a service a dashboard opens from
+    /// a socket that answers on a port - a share, a shell, a database - and the scanner's list puts
+    /// those in a section of their own. It is decided by this: an answer with any status code, or a
+    /// certificate this process does not trust, is an HTTP answer; nothing answering, or not answering as
+    /// HTTP, is not.
+    /// </remarks>
+    internal sealed record Enrichment(string? IconDataUri, string? Title, bool AnsweredHttp = false);
 
     /// <summary>
     /// Best-effort enrichment of a discovered service: fetches the page to read its name
@@ -67,9 +78,17 @@ namespace Api.Features.Lan
                 var title = ExtractTitle(html);
                 var icon = await ResolveIconAsync(html, url, cancellationToken);
 
-                return new Enrichment(icon, title);
+                return new Enrichment(icon, title, AnsweredHttp: true);
             }
-#pragma warning disable CA1031 // Enrichment is best-effort; a down, slow, or non-HTML service must not fail the scan.
+            // A status the service answers with is an HTTP answer even when it names nothing: a 404 or
+            // a 401 page gives no title to use, but it says what speaks on that port. So does a
+            // certificate this process does not trust - the handshake happened, only its trust failed.
+            catch (HttpRequestException exception) when (
+                exception.StatusCode is not null || exception.InnerException is AuthenticationException)
+            {
+                return new Enrichment(null, null, AnsweredHttp: true);
+            }
+#pragma warning disable CA1031 // Enrichment is best-effort; a down, slow, or non-HTTP service must not fail the scan.
             catch
             {
                 return new Enrichment(null, null);

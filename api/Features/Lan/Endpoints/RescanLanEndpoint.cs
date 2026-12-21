@@ -16,7 +16,7 @@ namespace Api.Features.Lan.Endpoints
             group.MapPost("rescan", async ([FromQuery] string app, LanService lanService, CancellationToken cancellationToken) =>
             {
                 AppKeyValidator.Validate(app);
-                await lanService.RescanAsync(app, cancellationToken).ConfigureAwait(false);
+                await lanService.RescanCardAsync(app, cancellationToken).ConfigureAwait(false);
                 return Results.Ok();
             });
         }

@@ -58,7 +58,7 @@ internal static class EndpointsMapper
         LoginEndpoint.Map(auth);
 
         var lan = app.MapGroup(LanPath);
-        ScanLanEndpoint.Map(lan);
+        LanScanEndpoint.Map(lan);
         RescanLanEndpoint.Map(lan);
 
         var self = app.MapGroup(SelfPath);

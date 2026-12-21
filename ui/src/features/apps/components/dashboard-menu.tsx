@@ -39,8 +39,7 @@ const versionLabel = (version: string) => `Version ${version}`;
 
 type DashboardMenuProps = {
   onAddShortcut: () => void;
-  onScanLan: () => void;
-  isScanningLan: boolean;
+  onOpenLanScanner: () => void;
   onViewLogs: () => void;
   onRename: () => void;
   onViewHiddenApps: () => void;
@@ -53,8 +52,7 @@ type DashboardMenuProps = {
 
 export const DashboardMenu = ({
   onAddShortcut,
-  onScanLan,
-  isScanningLan,
+  onOpenLanScanner,
   onViewLogs,
   onRename,
   onViewHiddenApps,
@@ -145,10 +143,9 @@ export const DashboardMenu = ({
     },
     {
       id: 'scan-lan',
-      label: 'Scan LAN',
+      label: 'LAN Scanner',
       icon: <Radar className="size-4" aria-hidden="true" />,
-      isLoading: isScanningLan,
-      onSelect: onScanLan,
+      onSelect: onOpenLanScanner,
     },
     {
       id: 'view-logs',

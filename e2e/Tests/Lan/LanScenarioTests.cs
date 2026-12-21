@@ -9,24 +9,30 @@ using Xunit;
 namespace E2E.Tests.Lan;
 
 /// <summary>
-/// End-to-end tests for on-demand LAN discovery: the subnet scan finds the demo services,
-/// records what each endpoint showed (its url, page title, favicon) in the dashboard's own state
-/// file, and shows a card per open endpoint, named by that address and enriched with the page
-/// name - the title, or for a titleless page the best semantic fallback.
+/// End-to-end tests for the LAN Scanner: the dashboard's dialog starts a scan as a background job, lists
+/// every endpoint it reached, and the rows a person selects become cards - a record of what was seen at
+/// that endpoint in the dashboard's state file, plus the ordinary per-card settings.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Two boundaries run through every test here. What the scan <em>saw</em> goes to
-/// <c>appstate.json</c>; what the operator <em>chooses</em> about one of those cards - hiding it,
-/// renaming it - goes to the per-card settings of any other card, and nothing else does. The
-/// scenario's <c>appsettings.json</c> therefore carries only the two shortcuts a person typed, and a
-/// test that needs the discovery to start from nothing deletes the state file rather than editing
-/// the settings.
+/// Three boundaries run through every test here.
 /// </para>
 /// <para>
-/// Findings an existing card already reaches - a Docker app's published port, or a manual shortcut
-/// under its own name - are skipped, and their discovered record is dropped if an earlier scan left
-/// one; the card that can say more about the service is the one that stays.
+/// <strong>A scan adds nothing by itself.</strong> What a scan reached is a list, and the list is what the
+/// dialog offers; only a selection becomes a card. A test therefore asks for the scan's rows first and for
+/// the cards second, and the difference between the two is the thing most of these tests are about.
+/// </para>
+/// <para>
+/// <strong>What the scan <em>saw</em> goes to <c>appstate.json</c>; what the operator <em>chooses</em>
+/// about one of those cards - hiding it, naming it - goes to the per-card settings</strong>, and nothing
+/// else does. The scenario's <c>appsettings.json</c> carries only the two shortcuts a person typed and the
+/// subnet to prefill, and a test that needs the discovery to start from nothing deletes the state file
+/// rather than editing the settings.
+/// </para>
+/// <para>
+/// <strong>An endpoint another card already opens is still listed, and says so.</strong> A Docker app's
+/// published port, a shortcut a person typed, and an endpoint somebody hid on purpose each get a row that
+/// names the card which already reaches it, instead of a second card for the same address.
 /// </para>
 /// </remarks>
 [Trait("Scenario", "lan")]
@@ -35,10 +41,17 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 {
     const string Subnet = "10.140.0.0/28";
 
+    /// <summary>The one port every web demo in this scenario answers on, so a scan can be asked for it exactly.</summary>
+    const int WebPort = 80;
+
     const string ServiceIp = "10.140.0.2";
+
     const string ServiceTitle = "E2E LAN Service";
 
-    const string DedupIp = "10.140.0.4";
+    /// <summary>A web service whose port the daemon publishes, so a card already opens that endpoint.</summary>
+    const string PublishedIp = "10.140.0.4";
+
+    const int PublishedPort = 8090;
 
     const string ShortcutIp = "10.140.0.5";
 
@@ -53,9 +66,9 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     const string MetaTitle = "E2E Meta Panel";
 
     /// <summary>
-    /// A service whose page declares a charset name this runtime does not know ('charset=utf8').
-    /// Its card can only be named by the title inside those bytes, so it is the test of a page
-    /// whose Content-Type lies about how to read it.
+    /// A service whose page declares a charset name this runtime does not know ('charset=utf8'). Its card
+    /// can only be named by the title inside those bytes, so it is the test of a page whose Content-Type
+    /// lies about how to read it.
     /// </summary>
     const string BadCharsetIp = "10.140.0.8";
 
@@ -70,366 +83,447 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     const string MultiAdminTitle = "E2E Multi Admin";
 
     /// <summary>
-    /// A service on 3000 — a port in the list the program ships with, and one this scenario's
-    /// settings do not name. It exists to stay undiscovered.
+    /// A service on a port no range in these tests would name by accident, and nothing else on that host:
+    /// it is found only by a scan that was asked for a range wide enough to hold it.
     /// </summary>
-    const string UnlistedIp = "10.140.0.11";
+    const string OtherPortIp = "10.140.0.11";
 
-    const int UnlistedPort = 3000;
+    const int OtherPort = 3000;
 
-    /// <summary>
-    /// What a scan over this subnet answers: eight open endpoints, of which the two the settings
-    /// already reach (the Docker-published one and the operator's own shortcut) never become a
-    /// discovered card.
-    /// </summary>
-    const int FoundEndpoints = 8;
+    /// <summary>A listener that answers TCP and speaks no HTTP: an endpoint, never a web service.</summary>
+    const string RawIp = "10.140.0.12";
 
-    const int DiscoveredCards = 6;
+    const int RawPort = 445;
 
     [Fact]
-    public async Task Scan_lan_adds_the_discovered_service_as_a_lan_card()
+    public async Task A_scan_lists_every_endpoint_it_reached_and_adds_none_of_them()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-        await apps.ScanCompleteNotification
-            .GetByText($"Found {FoundEndpoints} services and added {DiscoveredCards} new.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var scan = await ScanToEndAsync(Subnet, WebPort, WebPort);
 
-        var app = await WaitForLanAppAsync(ServiceIp, enrichedTitle: ServiceTitle);
+        // The endpoints of this subnet on that port, each one a row - including the ones a card already
+        // opens, which are listed because the point of listing them is to say why they need no card.
+        foreach (var ip in new[] { ServiceIp, TitlelessIp, MetaIp, BadCharsetIp, MultiIp, ShortcutIp })
+            Rows(scan).Should().ContainSingle(row => row.GetProperty("key").GetString() == $"Lan:{ip}:{WebPort}",
+                $"because {ip} answers on port {WebPort}, and the list is what a scan makes of that");
 
-        app.GetProperty("key").GetString().Should().Be($"Lan:{ServiceIp}:80", "because a discovered card is keyed by the endpoint it opens");
-        app.GetProperty("source").GetString().Should().Be("lan", "because the card came from a LAN scan");
-        app.GetProperty("displayName").GetString().Should().Be(ServiceTitle, "because the card is enriched with the page title");
-        app.GetProperty("url").GetString().Should().Be($"http://{ServiceIp}", "because the service is discovered on port 80");
-        app.GetProperty("icon").ValueKind.Should().Be(JsonValueKind.Null, "because the demo service serves no favicon");
+        // And nothing became a card: the scan is a list, not an action.
+        (await DiscoveredCardKeysAsync()).Should().BeEmpty("because a finding is a row until a person selects it");
 
-        // A service the scan just found is a card the dashboard had not seen, which is exactly what the
-        // 'new' tag means - the observation is made of card keys, not of how a card came to exist.
-        app.GetProperty("isNew").GetBoolean()
-            .Should().BeTrue("because a card discovered after the baseline is tagged like any new card");
-
-        await apps.NewTag(ServiceTitle).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+        (await LanCardRecordKeysAsync()).Should().BeEmpty("because no endpoint was made a card, so nothing was claimed about one");
     }
 
     [Fact]
-    public async Task Scan_lan_records_what_it_saw_in_its_own_file_and_not_in_the_settings()
+    public async Task The_rows_a_person_selects_become_the_cards_and_the_records()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-        await WaitForLanAppAsync(ServiceIp, enrichedTitle: ServiceTitle);
+        var scan = await ScanToEndAsync(Subnet, WebPort, WebPort);
+        string[] chosen = [$"Lan:{ServiceIp}:{WebPort}", $"Lan:{MetaIp}:{WebPort}"];
 
-        // The record: the endpoint, the url that opens it, and what reaching it showed.
-        using var state = JsonDocument.Parse(await ReadAppStateAsync());
-        var record = FindMember(state.RootElement, "LanCards", $"Lan:{ServiceIp}:80");
+        (await WriteRowsAsync(chosen, hidden: false))
+            .Should().Contain("\"hidden\":false", "because the verb answers with what it wrote the cards as");
 
-        record.GetProperty("Url").GetString().Should().Be($"http://{ServiceIp}");
-        record.GetProperty("Title").GetString().Should().Be(ServiceTitle);
+        foreach (var (ip, title) in new[] { (ServiceIp, ServiceTitle), (MetaIp, MetaTitle) })
+        {
+            var card = await WaitForCardAsync($"Lan:{ip}:{WebPort}");
 
-        // The settings file stays what a person wrote: the two shortcuts they typed, and no word of
-        // what the scan saw. That is the difference between the two files.
+            card.GetProperty("source").GetString().Should().Be("lan", "because the scan found it and the operator asked for it");
+            card.GetProperty("name").GetString().Should().Be(ip, "because the endpoint is what an address-named card is named by");
+            card.GetProperty("displayName").GetString().Should().Be(title, "because the page named itself, and that is what the card shows");
+
+            using var state = JsonDocument.Parse(await ReadAppStateAsync());
+            FindMember(state.RootElement, "LanCards", $"Lan:{ip}:{WebPort}")
+                .GetProperty("Title").GetString().Should().Be(title, "because what was seen at the endpoint is what the state file keeps");
+        }
+
+        // The rows it wrote cards for leave the list: the choice about them has been made, and a list that
+        // went on offering them would read as a scan that had not finished.
+        var after = JsonElement.Parse(await GetJsonAsync("api/lan/scan"));
+        Rows(after).Should().NotContain(row => row.GetProperty("key").GetString() == $"Lan:{ServiceIp}:{WebPort}",
+            "because that endpoint is a card now, not something to decide about");
+    }
+
+    [Fact]
+    public async Task A_second_scan_reports_the_card_that_was_added_instead_of_offering_it_again()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await ScanToEndAsync(Subnet, WebPort, WebPort);
+        await WriteRowsAsync([$"Lan:{ServiceIp}:{WebPort}"], hidden: false);
+        await WaitForCardAsync($"Lan:{ServiceIp}:{WebPort}");
+
+        var second = await ScanToEndAsync(Subnet, WebPort, WebPort);
+
+        var row = Rows(second).Single(item => item.GetProperty("key").GetString() == $"Lan:{ServiceIp}:{WebPort}");
+        row.GetProperty("coverage").GetString().Should().Be("existingCard", "because the address is already a card on the dashboard");
+        row.GetProperty("coveredBy").GetString().Should().Be($"Lan:{ServiceIp}:{WebPort}", "and the row names the card that opens it");
+
+        // Adding everything the second scan still offers changes nothing about that card, and adds nothing
+        // for the endpoints that already have one: the list says so rather than doubling the cards.
+        await WriteRowsAsync(UncoveredKeys(second), hidden: false);
+
+        using var visible = JsonDocument.Parse(await GetAppsJsonAsync());
+        visible.RootElement.EnumerateArray()
+            .Count(app => app.GetProperty("key").GetString() == $"Lan:{ServiceIp}:{WebPort}")
+            .Should().Be(1, "because a scan does not add a second card for an endpoint that already has one");
+    }
+
+    [Fact]
+    public async Task An_endpoint_a_running_app_opens_is_listed_with_the_reason_it_needs_no_card()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await ScanToEndAsync(Subnet, PublishedPort, PublishedPort);
+
+        var row = Rows(scan).Single(item => item.GetProperty("key").GetString() == $"Lan:{PublishedIp}:{PublishedPort}");
+        row.GetProperty("coverage").GetString().Should().Be("coveredByRuntime",
+            "because the daemon publishes that port, which is a card a person can already open");
+        row.GetProperty("title").GetString().Should().Be("E2E LAN Dedup",
+            "because the scan still read the page: the row is a finding that is explained, not one that was skipped blind");
+
+        await WriteRowsAsync(UncoveredKeys(scan), hidden: false);
+
+        (await GetAppsJsonAsync()).Should().NotContain($"Lan:{PublishedIp}:{PublishedPort}",
+            "because adding everything the list offered still means adding what the list offered as new");
+    }
+
+    [Fact]
+    public async Task An_endpoint_a_shortcut_opens_names_that_shortcut_as_the_reason()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await ScanToEndAsync(Subnet, WebPort, WebPort);
+
+        var row = Rows(scan).Single(item => item.GetProperty("key").GetString() == $"Lan:{ShortcutIp}:{WebPort}");
+        row.GetProperty("coverage").GetString().Should().Be("existingShortcut",
+            "because a shortcut the operator typed already opens that address");
+        row.GetProperty("coveredBy").GetString().Should().Be($"Shortcut:{ShortcutName}",
+            "and the row points at the card that does it, by key - not at a name that could be anyone's");
+
+        // The shortcut is a hand-written fixture: a scan adds no twin for it and records no choice about it.
         using var settings = await environment.ReadSettingsDocumentAsync(TestContext.Current.CancellationToken);
-        var shortcutNames = settings.RootElement
-            .GetProperty("DockerUI")
-            .GetProperty("Shortcuts")
-            .EnumerateArray()
-            .Select(shortcut => shortcut.GetProperty("Name").GetString())
-            .ToList();
-
-        shortcutNames.Should().NotContain(ServiceIp, "because a discovered service is not a shortcut anyone added");
-        FindDescendantName(settings.RootElement, "LanCards").Should().BeEmpty("because the state file is the only one that records a scan");
-
-        var settingsText = settings.RootElement.GetRawText();
-        settingsText.Should().NotContain(ServiceTitle, "because a page title is something the dashboard saw, not something the operator chose");
+        Records(settings.RootElement, "Shortcuts")
+            .Should().Contain(entry => entry.GetProperty("Name").GetString() == ShortcutName,
+                "because the operator's own link is still the one they typed");
+        Records(settings.RootElement, "Apps")
+            .Should().NotContain(entry => entry.GetProperty(ScenarioSettingsJson.KeyMember).GetString() == $"Shortcut:{ShortcutName}",
+                "because the scan has no choice to record about a card that was already there");
     }
 
     [Fact]
-    public async Task Scan_lan_skips_services_already_exposed_by_a_docker_app()
+    public async Task A_person_can_make_a_card_anyway_for_an_endpoint_another_card_opens()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-        // The scan finds all eight endpoints but adds a card for six: the demo, the titleless one,
-        // the meta one, the one with the unusable charset and both services on the multi-port host.
-        // The published one is already reachable as a Docker app, and the nas is the operator's own
-        // shortcut.
-        await apps.ScanCompleteNotification
-            .GetByText($"Found {FoundEndpoints} services and added {DiscoveredCards} new.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var scan = await ScanToEndAsync(Subnet, PublishedPort, PublishedPort);
+        Rows(scan).Single(row => row.GetProperty("key").GetString() == $"Lan:{PublishedIp}:{PublishedPort}")
+            .GetProperty("coverage").GetString().Should().Be("coveredByRuntime");
 
-        using var document = JsonDocument.Parse(await GetAppsJsonAsync());
-        document.RootElement.EnumerateArray()
-            .Should().NotContain(app => app.GetProperty("name").GetString() == DedupIp,
-                "because the scan must not add a card for what a Docker app already exposes");
+        // The reason is the scan's; the decision is the operator's. Naming the same address twice - a
+        // stack's card and an address-named one - is a thing a dashboard supports.
+        await WriteRowsAsync([$"Lan:{PublishedIp}:{PublishedPort}"], hidden: false);
+
+        var card = await WaitForCardAsync($"Lan:{PublishedIp}:{PublishedPort}");
+        card.GetProperty("url").GetString().Should().Be($"http://{PublishedIp}:{PublishedPort}",
+            "because the card opens the endpoint the scan reached");
+
+        // The reason was the scan's; the card is the operator's. A row that was insisted on is not
+        // offered again, and the scan keeps telling the truth about why it was covered.
+        Rows(await WaitForScanToSettleAsync())
+            .Should().NotContain(row => row.GetProperty("key").GetString() == $"Lan:{PublishedIp}:{PublishedPort}",
+                "because a row a card was made for leaves the list");
     }
 
     [Fact]
-    public async Task Scan_lan_skips_hosts_the_user_already_shortcutted_by_name()
+    public async Task Two_cards_for_one_address_is_a_state_the_dashboard_supports()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-        await apps.WaitForAppAsync(ShortcutName);
+        var scan = await ScanToEndAsync(Subnet, WebPort, WebPort);
+        Rows(scan).Single(row => row.GetProperty("key").GetString() == $"Lan:{ShortcutIp}:{WebPort}")
+            .GetProperty("coverage").GetString().Should().Be("existingShortcut");
 
-        // The service answers on 10.140.0.5:80, so the scan finds it, but the user's own
-        // shortcut already opens that address: no second, ip-named card for the same host.
-        using var document = JsonDocument.Parse(await GetAppsJsonAsync());
-        var cards = document.RootElement.EnumerateArray().ToList();
+        // Naming the same address twice - the shortcut the operator typed, and an address-named card
+        // beside it because they asked for that one too - is a thing the dashboard supports: cards are
+        // keyed by what they are, and two cards sharing a title is a supported state.
+        await WriteRowsAsync([$"Lan:{ShortcutIp}:{WebPort}"], hidden: false);
+        await WaitForCardAsync($"Lan:{ShortcutIp}:{WebPort}");
 
-        cards.Should().NotContain(app => app.GetProperty("name").GetString() == ShortcutIp,
-            "because the address is already a shortcut, whatever the shortcut is called");
-        cards.Should().ContainSingle(app => app.GetProperty("name").GetString() == ShortcutName)
-            .Which.GetProperty("source").GetString().Should().Be("shortcut", "because the user-made shortcut stays as it is");
+        using var visible = JsonDocument.Parse(await GetAppsJsonAsync());
+        visible.RootElement.EnumerateArray()
+            .Should().Contain(
+                app => app.GetProperty("key").GetString() == $"Shortcut:{ShortcutName}",
+                "because the shortcut the operator made is untouched by a second card for its address");
     }
 
     [Fact]
-    public async Task A_shortcut_over_a_discovered_endpoint_takes_the_card_and_gives_it_back()
+    public async Task Hiding_a_listed_endpoint_writes_the_card_setting_and_offers_it_no_more()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-        await WaitForLanAppAsync(ServiceIp, enrichedTitle: ServiceTitle);
+        var scan = await ScanToEndAsync(Subnet, WebPort, WebPort);
+        var hiddenRow = Rows(scan).Single(row => row.GetProperty("key").GetString() == $"Lan:{TitlelessIp}:{WebPort}");
+        hiddenRow.GetProperty("title").GetString().Should().Be(TitlelessTitle, "because the scan read that page before anyone decided about it");
 
-        try
+        await WriteRowsAsync([$"Lan:{TitlelessIp}:{WebPort}"], hidden: true);
+
+        // Hidden is the operator's choice, so it is in the settings like any other card's; the record of
+        // what was seen is the state file's, and the two are written by the same act.
+        using var settings = await environment.ReadSettingsDocumentAsync(TestContext.Current.CancellationToken);
+        FindMember(settings.RootElement, "Apps", $"Lan:{TitlelessIp}:{WebPort}")
+            .GetProperty("Hidden").GetBoolean().Should().BeTrue("because hiding a discovered card is the same setting as hiding any other");
+
+        using (var state = JsonDocument.Parse(await ReadAppStateAsync()))
         {
-            // The operator names this service themselves. From here their shortcut is the card for
-            // that address, and the discovered record for it is dropped rather than kept as an
-            // address-named twin - which is why the scan is asked for directly: this is the rule the
-            // scan implements, and a dialog click would only test the same thing slower.
-            await CreateShortcutAsync("E2E Front Door", $"http://{ServiceIp}");
-            await ScanViaApiAsync(Subnet);
-            await apps.WaitForAppAsync("E2E Front Door");
-
-            using (var visible = JsonDocument.Parse(await GetAppsJsonAsync()))
-            {
-                visible.RootElement.EnumerateArray()
-                    .Should().NotContain(app => app.GetProperty("key").GetString() == $"Lan:{ServiceIp}:80",
-                        "because the address is already one card away, under the name the operator chose");
-            }
-
-            using (var state = JsonDocument.Parse(await ReadAppStateAsync()))
-            {
-                Records(state.RootElement, "LanCards")
-                    .Should().NotContain(record => record.GetProperty("Key").GetString() == $"Lan:{ServiceIp}:80",
-                        "because a scan drops the record of what something else now shows");
-            }
-
-            // Deleting the shortcut takes the address back: the next scan discovers it again. Only the
-            // settings are permanent - a record follows what is actually reachable.
-            await DeleteShortcutAsync("E2E Front Door");
-            await ScanViaApiAsync(Subnet);
-            await WaitForLanAppAsync(ServiceIp, enrichedTitle: ServiceTitle);
+            var record = FindMember(state.RootElement, "LanCards", $"Lan:{TitlelessIp}:{WebPort}");
+            record.GetProperty("Title").GetString().Should().Be(TitlelessTitle, "because the state file keeps what was seen, never what was chosen");
+            record.TryGetProperty("Hidden", out _).Should().BeFalse("because a choice is not an observation");
         }
-        finally
-        {
-            // A failed assertion must not leave this shortcut in the settings file: the next test's
-            // scan would honour it and skip the address, and its failure would read as a bug in the
-            // scan. The two shortcuts the scenario ships with are its own fixture and stay.
-            await DeleteShortcutAsync("E2E Front Door");
-        }
+
+        (await GetAppsJsonAsync()).Should().NotContain($"Lan:{TitlelessIp}:{WebPort}", "because a hidden card is not on the grid");
+
+        using var hidden = JsonDocument.Parse(await GetHiddenAppsJsonAsync());
+        hidden.RootElement.EnumerateArray()
+            .Should().Contain(app => app.GetProperty("key").GetString() == $"Lan:{TitlelessIp}:{WebPort}",
+                "because a hidden discovered card is listed with the other hidden cards");
+
+        // The next scan knows it is there and says so instead of offering it again.
+        var second = await ScanToEndAsync(Subnet, WebPort, WebPort);
+        Rows(second).Single(row => row.GetProperty("key").GetString() == $"Lan:{TitlelessIp}:{WebPort}")
+            .GetProperty("coverage").GetString().Should().Be("existingCard", "because an endpoint hidden on purpose is not a new finding");
     }
 
     [Fact]
-    public async Task Scan_lan_names_a_titleless_card_by_its_page_heading()
+    public async Task A_scan_probes_the_range_it_was_asked_for_and_no_other()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        // The demo page carries no <title>: the card must take the first heading — the
-        // best semantic name on that page — not the ip and not the weaker site-name meta.
-        await apps.ScanLanAsync(Subnet);
-        var app = await WaitForLanAppAsync(TitlelessIp, enrichedTitle: TitlelessTitle);
+        // One port, one endpoint: the range belongs to the run, so a scan can be pointed at a single port
+        // without anyone editing a settings file - and everything outside that range stays unseen.
+        var scan = await ScanToEndAsync(Subnet, RawPort, RawPort);
 
-        app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
-        app.GetProperty("displayName").GetString().Should().Be(TitlelessTitle, "because a titleless page is named by its heading");
-        app.GetProperty("url").GetString().Should().Be($"http://{TitlelessIp}", "because the service is discovered on port 80");
+        Rows(scan).Select(row => row.GetProperty("key").GetString()).Should().Equal($"Lan:{RawIp}:{RawPort}");
+        scan.GetProperty("progress").GetProperty("probesTotal").GetInt64()
+            .Should().Be(scan.GetProperty("progress").GetProperty("hostsChecked").GetInt32(),
+                "because one port across the addresses that answered is exactly that many probes");
+
+        (await GetJsonAsync("api/lan/scan")).Should().NotContain($"Lan:{ServiceIp}:{WebPort}",
+            "because the port every other demo answers on was not in the range this scan was given");
     }
 
     [Fact]
-    public async Task Scan_lan_names_a_titleless_card_by_its_meta_title()
+    public async Task An_endpoint_that_answers_TCP_but_speaks_no_HTTP_is_listed_as_an_endpoint()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        // This page carries an og:title meta next to its <h1>, and no <title>: the meta
-        // names the service itself while the heading names a page of it, so the meta wins
-        // over the heading - the order the enricher documents.
-        await apps.ScanLanAsync(Subnet);
-        var app = await WaitForLanAppAsync(MetaIp, enrichedTitle: MetaTitle);
+        var scan = await ScanToEndAsync(Subnet, RawPort, 446);
 
-        app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
-        app.GetProperty("displayName").GetString().Should().Be(MetaTitle, "because a meta title outranks the page heading");
+        var raw = Rows(scan).Single(row => row.GetProperty("key").GetString() == $"Lan:{RawIp}:{RawPort}");
+        raw.GetProperty("kind").GetString().Should().Be("other",
+            "because something answered that port and nothing on it could be read as a page");
+        raw.GetProperty("title").ValueKind.Should().Be(JsonValueKind.Null, "because there was no page to take a name from");
+        raw.GetProperty("name").GetString().Should().Be($"{RawIp}:{RawPort}", "and the endpoint's own address is all that is known about it");
+
+        // The web services in the same scan are the other kind, which is what puts them in a different
+        // half of the dialog's list.
+        var web = await ScanToEndAsync(Subnet, WebPort, WebPort);
+        Rows(web).Should().NotBeEmpty();
+        foreach (var row in Rows(web))
+            row.GetProperty("kind").GetString().Should().Be("web", "because a page answered, whatever it said");
     }
 
     [Fact]
-    public async Task Scan_lan_names_a_card_whose_page_declares_a_charset_it_cannot_read()
+    public async Task A_scan_over_a_whole_range_finds_the_service_no_port_was_named_for()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        // This page answers with 'Content-Type: text/html; charset=utf8' - a charset name the
-        // runtime does not know, though browsers accept it. Reading the page as a string fails on
-        // that one header, and a scan that stops there leaves an ip-named card with no icon: the
-        // title is in the bytes the header only claims to describe, so the card takes it.
-        await apps.ScanLanAsync(Subnet);
-        var app = await WaitForLanAppAsync(BadCharsetIp, enrichedTitle: BadCharsetTitle);
+        // No range at all: every port. This is the case the two passes exist to make affordable, and it is
+        // what finds an endpoint nobody thought to write down - the service on 3000, and the second
+        // service on the host next to it.
+        var scan = await ScanToEndAsync("10.140.0.10/31");
 
-        app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
-        app.GetProperty("displayName").GetString().Should().Be(BadCharsetTitle, "because an unusable charset name does not make the page unreadable");
-        app.GetProperty("url").GetString().Should().Be($"http://{BadCharsetIp}", "because the service is discovered on port 80");
+        Rows(scan).Should().Contain(row => row.GetProperty("key").GetString() == $"Lan:{OtherPortIp}:{OtherPort}",
+            "because a scan with no range sweeps every port of the machines that answered");
+        Rows(scan).Should().Contain(row => row.GetProperty("key").GetString() == $"Lan:{MultiIp}:{WebPort}");
+        Rows(scan).Should().Contain(row => row.GetProperty("key").GetString() == $"Lan:{MultiIp}:{MultiPort}");
 
-        // The same title in the record of that endpoint: what the scan saw there is what it writes,
-        // not what its reader gave up on.
+        await WriteRowsAsync(UncoveredKeys(scan), hidden: false);
+        var other = await WaitForCardAsync($"Lan:{OtherPortIp}:{OtherPort}");
+        other.GetProperty("url").GetString().Should().Be($"http://{OtherPortIp}:{OtherPort}",
+            "because the card opens the endpoint at the port it was found on");
+    }
+
+    [Fact]
+    public async Task A_second_scan_while_one_runs_is_refused_and_a_scan_can_be_stopped_where_it_stands()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        // A range wide enough to still be working a moment later: two scans on one network ask the same
+        // machines the same questions twice, so the second answer is refused rather than started.
+        var wide = await PostJsonAsync("api/lan/scan", JsonSerializer.Serialize(new { subnet = Subnet }));
+        wide.Should().Contain("\"stage\":\"running\"", "because a wide scan is a job, not a request that finishes");
+
+        // Waited for the second pass, so the rest of the test is about stopping a scan that has already
+        // reached things - which is the only kind of stop worth testing.
+        await WaitForScanPhaseAsync("ports");
+
+        using var client = new HttpClient();
+        using var second = new StringContent(JsonSerializer.Serialize(new { subnet = Subnet }), System.Text.Encoding.UTF8, "application/json");
+        var conflict = await client.PostAsync(new Uri(environment.BaseUrl, "api/lan/scan"), second, TestContext.Current.CancellationToken);
+        conflict.StatusCode.Should().Be(HttpStatusCode.Conflict, "because one dashboard runs one scan at a time");
+
+        var cancelled = JsonElement.Parse(await PostJsonAsync("api/lan/scan/cancel", "{}"));
+        cancelled.GetProperty("stage").GetString().Should().Be("cancelled", "because the person stopped it");
+
+        var stopped = await WaitForScanToSettleAsync();
+        var progress = stopped.GetProperty("progress");
+        progress.GetProperty("probesCompleted").GetInt64().Should().BeLessThan(progress.GetProperty("probesTotal").GetInt64(),
+            "because the counts say where the search stopped rather than pretending it finished");
+
+        // What it reached before being stopped is still there to decide about - the reason cancel is not
+        // the same as starting over.
+        Rows(stopped).Should().NotBeEmpty("because a stopped scan found what it found");
+
+        var kept = UncoveredKeys(stopped)[0];
+        await WriteRowsAsync([kept], hidden: false);
+        Rows(await WaitForScanToSettleAsync())
+            .Should().NotContain(row => row.GetProperty("key").GetString() == kept,
+                "because the row a card was made for leaves the list, and the rest stay to be decided about");
+    }
+
+    [Fact]
+    public async Task A_card_an_endpoint_that_has_no_page_to_name_it_is_named_by_the_endpoint()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await ScanToEndAsync(Subnet, RawPort, RawPort);
+        await WriteRowsAsync(UncoveredKeys(scan), hidden: false);
+
+        var card = await WaitForCardAsync($"Lan:{RawIp}:{RawPort}");
+        card.GetProperty("name").GetString().Should().Be($"{RawIp}:{RawPort}", "because the endpoint is the only name it has");
+        card.GetProperty("displayName").GetString().Should().Be($"{RawIp}:{RawPort}", "because nothing it published can name it better");
+    }
+
+    [Fact]
+    public async Task A_scan_names_a_titleless_card_by_its_page_heading()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        // The demo page carries no <title>: the card must take the first heading - the best semantic name
+        // on that page - not the ip and not the weaker site-name meta.
+        await ScanAndAddAllAsync(Subnet, WebPort, WebPort);
+        var card = await WaitForCardAsync($"Lan:{TitlelessIp}:{WebPort}");
+
+        card.GetProperty("displayName").GetString().Should().Be(TitlelessTitle, "because a titleless page is named by its heading");
+        card.GetProperty("url").GetString().Should().Be($"http://{TitlelessIp}", "because the service is discovered on port 80");
+    }
+
+    [Fact]
+    public async Task A_scan_names_a_titleless_card_by_its_meta_title()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        // This page carries an og:title meta next to its <h1>, and no <title>: the meta names the service
+        // itself while the heading names a page of it, so the meta wins over the heading - the order the
+        // enricher documents.
+        await ScanAndAddAllAsync(Subnet, WebPort, WebPort);
+        var card = await WaitForCardAsync($"Lan:{MetaIp}:{WebPort}");
+
+        card.GetProperty("displayName").GetString().Should().Be(MetaTitle, "because a meta title outranks the page heading");
+    }
+
+    [Fact]
+    public async Task A_scan_names_a_card_whose_page_declares_a_charset_it_cannot_read()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        // This page answers with 'Content-Type: text/html; charset=utf8' - a charset name the runtime does
+        // not know, though browsers accept it. Reading the page as a string fails on that one header, and
+        // a scan that stops there leaves an ip-named card with no icon: the title is in the bytes the
+        // header only claims to describe, so the card takes it.
+        await ScanAndAddAllAsync(Subnet, WebPort, WebPort);
+        var card = await WaitForCardAsync($"Lan:{BadCharsetIp}:{WebPort}");
+
+        card.GetProperty("displayName").GetString().Should().Be(BadCharsetTitle, "because an unusable charset name does not make the page unreadable");
+
         using var state = JsonDocument.Parse(await ReadAppStateAsync());
-        FindMember(state.RootElement, "LanCards", $"Lan:{BadCharsetIp}:80")
+        FindMember(state.RootElement, "LanCards", $"Lan:{BadCharsetIp}:{WebPort}")
             .GetProperty("Title").GetString().Should().Be(BadCharsetTitle, "because the page did name itself, and the scan read it");
     }
 
     [Fact]
-    public async Task Scan_lan_adds_a_card_for_every_service_on_one_host()
+    public async Task A_scan_adds_a_card_for_every_service_on_one_host()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        // One machine, two web services on two probed ports. A host is not a service: both
-        // endpoints need their own card, and the non-default one says so in its name the same
-        // way its url does. The first open port only was the old behaviour, which hid one.
-        await apps.ScanLanAsync(Subnet);
-        var console = await WaitForLanAppAsync(MultiIp, enrichedTitle: MultiConsoleTitle);
-        var admin = await WaitForLanAppAsync($"{MultiIp}:{MultiPort}", enrichedTitle: MultiAdminTitle);
+        // One machine, two web services on two ports. A host is not a service: both endpoints need their
+        // own card, and the non-default one says so in its name the same way its url does. The first open
+        // port only was the old behaviour, which hid one.
+        await ScanAndAddAllAsync("10.140.0.10/32", WebPort, MultiPort);
+        var console = await WaitForCardAsync($"Lan:{MultiIp}:{WebPort}");
+        var admin = await WaitForCardAsync($"Lan:{MultiIp}:{MultiPort}");
 
         console.GetProperty("url").GetString().Should().Be($"http://{MultiIp}",
             "because a service on the scheme's own port is named by the bare address");
+        console.GetProperty("displayName").GetString().Should().Be(MultiConsoleTitle, "because each service named itself on its own page");
         admin.GetProperty("url").GetString().Should().Be($"http://{MultiIp}:{MultiPort}",
             "because the second service on that host keeps its port, which is the only thing telling them apart");
-        admin.GetProperty("key").GetString().Should().Be($"Lan:{MultiIp}:{MultiPort}",
+        admin.GetProperty("name").GetString().Should().Be($"{MultiIp}:{MultiPort}",
             "because the endpoint, not the host, is the identity");
-        admin.GetProperty("source").GetString().Should().Be("lan", "because both cards came from the same scan");
-    }
-
-    [Fact]
-    public async Task Scan_lan_probes_only_the_ports_the_settings_name()
-    {
-        // The fixture's seventh service answers on 3000: a port in the list the program ships with, and
-        // one this scenario's settings do not name. It exists to stay invisible. A configured array used
-        // to be merged into the built-in one instead of replacing it, so every built-in port past the end
-        // of what the operator wrote was probed anyway — and nothing else in this scenario could see it,
-        // because every other service sits on a declared port.
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await ResetDiscoveryAsync();
-
-        await apps.ScanLanAsync(Subnet);
-        // The same counts as every other scan here: an extra probed port would have made this
-        // 'Found 9 services and added 7 new', and this assertion is the reason the one below is needed
-        // at all.
-        await apps.ScanCompleteNotification
-            .GetByText($"Found {FoundEndpoints} services and added {DiscoveredCards} new.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        using var document = JsonDocument.Parse(await GetAppsJsonAsync());
-        document.RootElement.EnumerateArray()
-            .Should().NotContain(app => app.GetProperty("key").GetString() == $"Lan:{UnlistedIp}:{UnlistedPort}",
-                "because a port the settings do not name is not probed");
-
-        using var state = JsonDocument.Parse(await ReadAppStateAsync());
-        Records(state.RootElement, "LanCards")
-            .Should().NotContain(record => record.GetProperty("Key").GetString() == $"Lan:{UnlistedIp}:{UnlistedPort}",
-                "because the scan never reached that endpoint, so there is nothing to record about it");
-    }
-
-    [Fact]
-    public async Task A_second_scan_adds_nothing_and_records_each_endpoint_once()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await ResetDiscoveryAsync();
-
-        await apps.ScanLanAsync(Subnet);
-        // Through the api, so the first scan has really written its records before the second one is
-        // asked to add nothing: the grid this page was loaded into can still show an earlier scan's
-        // cards, and a heading there proves nothing about what the dashboard holds now.
-        await WaitForLanAppAsync(ServiceIp, ServiceTitle);
-
-        await apps.ScanLanAsync(Subnet);
-        await apps.ScanCompleteNotification
-            .GetByText($"Found {FoundEndpoints} services and added 0 new.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Re-finding an endpoint updates its record, it does not add a second one: the record is
-        // keyed by the endpoint, and a scan that changes nothing must leave the file as it was.
-        using var state = JsonDocument.Parse(await ReadAppStateAsync());
-        Records(state.RootElement, "LanCards").Should().HaveCount(DiscoveredCards, "because each endpoint has one record");
-    }
-
-    [Fact]
-    public async Task Hiding_a_discovered_card_is_a_setting_and_survives_the_next_scan()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await ResetDiscoveryAsync();
-
-        await apps.ScanLanAsync(Subnet);
-        // Waited for by its key through the api, not by its title in the grid: the page was open
-        // while the earlier cards still existed, so a grid heading can be the previous scan's. The
-        // card whose setting this test changes is the one the dashboard currently lists.
-        await WaitForLanAppAsync(ServiceIp, ServiceTitle);
-
-        await SetCardVisibilityAsync($"Lan:{ServiceIp}:80", hidden: true);
-        await WaitForCardGoneAsync($"Lan:{ServiceIp}:80");
-
-        // Hidden is the operator's choice, so it is in the settings like any other card's - and the
-        // record the scan wrote is untouched by it.
-        using var settings = await environment.ReadSettingsDocumentAsync(TestContext.Current.CancellationToken);
-        FindMember(settings.RootElement, "Apps", $"Lan:{ServiceIp}:80")
-            .GetProperty("Hidden").GetBoolean().Should().BeTrue("because hiding a card is a setting for that card");
-
-        using (var state = JsonDocument.Parse(await ReadAppStateAsync()))
-        {
-            FindMember(state.RootElement, "LanCards", $"Lan:{ServiceIp}:80")
-                .TryGetProperty("Hidden", out _).Should().BeFalse("because the state file records what was seen, never what was chosen");
-        }
-
-        // The next scan re-finds the endpoint and rewrites its record. The card stays hidden: the
-        // discovery and the choice are different facts and neither overwrites the other.
-        await apps.ScanLanAsync(Subnet);
-
-        using var visible = JsonDocument.Parse(await GetAppsJsonAsync());
-        visible.RootElement.EnumerateArray()
-            .Should().NotContain(app => app.GetProperty("key").GetString() == $"Lan:{ServiceIp}:80",
-                "because the scan re-found the service, it did not undo the operator's choice");
-
-        using var hidden = JsonDocument.Parse(await GetHiddenAppsJsonAsync());
-        hidden.RootElement.EnumerateArray()
-            .Should().Contain(app => app.GetProperty("key").GetString() == $"Lan:{ServiceIp}:80",
-                "because a hidden discovered card is listed with the other hidden cards");
+        admin.GetProperty("displayName").GetString().Should().Be(MultiAdminTitle, "because each service named itself on its own page");
     }
 
     [Fact]
@@ -440,25 +534,22 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-        await WaitForLanAppAsync(ServiceIp, enrichedTitle: ServiceTitle);
+        await ScanAndAddAllAsync(Subnet, WebPort, WebPort);
+        await WaitForCardAsync($"Lan:{ServiceIp}:{WebPort}");
 
-        // A discovered card has no shortcut record to rename: a name for it is a card setting, the
-        // same one a runtime card's Edit writes.
-        await SetCardSettingsAsync($"Lan:{ServiceIp}:80", """{"displayName":"Front Door"}""");
+        // A discovered card has no shortcut record to rename: a name for it is a card setting, the same
+        // one a runtime card's Edit writes.
+        await SetCardSettingsAsync($"Lan:{ServiceIp}:{WebPort}", """{"displayName":"Front Door"}""");
         apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("Front Door");
 
-        using var document = JsonDocument.Parse(await GetAppsJsonAsync());
-        var card = document.RootElement.EnumerateArray()
-            .Single(app => app.GetProperty("key").GetString() == $"Lan:{ServiceIp}:80");
-
+        var card = await WaitForCardAsync($"Lan:{ServiceIp}:{WebPort}");
         card.GetProperty("displayName").GetString().Should().Be("Front Door", "because the operator named the card");
         card.GetProperty("name").GetString().Should().Be(ServiceIp, "because the endpoint stays what the card is named by");
 
         using var state = JsonDocument.Parse(await ReadAppStateAsync());
-        FindMember(state.RootElement, "LanCards", $"Lan:{ServiceIp}:80")
+        FindMember(state.RootElement, "LanCards", $"Lan:{ServiceIp}:{WebPort}")
             .GetProperty("Title").GetString().Should().Be(ServiceTitle, "because the page's own title is what was observed, unchanged by a choice");
     }
 
@@ -470,34 +561,172 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.ScanLanAsync(Subnet);
-
-        // The card is waited for by key through the api first: the page this menu is opened on was
-        // loaded before the reset, so only the api can say this scan's card is there.
-        await WaitForLanAppAsync(ServiceIp, ServiceTitle);
+        await ScanAndAddAllAsync(Subnet, WebPort, WebPort);
+        await WaitForCardAsync($"Lan:{ServiceIp}:{WebPort}");
 
         // The card appears under its enriched (page title) name.
         await apps.WaitForAppAsync(ServiceTitle);
 
         // Its card menu re-checks what the endpoint shows; there is no record to delete, because the
-        // service is a card because something answers on that port - the way to lose it is to hide it.
+        // service is a card because the operator asked for it - and taking it back is hiding it, the same
+        // as any other card.
         var menu = await apps.OpenCardMenuAsync(ServiceTitle);
         (await AppsPage.MenuItem(menu, "Rescan").CountAsync())
             .Should().Be(1, "because a discovered card can be re-checked");
-        (await AppsPage.MenuItem(menu, "Delete").CountAsync())
-            .Should().Be(0, "because a discovered card is not a record anyone added");
 
         await apps.RescanLanAsync(ServiceTitle);
         await apps.WaitForAppAsync(ServiceTitle);
     }
 
+    [Fact]
+    public async Task The_dialog_lists_the_scan_it_started_and_the_rows_it_offers()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await apps.OpenLanScannerAsync();
+
+        // The field starts from the subnet the settings saved, which is what makes the dialog safe to open
+        // on a machine whose real LAN is not the one under test.
+        (await apps.LanScanDialog.GetByLabel("Subnet").InputValueAsync()).Should().Be(Subnet,
+            "because the saved subnet is the dialog's starting point");
+
+        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
+        await apps.WaitForScanToFinishAsync();
+
+        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await apps.LanScanStatus.GetByText("6 endpoints in the list").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        // The endpoints a card already opens are in a section of their own, closed until opened, and they
+        // are not choices: selecting one would add a second card for an address the dashboard opens.
+        await apps.OpenScanSectionAsync("covered");
+        await apps.LanScanRow($"Lan:{ShortcutIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await apps.LanScanRow($"Lan:{ShortcutIp}:{WebPort}").GetByRole(AriaRole.Option).CountAsync())
+            .Should().Be(0, "because a covered endpoint is not selectable");
+        await apps.LanScanRow($"Lan:{ShortcutIp}:{WebPort}")
+            .GetByText($"a shortcut opens this address: {ShortcutName}")
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+    }
+
+    [Fact]
+    public async Task Selecting_rows_in_the_dialog_and_adding_them_makes_the_cards()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await apps.OpenLanScannerAsync();
+        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
+        await apps.WaitForScanToFinishAsync();
+
+        var first = $"Lan:{ServiceIp}:{WebPort}";
+        var second = $"Lan:{MetaIp}:{WebPort}";
+        await apps.SelectScanRowAsync(first);
+        await apps.LanScanRow(second).ClickAsync(new LocatorClickOptions { Modifiers = [KeyboardModifier.ControlOrMeta] });
+
+        await apps.LanScanDialog.GetByText("2 selected").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await apps.AddSelectedRowsAsync(2);
+
+        await WaitForCardAsync(first);
+        await WaitForCardAsync(second);
+
+        // The grid takes the cards as they are written: the hub push is the same one every other card
+        // change makes.
+        await apps.WaitForAppAsync(ServiceTitle);
+        await apps.WaitForAppAsync(MetaTitle);
+
+        // And the two rows are gone from the list, because they are cards now.
+        (await apps.LanScanRow(first).CountAsync()).Should().Be(0, "because a row a card was made for is not offered again");
+    }
+
+    [Fact]
+    public async Task The_dialog_hides_a_selection_instead_of_adding_it()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await apps.OpenLanScannerAsync();
+        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
+        await apps.WaitForScanToFinishAsync();
+
+        await apps.SelectScanRowAsync($"Lan:{TitlelessIp}:{WebPort}");
+        await apps.HideSelectedRowsAsync(1);
+
+        // The click is not the write. Waiting for the verb's own answer - the card listed as hidden -
+        // is what makes reading the files it wrote a claim about the verb rather than a race with it.
+        await WaitForHiddenCardAsync($"Lan:{TitlelessIp}:{WebPort}");
+
+        // Hidden is what a discovered card is with when it is not wanted: the record and the ordinary
+        // hiding setting, nothing else.
+        using var settings = await environment.ReadSettingsDocumentAsync(TestContext.Current.CancellationToken);
+        FindMember(settings.RootElement, "Apps", $"Lan:{TitlelessIp}:{WebPort}")
+            .GetProperty("Hidden").GetBoolean().Should().BeTrue("because Hide writes the same setting the card menu's Hide does");
+
+        (await GetAppsJsonAsync()).Should().NotContain($"Lan:{TitlelessIp}:{WebPort}", "because a hidden card is not on the grid");
+        (await GetHiddenAppsJsonAsync()).Should().Contain($"Lan:{TitlelessIp}:{WebPort}", "because it is a hidden card like any other");
+    }
+
+    [Fact]
+    public async Task Reopening_the_dialog_reads_the_scan_that_ran()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await apps.OpenLanScannerAsync();
+        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
+        await apps.WaitForScanToFinishAsync();
+        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        // A scan outlives the dialog it was started from: closing the window stops nobody, and reopening
+        // it reads the same list instead of asking the network again.
+        await apps.LanScanDialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Close" }).ClickAsync();
+        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+
+        await apps.OpenLanScannerAsync();
+        await apps.LanScanStatus.GetByText("Scan finished").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await apps.LanScanStatus.GetByText("Looking for hosts").CountAsync())
+            .Should().Be(0, "because opening a dialog does not start a scan");
+    }
+
+    [Fact]
+    public async Task Cancelling_a_scan_from_the_dialog_keeps_what_it_had_found()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await apps.OpenLanScannerAsync();
+        await apps.StartScanInDialogAsync(Subnet);
+
+        // Every port of a whole /28 is minutes of work, so the scan is still going when Cancel is clicked.
+        await apps.LanScanStatus.GetByText("Sweeping ports").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await apps.CancelScanInDialogAsync();
+
+        await apps.LanScanStatus.GetByText("Scan stopped").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        var snapshot = await WaitForScanToSettleAsync();
+        snapshot.GetProperty("stage").GetString().Should().Be("cancelled", "because the dialog's Cancel is the same verb the api answers");
+        snapshot.GetProperty("progress").GetProperty("probesCompleted").GetInt64()
+            .Should().BeLessThan(snapshot.GetProperty("progress").GetProperty("probesTotal").GetInt64(),
+                "because the counts stay where the search stopped");
+    }
+
     /// <summary>
-    /// Puts the discovery back where a fresh dashboard would be: no record of any scan, and no
-    /// choice about a card a scan made. The state file is read from disk on every request, so
-    /// deleting it is enough for what was seen. What was chosen (hidden, renamed) is a per-card
-    /// setting and survives a scan by design, so it is cleared through the same endpoints that
-    /// wrote it - while the records still exist, because a card that is not listed cannot have
-    /// its settings changed. Editing the fixture by hand would be editing a file the run rewrites.
+    /// Puts the discovery back where a fresh dashboard would be: no record of any scan, and no choice
+    /// about a card a scan made. The state file is read from disk on every request, so deleting it is
+    /// enough for what was seen. What was chosen (hidden, renamed) is a per-card setting and survives a
+    /// scan by design, so it is cleared through the same endpoints that wrote it - while the records still
+    /// exist, because a card that is not listed cannot have its settings changed. Editing the fixture by
+    /// hand would be editing a file the run rewrites.
     /// </summary>
     async Task ResetDiscoveryAsync()
     {
@@ -528,33 +757,150 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     }
 
     /// <summary>
-    /// Waits for the ip-named card, and for its enrichment when an <paramref name="enrichedTitle"/>
-    /// is given: the scan records the endpoint and what its page showed in one write, so the name is
-    /// what proves the card was enriched rather than merely listed.
+    /// Starts a scan through the api and waits for it to end. The dialog's own tests drive the dialog; the
+    /// tests about what a scan reaches and records use this because the claim is about the server, and one
+    /// fewer click is one fewer way to be testing the dialog by accident.
     /// </summary>
-    async Task<JsonElement> WaitForLanAppAsync(string ip, string? enrichedTitle = null)
+    /// <remarks>
+    /// The port range is part of the request rather than of the scenario's settings: a scan's range belongs
+    /// to the run, which is exactly what the feature changed, so every test says what it is looking at.
+    /// </remarks>
+    async Task<JsonElement> ScanToEndAsync(string subnet, int? portFrom = null, int? portTo = null)
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            subnet,
+            ports = portFrom is int first && portTo is int last ? new { from = first, to = last } : null,
+        });
+
+        await PostJsonAsync("api/lan/scan", body);
+
+        return await WaitForScanToSettleAsync();
+    }
+
+    async Task<JsonElement> WaitForScanToSettleAsync()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var deadline = DateTime.UtcNow.AddSeconds(90);
+        var deadline = DateTime.UtcNow.AddSeconds(120);
+        string? lastSignature = null;
+
+        while (true)
+        {
+            var snapshot = JsonElement.Parse(await GetJsonAsync("api/lan/scan"));
+
+            if (snapshot.GetProperty("stage").GetString() != "running")
+            {
+                // Settled means the counts stopped moving: a scan that was cancelled keeps working until
+                // its own workers notice, and a test that reads what it left must not read it mid-work.
+                var signature = WorkSignature(snapshot);
+
+                if (signature == lastSignature)
+                    return snapshot;
+
+                lastSignature = signature;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException("The LAN scan did not finish or stop within its deadline.");
+
+            await Task.Delay(500, cancellationToken);
+        }
+    }
+
+    /// <summary>The parts of a snapshot that only change while a scan is still working.</summary>
+    static string WorkSignature(JsonElement snapshot) =>
+        snapshot.TryGetProperty("progress", out var progress) && progress.ValueKind == JsonValueKind.Object
+            ? $"{progress.GetProperty("probesCompleted").GetInt64()}|{snapshot.GetProperty("rows").GetArrayLength()}"
+            : $"-|{snapshot.GetProperty("rows").GetArrayLength()}";
+
+    /// <summary>Waits until a running scan reaches the named pass, so a test can stop one that is mid-work.</summary>
+    async Task WaitForScanPhaseAsync(string phase)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+
+        while (true)
+        {
+            var snapshot = JsonElement.Parse(await GetJsonAsync("api/lan/scan"));
+
+            if (snapshot.TryGetProperty("progress", out var progress) && progress.ValueKind == JsonValueKind.Object
+                && progress.GetProperty("phase").GetString() == phase)
+                return;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"The LAN scan never reached its '{phase}' pass.");
+
+            await Task.Delay(250, cancellationToken);
+        }
+    }
+
+    /// <summary>Runs a scan and makes cards of everything it offered as new, for tests about the cards.</summary>
+    async Task ScanAndAddAllAsync(string subnet, int? portFrom = null, int? portTo = null)
+    {
+        var scan = await ScanToEndAsync(subnet, portFrom, portTo);
+        await WriteRowsAsync(UncoveredKeys(scan), hidden: false);
+    }
+
+    /// <summary>Makes cards of the named rows (or hides them), and answers with what the verb wrote.</summary>
+    Task<string> WriteRowsAsync(IEnumerable<string> keys, bool hidden) =>
+        PostJsonAsync("api/lan/scan/add", JsonSerializer.Serialize(new { keys = keys.ToArray(), hidden }));
+
+    /// <summary>The rows of a scan's list - every endpoint it reached, covered ones included.</summary>
+    static List<JsonElement> Rows(JsonElement snapshot) =>
+        [.. snapshot.GetProperty("rows").EnumerateArray().Select(row => row.Clone())];
+
+    /// <summary>The rows that were offered as new: the ones no other card already opens.</summary>
+    static List<string> UncoveredKeys(JsonElement snapshot) =>
+        [.. Rows(snapshot)
+            .Where(row => row.GetProperty("coverage").ValueKind == JsonValueKind.Null)
+            .Select(row => row.GetProperty("key").GetString() ?? string.Empty)];
+
+    /// <summary>
+    /// Waits for the card with this key, and returns it. Looked up by key, never by name: a test that
+    /// asked for a card by its title would be asking for whichever of two same-titled cards the dashboard
+    /// happens to list first.
+    /// </summary>
+    async Task<JsonElement> WaitForCardAsync(string cardKey)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var deadline = DateTime.UtcNow.AddSeconds(60);
 
         while (true)
         {
             using var document = JsonDocument.Parse(await GetAppsJsonAsync());
             var match = document.RootElement.EnumerateArray()
-                .FirstOrDefault(app =>
-                    app.GetProperty("name").GetString() == ip &&
-                    (enrichedTitle is null || app.GetProperty("displayName").GetString() == enrichedTitle));
+                .FirstOrDefault(app => app.GetProperty("key").GetString() == cardKey);
 
             if (match.ValueKind == JsonValueKind.Object)
                 return match.Clone();
 
             if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException(
-                    enrichedTitle is null
-                        ? $"The LAN scan did not add the {ip} service."
-                        : $"The {ip} card was never enriched with the title '{enrichedTitle}'.");
+                throw new TimeoutException($"The dashboard never listed the {cardKey} card.");
 
-            await Task.Delay(500, cancellationToken);
+            await Task.Delay(250, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Waits until the dashboard lists this card among the hidden ones. A verb's answer arrives before
+    /// its write has landed, and a test that reads a file that write makes must wait for the write.
+    /// </summary>
+    async Task WaitForHiddenCardAsync(string cardKey)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+
+        while (true)
+        {
+            using var document = JsonDocument.Parse(await GetHiddenAppsJsonAsync());
+
+            if (document.RootElement.EnumerateArray().Any(app => app.GetProperty("key").GetString() == cardKey))
+                return;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"The dashboard never listed the {cardKey} card as hidden.");
+
+            await Task.Delay(250, cancellationToken);
         }
     }
 
@@ -575,66 +921,6 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
             await Task.Delay(250, cancellationToken);
         }
-    }
-
-    /// <summary>Waits until the card with this key is no longer in the grid (hidden, removed or dropped).</summary>
-    async Task WaitForCardGoneAsync(string appKey)
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-
-        while (true)
-        {
-            using var document = JsonDocument.Parse(await GetAppsJsonAsync());
-
-            if (document.RootElement.EnumerateArray().All(app => app.GetProperty("key").GetString() != appKey))
-                return;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"The {appKey} card is still listed.");
-
-            await Task.Delay(250, cancellationToken);
-        }
-    }
-
-    async Task CreateShortcutAsync(string name, string url)
-    {
-        using var client = new HttpClient();
-        using var content = new StringContent(
-            "{\"name\":" + JsonSerializer.Serialize(name) + ",\"url\":" + JsonSerializer.Serialize(url) + "}",
-            System.Text.Encoding.UTF8,
-            "application/json");
-        var response = await client.PostAsync(new Uri(environment.BaseUrl, "api/shortcuts/"), content, TestContext.Current.CancellationToken);
-
-        response.EnsureSuccessStatusCode();
-    }
-
-    async Task DeleteShortcutAsync(string name)
-    {
-        using var client = new HttpClient();
-        var response = await client.DeleteAsync(
-            new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"),
-            TestContext.Current.CancellationToken);
-
-        // A cleanup call that finds nothing to delete has succeeded; throwing here would hide the
-        // failure the test is actually reporting.
-        if (response.StatusCode != HttpStatusCode.NotFound)
-            response.EnsureSuccessStatusCode();
-    }
-
-    /// <summary>
-    /// Runs a scan over the subnet through the api - the same endpoint the dialog calls. Tests whose
-    /// subject is what a scan records use this instead of the menu: the claim is about the server, and
-    /// one fewer click is one fewer way to be testing the dialog by accident.
-    /// </summary>
-    async Task ScanViaApiAsync(string subnet)
-    {
-        using var client = new HttpClient();
-        using var content = new StringContent(
-            "{\"subnet\":" + JsonSerializer.Serialize(subnet) + "}", System.Text.Encoding.UTF8, "application/json");
-        var response = await client.PostAsync(new Uri(environment.BaseUrl, "api/lan/scan"), content, TestContext.Current.CancellationToken);
-
-        response.EnsureSuccessStatusCode();
     }
 
     async Task SetCardVisibilityAsync(string appKey, bool hidden)
@@ -661,55 +947,49 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         response.EnsureSuccessStatusCode();
     }
 
-    async Task<string> GetAppsJsonAsync()
+    /// <summary>A POST to one of the dashboard's verbs, and the body it answered with.</summary>
+    async Task<string> PostJsonAsync(string path, string body)
     {
         using var client = new HttpClient();
-        return await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps"), TestContext.Current.CancellationToken);
+        using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        var response = await client.PostAsync(new Uri(environment.BaseUrl, path), content, TestContext.Current.CancellationToken);
+        var text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        response.EnsureSuccessStatusCode();
+        return text;
     }
 
-    async Task<string> GetHiddenAppsJsonAsync()
+    async Task<string> GetJsonAsync(string path)
     {
         using var client = new HttpClient();
-        return await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps/hidden"), TestContext.Current.CancellationToken);
+        return await client.GetStringAsync(new Uri(environment.BaseUrl, path), TestContext.Current.CancellationToken);
     }
+
+    async Task<string> GetAppsJsonAsync() => await GetJsonAsync("api/apps");
+
+    async Task<string> GetHiddenAppsJsonAsync() => await GetJsonAsync("api/apps/hidden");
 
     /// <summary>The state file the running dashboard writes: what it observed, never what it chose.</summary>
     async Task<string> ReadAppStateAsync() =>
         await environment.ReadAppStateAsync(TestContext.Current.CancellationToken)
             ?? throw new InvalidOperationException("The dashboard has not written an app state file.");
 
+    /// <summary>The cards the dashboard holds a discovered-card record for, read from its state file.</summary>
+    async Task<IReadOnlyList<string>> LanCardRecordKeysAsync()
+    {
+        using var state = JsonDocument.Parse(await ReadAppStateAsync());
+        return [.. Records(state.RootElement, "LanCards")
+            .Select(entry => entry.GetProperty(ScenarioSettingsJson.KeyMember).GetString() ?? string.Empty)];
+    }
+
     /// <summary>
     /// The entry of either persisted file's per-card list that names this card - the settings file's
-    /// ('DockerUI:Apps') or the state file's ('LanCards'). Which file a value belongs to is the very
-    /// thing these tests tell apart, so the lookup takes the file as an argument and nothing else.
+    /// ('DockerUI:Apps') or the state file's ('LanCards'). Which file a value belongs to is the very thing
+    /// these tests tell apart, so the lookup takes the file as an argument and nothing else.
     /// </summary>
     static JsonElement FindMember(JsonElement documentRoot, string listName, string cardKey) =>
         ScenarioSettingsJson.EntryFor(documentRoot, listName, cardKey);
 
     static IReadOnlyList<JsonElement> Records(JsonElement documentRoot, string listName) =>
         ScenarioSettingsJson.Records(documentRoot, listName);
-
-    /// <summary>Every property name equal to <paramref name="name"/> anywhere in the document.</summary>
-    static List<string> FindDescendantName(JsonElement element, string name)
-    {
-        var found = new List<string>();
-
-        if (element.ValueKind != JsonValueKind.Object)
-        {
-            if (element.ValueKind == JsonValueKind.Array)
-                found.AddRange(element.EnumerateArray().Select(entry => FindDescendantName(entry, name)).SelectMany(list => list));
-
-            return found;
-        }
-
-        foreach (var property in element.EnumerateObject())
-        {
-            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
-                found.Add(property.Name);
-
-            found.AddRange(FindDescendantName(property.Value, name));
-        }
-
-        return found;
-    }
 }

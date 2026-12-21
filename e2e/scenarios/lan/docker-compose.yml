@@ -1,4 +1,4 @@
-# The dashboard and six demo web services share a private /28 so the on-demand LAN scan has
+# The dashboard and seven demo web services share a private /28 so the on-demand LAN scan has
 # a known subnet to probe, and its addresses are pinned so the tests can name them. The range is
 # deliberately outside Docker's default address pool (172.17.0.0/16-172.31.0.0/16): every other
 # scenario lets Docker hand out a /16 for its default network, and one that lands on 172.30.0.0/16
@@ -13,7 +13,9 @@
 # card must be named by the page's first heading instead of the ip; lan-meta adds an
 # og:title meta to the same titleless+<h1> page, and a meta title outranks a heading, so
 # its card must take the meta content; lan-multi answers on two probed ports from one
-# address, so it must produce two cards, the second named by its address and port. The
+# address, so it must produce two cards, the second named by its address and port; lan-unlisted
+# answers on 3000, a port the settings for this scenario do not name, so it must produce no card
+# at all (its whole purpose is to be missed - see its entry below). The
 # Shortcuts section also carries a scheme-less url (hand-edited settings, which never pass
 # the api's validation): the scan's already-exposed check must survive it instead of
 # faulting on the unparsable url. The dashboard hides its own compose project, so only the
@@ -52,6 +54,7 @@ services:
       - lan-titleless
       - lan-meta
       - lan-multi
+      - lan-unlisted
     networks:
       lan_net:
         ipv4_address: 10.140.0.3
@@ -131,3 +134,18 @@ services:
     networks:
       lan_net:
         ipv4_address: 10.140.0.10
+
+  # A service on a port that is in the program's built-in probe list but NOT in this scenario's
+  # 'Lan.Ports'. It exists to be missed: what the settings list is what gets probed, and a configured
+  # array used to be merged into the built-in one rather than replacing it, so any port of that list
+  # past the end of the declared one was probed anyway. Nothing else here would notice - every other
+  # service answers on a declared port - so this is the endpoint that tells the two apart.
+  lan-unlisted:
+    image: busybox:1.36
+    container_name: e2e-lan-unlisted
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "mkdir -p /www && echo '<!doctype html><html><head><title>E2E Undeclared Port</title></head><body>Undeclared</body></html>' > /www/index.html && exec httpd -f -p 3000 -h /www"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.11

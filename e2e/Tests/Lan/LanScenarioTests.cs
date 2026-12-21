@@ -61,6 +61,14 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     const string MultiAdminTitle = "E2E Multi Admin";
 
     /// <summary>
+    /// A service on 3000 — a port in the list the program ships with, and one this scenario's
+    /// settings do not name. It exists to stay undiscovered.
+    /// </summary>
+    const string UnlistedIp = "10.140.0.11";
+
+    const int UnlistedPort = 3000;
+
+    /// <summary>
     /// What a scan over this subnet answers: seven open endpoints, of which the two the settings
     /// already reach (the Docker-published one and the operator's own shortcut) never become a
     /// discovered card.
@@ -278,6 +286,38 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         admin.GetProperty("key").GetString().Should().Be($"Lan:{MultiIp}:{MultiPort}",
             "because the endpoint, not the host, is the identity");
         admin.GetProperty("source").GetString().Should().Be("lan", "because both cards came from the same scan");
+    }
+
+    [Fact]
+    public async Task Scan_lan_probes_only_the_ports_the_settings_name()
+    {
+        // The fixture's seventh service answers on 3000: a port in the list the program ships with, and
+        // one this scenario's settings do not name. It exists to stay invisible. A configured array used
+        // to be merged into the built-in one instead of replacing it, so every built-in port past the end
+        // of what the operator wrote was probed anyway — and nothing else in this scenario could see it,
+        // because every other service sits on a declared port.
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        await apps.ScanLanAsync(Subnet);
+        // The same counts as every other scan here: an extra probed port would have made this
+        // 'Found 8 services and added 6 new', and this assertion is the reason the one below is needed
+        // at all.
+        await apps.ScanCompleteNotification
+            .GetByText($"Found {FoundEndpoints} services and added {DiscoveredCards} new.", new LocatorGetByTextOptions { Exact = true })
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        using var document = JsonDocument.Parse(await GetAppsJsonAsync());
+        document.RootElement.EnumerateArray()
+            .Should().NotContain(app => app.GetProperty("key").GetString() == $"Lan:{UnlistedIp}:{UnlistedPort}",
+                "because a port the settings do not name is not probed");
+
+        using var state = JsonDocument.Parse(await ReadAppStateAsync());
+        Records(state.RootElement, "LanCards")
+            .Should().NotContain(record => record.GetProperty("Key").GetString() == $"Lan:{UnlistedIp}:{UnlistedPort}",
+                "because the scan never reached that endpoint, so there is nothing to record about it");
     }
 
     [Fact]

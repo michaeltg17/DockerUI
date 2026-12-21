@@ -86,7 +86,7 @@ namespace Api.Settings
                 if (lan.ProbeTimeoutMs < 50)
                     validationErrors.Add($"The '{nameof(DockerUISettings.Lan)}:{nameof(LanSettings.ProbeTimeoutMs)}' setting must be at least 50");
 
-                foreach (var port in lan.Ports)
+                foreach (var port in lan.Ports ?? [])
                 {
                     if (port is < 1 or > 65535)
                         validationErrors.Add($"The '{nameof(DockerUISettings.Lan)}:{nameof(LanSettings.Ports)}' entry '{port}' must be between 1 and 65535");

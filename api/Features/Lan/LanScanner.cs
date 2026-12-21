@@ -75,6 +75,10 @@ namespace Api.Features.Lan
             var ownAddresses = GetOwnAddresses();
             var timeout = TimeSpan.FromMilliseconds(settings.ProbeTimeoutMs);
 
+            // The list, exactly as written. 'Lan.Ports' is the whole probe set: what it does not name
+            // is not probed, and only an unset setting falls back to the built-in list.
+            var ports = settings.Ports ?? LanSettings.DefaultPorts;
+
             var hosts = EnumerateHosts(network, excludes, ownAddresses);
             var findings = new List<LanFinding>();
 
@@ -84,7 +88,7 @@ namespace Api.Features.Lan
                 await throttle.WaitAsync(cancellationToken);
                 try
                 {
-                    return await ProbeHostAsync(host, settings.Ports, timeout, cancellationToken);
+                    return await ProbeHostAsync(host, ports, timeout, cancellationToken);
                 }
                 finally
                 {

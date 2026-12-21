@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Api.Features.Lan
@@ -17,6 +19,11 @@ namespace Api.Features.Lan
     internal sealed partial class LanEnricher(HttpClient http)
     {
         const int MaxIconBytes = 512 * 1024;
+
+        // A page is read only to name the service, so its head and first heading are enough:
+        // the read stops there instead of waiting for a large page to arrive in full.
+        const int MaxHtmlBytes = 512 * 1024;
+        const int HtmlReadChunkBytes = 8 * 1024;
         const int MaxTitleLength = 120;
 
         [GeneratedRegex("<link[^>]*>")]
@@ -50,7 +57,13 @@ namespace Api.Features.Lan
         {
             try
             {
-                var html = await http.GetStringAsync(url, cancellationToken);
+                // The bytes are read and decoded here rather than asked of HttpClient as a string:
+                // a service declaring a charset name .NET does not know ('charset=utf8' is a real
+                // value services send, and browsers accept it) makes GetStringAsync throw, and that
+                // one bad header would cost the title and the favicon link too — the whole reason
+                // the page was opened.
+                var (page, declaredCharset) = await ReadPageAsync(url, cancellationToken);
+                var html = DecodeHtml(page, declaredCharset);
                 var title = ExtractTitle(html);
                 var icon = await ResolveIconAsync(html, url, cancellationToken);
 
@@ -62,6 +75,75 @@ namespace Api.Features.Lan
                 return new Enrichment(null, null);
             }
 #pragma warning restore CA1031
+        }
+
+        /// <summary>
+        /// The page's leading bytes and the character set it declares. A page is read only to name
+        /// the service, so reading stops at <see cref="MaxHtmlBytes"/> instead of waiting for
+        /// whatever else the service keeps sending.
+        /// </summary>
+        async Task<(byte[] Page, string? Charset)> ReadPageAsync(Uri url, CancellationToken cancellationToken)
+        {
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var page = new MemoryStream(HtmlReadChunkBytes);
+            var chunk = new byte[HtmlReadChunkBytes];
+
+            var received = 0;
+
+            while (received < MaxHtmlBytes)
+            {
+                var room = Math.Min(chunk.Length, MaxHtmlBytes - received);
+                var read = await stream.ReadAsync(new Memory<byte>(chunk, 0, room), cancellationToken);
+
+                if (read == 0)
+                    break;
+
+                await page.WriteAsync(new Memory<byte>(chunk, 0, read), cancellationToken);
+                received += read;
+            }
+
+            return (page.ToArray(), CharsetOf(response.Content.Headers.ContentType));
+        }
+
+        /// <summary>The character set a Content-Type header names, if it names one.</summary>
+        static string? CharsetOf(MediaTypeHeaderValue? contentType)
+        {
+            var charset = contentType?.Parameters
+                .FirstOrDefault(parameter => string.Equals(parameter.Name, "charset", StringComparison.OrdinalIgnoreCase))
+                ?.Value
+                ?.Trim('"');
+
+            return string.IsNullOrWhiteSpace(charset) ? null : charset;
+        }
+
+        /// <summary>
+        /// The page as text, in the character set it declares when .NET knows that name and in
+        /// UTF-8 otherwise: an unusable charset name says nothing about the bytes, which still
+        /// carry the page. A byte-order mark is dropped, or it becomes the first character of a name.
+        /// </summary>
+        static string DecodeHtml(byte[] page, string? declaredCharset)
+        {
+            Encoding encoding;
+
+            try
+            {
+                encoding = declaredCharset is null ? Encoding.UTF8 : Encoding.GetEncoding(declaredCharset);
+            }
+            // An unknown name ('utf8') or a code page this platform has is not an error to report:
+            // it only means the declared character set cannot be the one to read the bytes with.
+#pragma warning disable CA1031 // Any failure to resolve the declared charset means the bytes get read as UTF-8.
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
+#pragma warning restore CA1031
+            {
+                encoding = Encoding.UTF8;
+            }
+
+            var text = encoding.GetString(page);
+
+            return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
         }
 
         /// <summary>

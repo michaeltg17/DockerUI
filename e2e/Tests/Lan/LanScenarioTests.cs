@@ -52,6 +52,15 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
     const string MetaTitle = "E2E Meta Panel";
 
+    /// <summary>
+    /// A service whose page declares a charset name this runtime does not know ('charset=utf8').
+    /// Its card can only be named by the title inside those bytes, so it is the test of a page
+    /// whose Content-Type lies about how to read it.
+    /// </summary>
+    const string BadCharsetIp = "10.140.0.8";
+
+    const string BadCharsetTitle = "E2E Sloppy Charset";
+
     const string MultiIp = "10.140.0.10";
 
     const int MultiPort = 8090;
@@ -69,13 +78,13 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     const int UnlistedPort = 3000;
 
     /// <summary>
-    /// What a scan over this subnet answers: seven open endpoints, of which the two the settings
+    /// What a scan over this subnet answers: eight open endpoints, of which the two the settings
     /// already reach (the Docker-published one and the operator's own shortcut) never become a
     /// discovered card.
     /// </summary>
-    const int FoundEndpoints = 7;
+    const int FoundEndpoints = 8;
 
-    const int DiscoveredCards = 5;
+    const int DiscoveredCards = 6;
 
     [Fact]
     public async Task Scan_lan_adds_the_discovered_service_as_a_lan_card()
@@ -143,9 +152,10 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await ResetDiscoveryAsync();
 
         await apps.ScanLanAsync(Subnet);
-        // The scan finds all seven endpoints but adds a card for five: the demo, the titleless one,
-        // the meta one and both services on the multi-port host. The published one is already
-        // reachable as a Docker app, and the nas is the operator's own shortcut.
+        // The scan finds all eight endpoints but adds a card for six: the demo, the titleless one,
+        // the meta one, the one with the unusable charset and both services on the multi-port host.
+        // The published one is already reachable as a Docker app, and the nas is the operator's own
+        // shortcut.
         await apps.ScanCompleteNotification
             .GetByText($"Found {FoundEndpoints} services and added {DiscoveredCards} new.", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
@@ -265,6 +275,32 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     }
 
     [Fact]
+    public async Task Scan_lan_names_a_card_whose_page_declares_a_charset_it_cannot_read()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        // This page answers with 'Content-Type: text/html; charset=utf8' - a charset name the
+        // runtime does not know, though browsers accept it. Reading the page as a string fails on
+        // that one header, and a scan that stops there leaves an ip-named card with no icon: the
+        // title is in the bytes the header only claims to describe, so the card takes it.
+        await apps.ScanLanAsync(Subnet);
+        var app = await WaitForLanAppAsync(BadCharsetIp, enrichedTitle: BadCharsetTitle);
+
+        app.GetProperty("source").GetString().Should().Be("lan", "because the scan created the card");
+        app.GetProperty("displayName").GetString().Should().Be(BadCharsetTitle, "because an unusable charset name does not make the page unreadable");
+        app.GetProperty("url").GetString().Should().Be($"http://{BadCharsetIp}", "because the service is discovered on port 80");
+
+        // The same title in the record of that endpoint: what the scan saw there is what it writes,
+        // not what its reader gave up on.
+        using var state = JsonDocument.Parse(await ReadAppStateAsync());
+        FindMember(state.RootElement, "LanCards", $"Lan:{BadCharsetIp}:80")
+            .GetProperty("Title").GetString().Should().Be(BadCharsetTitle, "because the page did name itself, and the scan read it");
+    }
+
+    [Fact]
     public async Task Scan_lan_adds_a_card_for_every_service_on_one_host()
     {
         await using var context = await browser.NewContextAsync(environment);
@@ -303,7 +339,7 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
         await apps.ScanLanAsync(Subnet);
         // The same counts as every other scan here: an extra probed port would have made this
-        // 'Found 8 services and added 6 new', and this assertion is the reason the one below is needed
+        // 'Found 9 services and added 7 new', and this assertion is the reason the one below is needed
         // at all.
         await apps.ScanCompleteNotification
             .GetByText($"Found {FoundEndpoints} services and added {DiscoveredCards} new.", new LocatorGetByTextOptions { Exact = true })

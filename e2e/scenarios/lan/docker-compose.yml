@@ -1,4 +1,4 @@
-# The dashboard and seven demo web services share a private /28 so the on-demand LAN scan has
+# The dashboard and eight demo web services share a private /28 so the on-demand LAN scan has
 # a known subnet to probe, and its addresses are pinned so the tests can name them. The range is
 # deliberately outside Docker's default address pool (172.17.0.0/16-172.31.0.0/16): every other
 # scenario lets Docker hand out a /16 for its default network, and one that lands on 172.30.0.0/16
@@ -15,11 +15,13 @@
 # its card must take the meta content; lan-multi answers on two probed ports from one
 # address, so it must produce two cards, the second named by its address and port; lan-unlisted
 # answers on 3000, a port the settings for this scenario do not name, so it must produce no card
-# at all (its whole purpose is to be missed - see its entry below). The
-# Shortcuts section also carries a scheme-less url (hand-edited settings, which never pass
-# the api's validation): the scan's already-exposed check must survive it instead of
+# at all (its whole purpose is to be missed - see its entry below); lan-badcharset answers with a
+# Content-Type whose charset name .NET does not know ('charset=utf8', a real value services send
+# and browsers accept), so its card must be named by the title that page carries, not left
+# ip-named. The Shortcuts section also carries a scheme-less url (hand-edited settings, which never
+# pass the api's validation): the scan's already-exposed check must survive it instead of
 # faulting on the unparsable url. The dashboard hides its own compose project, so only the
-# scanned shortcuts (10.140.0.2, 10.140.0.6, 10.140.0.7 and both of 10.140.0.10's), the
+# scanned shortcuts (10.140.0.2, 10.140.0.6, 10.140.0.7, 10.140.0.8 and both of 10.140.0.10's), the
 # scheme-less one, and the manual shortcut show up on the grid.
 networks:
   lan_net:
@@ -53,6 +55,7 @@ services:
       - lan-nas
       - lan-titleless
       - lan-meta
+      - lan-badcharset
       - lan-multi
       - lan-unlisted
     networks:
@@ -121,6 +124,24 @@ services:
     networks:
       lan_net:
         ipv4_address: 10.140.0.7
+
+  # A web service whose page declares a charset name .NET does not know. 'charset=utf8' is what
+  # real services send and browsers accept it, but asking HttpClient for the page as a string fails
+  # on that one header - while the title and the favicon link sit in those same bytes, so a card
+  # that reads the bytes instead of trusting the name is still named and still has an icon. nginx
+  # because busybox httpd picks its own Content-type and cannot be told otherwise; 'charset utf8;'
+  # is the sloppiness under test. A real server's answer is what this needs: a raw-socket responder
+  # (busybox nc with a canned response) drops bodies when the scan arrives with several connections
+  # open at once, and the card it leaves ip-named would look like the bug rather than the fixture.
+  lan-badcharset:
+    image: nginx:alpine
+    container_name: e2e-lan-badcharset
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "printf 'charset utf8;\\n' > /etc/nginx/conf.d/badcharset.conf && echo '<!doctype html><html><head><title>E2E Sloppy Charset</title></head><body>Sloppy charset</body></html>' > /usr/share/nginx/html/index.html && exec nginx -g 'daemon off;'"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.8
 
   # One machine, two web services on two probed ports. A host is not a service: the scan must
   # add a card for each endpoint, and the second one carries its port in its name, the same

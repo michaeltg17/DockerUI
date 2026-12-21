@@ -5,24 +5,24 @@
 # would make this /28 an impossible pool - the scenario then fails at 'compose up' with
 # 'invalid pool request', which reads as a fixture bug and is a neighbour's address instead.
 #
-# lan-demo is discovered and surfaced as a 'lan' card; lan-dedup publishes the port the
-# scenario's BaseUrl host (its own address) is probed on, so the scan
-# must skip it (the Docker flow already exposes it); lan-nas is already a manual shortcut
-# under its own name ('E2E NAS' -> http://10.140.0.5), so the scan must not add a second,
-# ip-named card for the same address; lan-titleless serves a page with no <title>, so its
-# card must be named by the page's first heading instead of the ip; lan-meta adds an
-# og:title meta to the same titleless+<h1> page, and a meta title outranks a heading, so
-# its card must take the meta content; lan-multi answers on two probed ports from one
-# address, so it must produce two cards, the second named by its address and port; lan-unlisted
-# answers on 3000, a port the settings for this scenario do not name, so it must produce no card
-# at all (its whole purpose is to be missed - see its entry below); lan-badcharset answers with a
-# Content-Type whose charset name .NET does not know ('charset=utf8', a real value services send
+# Every service has one job in the list the scan answers with. lan-demo is a plain web service,
+# the row an ordinary 'Add' turns into a card; lan-dedup answers on the address and port the
+# dashboard is itself reached on, so its row must say a deployed app already covers that endpoint;
+# lan-nas is already a manual shortcut ('E2E NAS' -> http://10.140.0.5), so its row must name that
+# shortcut as the reason - and 'Add anyway' on it is how one address ends up with two cards;
+# lan-titleless serves a page with no <title>, so its card must be named by the page's first
+# heading instead of the ip; lan-meta adds an og:title meta to the same titleless+<h1> page, and a
+# meta title outranks a heading, so its card must take the meta content; lan-multi answers on two
+# probed ports from one address, so it must give two rows, the second named by its address and
+# port; lan-unlisted answers only on 3000, so a scan asked for one web port must miss it and one
+# asked for a range must find it - it is the difference between a list that is short and a list
+# that was cut short; lan-raw answers on TCP 445 and speaks no HTTP, so it belongs in the list's
+# 'no web page' section rather than being read as a service or dropped; lan-badcharset answers with
+# a Content-Type whose charset name .NET does not know ('charset=utf8', a real value services send
 # and browsers accept), so its card must be named by the title that page carries, not left
 # ip-named. The Shortcuts section also carries a scheme-less url (hand-edited settings, which never
-# pass the api's validation): the scan's already-exposed check must survive it instead of
-# faulting on the unparsable url. The dashboard hides its own compose project, so only the
-# scanned shortcuts (10.140.0.2, 10.140.0.6, 10.140.0.7, 10.140.0.8 and both of 10.140.0.10's), the
-# scheme-less one, and the manual shortcut show up on the grid.
+# pass the api's validation): the check for an endpoint a card already opens must survive it instead
+# of faulting on the unparsable url.
 networks:
   lan_net:
     ipam:

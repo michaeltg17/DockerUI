@@ -82,7 +82,10 @@ internal sealed partial class LanService(
             started = cancellation = new CancellationTokenSource();
         }
 
-        _ = Task.Run(() => RunAsync(options, startedRun, started.Token));
+        // The run carries its own token, and the task that carries it is cancellable by that same
+        // token: a scan stopped in the moment between starting and starting has nothing to run, and
+        // CancelScan has already left the snapshot saying it was stopped.
+        _ = Task.Run(() => RunAsync(options, startedRun, started.Token), started.Token);
 
         return current;
     }

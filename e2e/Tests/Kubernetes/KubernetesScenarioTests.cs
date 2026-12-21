@@ -253,6 +253,8 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
         // A deleted pod has no object left to list, so its card goes away entirely.
         await apps.Card("k8s-standalone").WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        (await apps.Card("k8s-standalone").IsVisibleAsync())
+            .Should().BeFalse("because a deleted pod has no object left to list, so the card leaves the grid rather than sitting there stopped");
 
         // Re-applying the demo workloads recreates the pod for the other tests, and the
         // dashboard picks it up again as a running card.

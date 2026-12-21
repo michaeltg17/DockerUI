@@ -119,6 +119,8 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
 
             await apps.WaitForAppAsync(name);
             await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+            (await apps.NewTag(name).IsVisibleAsync())
+                .Should().BeTrue("because a shortcut that was not in the baseline is tagged as new");
 
             // The tag persists across reloads until the first interaction with the card...
             await apps.Page.ReloadAsync();
@@ -129,6 +131,8 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
             // tag is gone behind it.
             await apps.OpenEditDialogAsync(name);
             await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+            (await apps.NewTag(name).CountAsync())
+                .Should().Be(0, "because opening the card's dialog is the first interaction that clears the tag");
             await apps.ClickDialogBackdropAsync();
         }
         finally

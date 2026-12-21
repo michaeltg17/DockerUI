@@ -38,7 +38,10 @@ on:
   workflow_dispatch:
   # The branch `beta` means "publish this commit as a beta": pushing another branch's tip
   # to it (`git push origin dev:beta`) is how a beta is made while this file is not yet on
-  # the default branch, and it is a short, honest command at any later point too.
+  # the default branch, and it is a short, honest command at any later point too. It is a
+  # trigger, not a line of work: it only ever points at whatever was last published (always
+  # equal to the branch it was pushed from), and deleting it with the release's betas burns
+  # nothing - unlike the tags, whose deletion policy is above.
   push:
     branches: [beta]
 

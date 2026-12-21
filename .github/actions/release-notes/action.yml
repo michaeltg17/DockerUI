@@ -68,8 +68,17 @@ runs:
         # Everything from `## Changes` up to the next level-2 heading. Tolerant on
         # purpose: `## Changes`, `##  Changes` and `## Changes:` all count, because the
         # cost of a missed match is a release page with no changelog.
+        #
+        # The section is ended by clearing the flag, not by `exit`. Both stop collecting;
+        # only `exit` also closes the pipe, and with `pipefail` an upstream `printf` that
+        # still has bytes to write then fails the step — 'printf: write error: Broken
+        # pipe'. A body that does not fit the pipe buffer (64 KiB) is the normal shape of
+        # a long release PR, which is how this was found: the extraction was correct and
+        # the step still failed, after the image had already been pushed.
         CHANGES=$(printf '%s\n' "$BODY" \
-          | awk '/^##[[:space:]]*Changes/{f=1; next} /^## /{if (f) exit} f' \
+          | awk '/^##[[:space:]]*Changes/ && !done {f=1; next}
+                 /^## / {if (f) {f=0; done=1}}
+                 f' \
           | sed '/./,$!d')
 
         SOURCE=none

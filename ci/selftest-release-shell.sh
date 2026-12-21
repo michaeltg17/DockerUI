@@ -85,10 +85,21 @@ check "release: version read from the csproj" "0.1.0" \
   "$(grep -oPm1 '(?<=<Version>)[^<]+' "$root/api/Api.csproj")"
 
 # ---- the notes extraction: ## Changes up to the next level-2 heading ----
-extract() { # body file on stdin
+# The awk program from .github/actions/release-notes, written once here so every case below
+# reads the same one. The section is closed by clearing the flag, never by `exit`: `exit`
+# also closes the pipe, and a writer that still has bytes to write then dies of EPIPE.
+notes_awk='/^##[[:space:]]*Changes/ && !done {f=1; next}
+           /^## / {if (f) {f=0; done=1}}
+           f'
+extract() { # body on stdin -> the notes it would produce
   printf '%s\n' "$(cat)" \
-    | awk '/^##[[:space:]]*Changes/{f=1; next} /^## /{if (f) exit} f' \
+    | awk "$notes_awk" \
     | sed '/./,$!d'
+}
+extract_status() { # body on stdin -> only the pipeline's exit status, because a broken pipe is a status, not output
+  printf '%s\n' "$(cat)" \
+    | awk "$notes_awk" \
+    | sed '/./,$!d' >/dev/null
 }
 
 body_with_changes=$(cat <<'EOF'
@@ -148,6 +159,31 @@ check "notes: a ### heading inside Changes does not end the section" \
 
 - still part of Changes' \
   "$(printf '%s\n' "$body_level3" | extract)"
+
+# A body longer than the pipe buffer (64 KiB on Linux) is what a long release PR really is,
+# and it is the only input that can catch ending the section with `exit`: awk closed the
+# read end while printf still had most of the body to write, and pipefail turned that into
+# "printf: write error: Broken pipe", exit 1 - a beta that built and pushed its image and
+# then failed before creating the release (seen for 0.1.0-beta.2, 2026-12-21, on a 55 KB
+# description whose extraction was entirely correct). The notes alone pass either way, so
+# what is asserted here is the exit status.
+big_body='## Changes
+
+- the first bullet survives the padding
+
+## Verification
+
+- not part of Changes
+'
+for pad in $(seq 1 4000); do
+  big_body+="padding line ${pad} - long enough that the writer cannot finish before the reader stops
+"
+done
+check "notes: a body over the pipe buffer still extracts only the Changes section" \
+  '- the first bullet survives the padding' \
+  "$(printf '%s\n' "$big_body" | extract)"
+check "notes: ... and that pipeline exits 0 instead of dying of a broken pipe" 0 \
+  "$(printf '%s\n' "$big_body" | extract_status; echo $?)"
 
 # ---- the ${VERSION:+...} form the Dockerfile uses ----
 dockerfile_arg() { VERSION="$1"; echo "publish ${VERSION:+/p:Version=${VERSION}}"; }

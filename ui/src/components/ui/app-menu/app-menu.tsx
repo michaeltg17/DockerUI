@@ -125,6 +125,15 @@ export const AppMenu = ({
   );
 
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    // The trigger zone is what this wrapper renders, not what it nests. A dialog opened
+    // from inside it is portalled out to document.body, but React still bubbles that
+    // dialog's events through the *component* tree, so a right-click in the dialog used to
+    // reach this handler: the dashboard's menu opened behind a card's logs, a card's menu
+    // behind its own edit form. A surface that left the zone in the DOM has left it as a
+    // trigger as well - what a right-click means there is that surface's business, and the
+    // browser's own menu is a fair answer there.
+    if (!event.currentTarget.contains(event.target as Node | null)) return;
+
     // Nested menus (e.g. a card menu inside the dashboard menu) must not both open.
     event.preventDefault();
     event.stopPropagation();

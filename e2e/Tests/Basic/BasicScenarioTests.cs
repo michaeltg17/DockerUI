@@ -27,6 +27,9 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     /// <summary>How often to re-read the settings file while waiting for such a write.</summary>
     const int SettingsWritePollDelayMs = 200;
 
+    /// <summary>How long to let a context menu answer a click before claiming none opened.</summary>
+    const int ContextMenuSettleMs = 250;
+
     [Fact]
     public async Task Uses_the_logo_as_favicon_in_light_and_dark_variants()
     {
@@ -528,6 +531,60 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             (await AppsPage.MenuItem(themeMenu, label).CountAsync())
                 .Should().Be(1, $"because the theme submenu offers '{label}'");
         }
+    }
+
+    [Fact]
+    public async Task Right_clicking_inside_a_dialog_opens_no_context_menu()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
+
+        // The report is about a dialog: a right-click in a stack's logs (or the double right-click
+        // of selecting a word) opened the menu of the area the dialog was opened *from*. The dialog
+        // is the thing being looked at, and a menu for the page behind it answers a question nobody
+        // asked - and takes the click that was meant for the dialog.
+        var cardMenu = await apps.OpenCardMenuAsync("web-stack");
+        await AppsPage.MenuItem(cardMenu, "View logs").ClickAsync();
+
+        var logs = apps.LogsDialog("web-stack logs");
+        await logs.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        await logs.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right });
+        await AssertNoContextMenuOpensAsync(apps, "web-stack", "a single right-click in the logs panel");
+
+        await logs.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right, ClickCount = 2 });
+        await AssertNoContextMenuOpensAsync(apps, "web-stack", "a double right-click in the logs panel");
+    }
+
+    [Fact]
+    public async Task Right_clicking_the_apps_area_still_opens_the_dashboard_menu()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        // The other side of the same rule: the apps area is the dashboard menu's trigger zone, and
+        // nothing about a dialog's edge should cost a right-click on an empty part of that zone.
+        var menu = await apps.OpenDashboardMenuAsync();
+        (await AppsPage.MenuItem(menu, "Add shortcut").IsVisibleAsync())
+            .Should().BeTrue("because the apps area still answers a right-click with its own menu");
+    }
+
+    /// <summary>
+    /// Asserts that no context menu is open. The pause first: a menu that opens does so in the frame
+    /// after the click, so without it "nothing opened" would be a race rather than a result.
+    /// </summary>
+    static async Task AssertNoContextMenuOpensAsync(AppsPage apps, string appName, string gesture)
+    {
+        await apps.Page.WaitForTimeoutAsync(ContextMenuSettleMs);
+
+        (await apps.DashboardMenu.IsVisibleAsync())
+            .Should().BeFalse($"because {gesture} is not a request for the dashboard's actions");
+        (await apps.CardMenu(appName).IsVisibleAsync())
+            .Should().BeFalse($"because {gesture} is not a request for that card's actions");
     }
 
     [Fact]

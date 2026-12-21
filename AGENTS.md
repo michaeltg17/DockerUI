@@ -45,6 +45,11 @@ through its socket.
   anything else is https-prefixed so `host:port` keeps working);
   `ShortcutService.ValidateUrl` accepts any absolute URI — validate on one side
   only, the UI is the gate.
+- TypeScript: a context menu's trigger zone is what its `AppMenu` wrapper renders **in the
+  DOM**, never what it nests in the component tree. React bubbles a portal's events up the
+  component tree, so a dialog opened from a card would otherwise answer a right-click that
+  belongs to the page behind it; `AppMenu.handleContextMenu` returns when the event's target
+  is outside `currentTarget`, which leaves the browser's own menu to that surface.
 - Central package management: add package versions in the solution's
   `Directory.Packages.props` (`api/` for the API, `e2e/` for tests),
   references in csproj files.

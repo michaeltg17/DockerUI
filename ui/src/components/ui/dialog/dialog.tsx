@@ -149,7 +149,10 @@ export const Dialog = ({
           // The panel is the dialog's scroll container: content taller than the
           // panel scrolls inside it, and overscroll-behavior contains the wheel
           // there, so maxing a dialog's scrollbar never scrolls the page behind.
-          'w-full max-w-md overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-lg',
+          // The height bound is what makes that true rather than only intended:
+          // a centered panel with no bound just grows past a short window and
+          // its top - the title, the first field - becomes unreachable.
+          'w-full max-h-full max-w-md overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-lg',
           className,
         )}
       >

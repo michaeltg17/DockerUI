@@ -35,4 +35,17 @@
     <EmbeddedResource Include="Features\Apps\Icons\app-icons.json" LogicalName="app-icons.json" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      What a run on this machine leaves in the project folder is never part of the image.
+      The web SDK treats **/*.json as content, so a developer's appstate.json (the default
+      state path is the application directory) is published, copied into the runtime stage as
+      root, and the container's own uid could then never write its state file again - the
+      dashboard answers 500 on the first thing it tries to remember. The DataProtection key
+      ring a host run creates beside it belongs to that run in the same way.
+    -->
+    <Content Remove="appstate.json;data-protection/**" />
+    <None Remove="appstate.json;data-protection/**" />
+  </ItemGroup>
+
 </Project>

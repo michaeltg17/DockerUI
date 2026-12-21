@@ -431,6 +431,12 @@ e2e/scenarios/kubernetes/kubeconfig*.yaml
 /appsettings.json
 /opencode.json
 
+# What a dashboard started on the host leaves where it was started - the default state path is
+# the application directory: the observed-state file and the session key ring. Never committed,
+# and api/Api.csproj keeps both out of the published image.
+/api/appstate.json
+/api/data-protection/
+
 # The MCP client wiring is per-machine (which skill catalog to opt into, server paths, LAN
 # addresses). What this repo used is recoverable from the file's history: git log -- opencode.jsonc
 /opencode.jsonc

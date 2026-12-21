@@ -399,7 +399,13 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   `MapFallbackToFile("index.html")` serves the SPA for all non-`/api` routes.
 - E2E: the suite builds `docker-ui-local:latest` only when the tag is missing,
   so re-run `docker build -t docker-ui-local:latest .` after changing API/UI
-  code, or the scenarios test the stale image. Individual tests can be run
+  code, or the scenarios test the stale image. That image is built from the
+  checkout, so what a dashboard run on the host left in `api/` would be baked into
+  it: the web SDK treats `**/*.json` as content, and `api/Api.csproj` removes
+  `appstate.json` and `data-protection/**` because a state file that arrives from the
+  build stage is root-owned, so the container's uid 1000 can never write it again
+  (every verb that remembers something answers 500) and its `KnownApps` would pre-seed
+  the scenario's baseline with the build machine's stacks. Individual tests can be run
   with `dotnet e2e/bin/Debug/net11.0/E2E.dll -method <Class.Method>` (the
   scenario fixture still brings up the full basic environment).
 - E2E: the browser fixture launches the locally installed Chrome

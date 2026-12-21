@@ -375,6 +375,10 @@ namespace Api.Features.Apps
                 SplitFrom: splitFrom)
             {
                 SplitServices = splitServices ?? [],
+                // What the operator set, not what this card shows: the edit dialog prefills from
+                // these so that saving a form it did not change writes no override.
+                IconOverride = perApp?.Icon,
+                UrlOverride = perApp?.Url,
             };
         }
 

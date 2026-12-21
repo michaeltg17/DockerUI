@@ -204,7 +204,13 @@ namespace Api.Features.Apps
                     AppCatalog.ResolveUrlOverride(key, settings, logger) ?? url,
                     [],
                     source,
-                    AppCatalog.IconHue(source, key));
+                    AppCatalog.IconHue(source, key))
+                {
+                    // The card's own link (the shortcut's url, the discovered endpoint) is never an
+                    // override; only what 'DockerUI:Apps' says about this card is.
+                    IconOverride = settings?.Icon,
+                    UrlOverride = settings?.Url,
+                };
 
                 (settings?.Hidden == true ? hidden : visible).Add(app);
             }

@@ -54,6 +54,21 @@ namespace Api.Domain
         /// empty when none.
         /// </summary>
         public string[] SplitServices { get; init; } = [];
+
+        /// <summary>
+        /// What this card's operator set for its icon, spelled exactly as the settings file holds it —
+        /// absent (null) is no override and the label, the images and the catalogs decide, an empty
+        /// string is an explicit 'no icon', a path is that icon. The dialog needs this because
+        /// <c>Icon</c> above is the resolved result: prefilling a form from it would turn every save
+        /// into an override the operator never chose.
+        /// </summary>
+        public string? IconOverride { get; init; }
+
+        /// <summary>
+        /// The url this card's operator set, or null when none is set and the url above is what the
+        /// runtime resolves (a published port, a shortcut's own link, a discovered endpoint).
+        /// </summary>
+        public string? UrlOverride { get; init; }
     }
 
     internal sealed record AppServiceDto(

@@ -32,8 +32,20 @@ export interface App {
    */
   displayName: string;
   icon: string | null;
+  /**
+   * What the operator set for this card's icon, spelled exactly as the settings file holds it:
+   * null is no override (the runtime's own icon decides), `''` is an explicit 'no icon', a path is
+   * that icon. `icon` above is the resolved result — a form prefilled from it turns every save into
+   * an override nobody chose, which is why the edit dialog reads this one instead.
+   */
+  iconOverride: string | null;
   state: AppState;
   url: string | null;
+  /**
+   * The url the operator set, or null when the url above is what the runtime resolves (a published
+   * port, a shortcut's own link, a discovered endpoint). Same reason as `iconOverride`.
+   */
+  urlOverride: string | null;
   services: AppService[];
   source: AppSource;
   /**

@@ -46,8 +46,10 @@ const EditAppDialogForm = ({
   const setSettings = useSetAppSettings();
 
   const [displayName, setDisplayName] = useState(app.displayName);
-  const [icon, setIcon] = useState(app.icon ?? '');
-  const [url, setUrl] = useState(app.url ?? '');
+  // The form starts from what the operator set, never from what the card shows: an icon or url the
+  // runtime resolved has no override, and prefilling one would pin it on the first plain save.
+  const [icon, setIcon] = useState<string | null>(app.iconOverride);
+  const [url, setUrl] = useState(app.urlOverride ?? '');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,12 +64,16 @@ const EditAppDialogForm = ({
     ? 'Enter a valid URL, e.g. https://example.com.'
     : null;
 
+  // The tile previews what the grid would show: no override is the card's own resolved icon,
+  // an explicit empty one is the initials tile, a path is that icon.
+  const previewIcon = icon === null ? app.icon : icon === '' ? null : icon;
+
   // Anything that would survive a save differs from what was shown on open;
   // while that is the case the backdrop must not close the dialog and lose it.
   const dirty =
     displayName.trim() !== app.displayName.trim() ||
-    url.trim() !== (app.url ?? '').trim() ||
-    (icon === '' ? null : icon) !== (app.icon ?? null);
+    url.trim() !== (app.urlOverride ?? '') ||
+    icon !== app.iconOverride;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -78,8 +84,10 @@ const EditAppDialogForm = ({
         key: app.key,
         settings: {
           displayName: displayName.trim(),
+          // Sent as the form holds it: null is 'let the dashboard resolve this', empty is the
+          // operator's own 'no icon', a path is that icon.
           icon,
-          url: url.trim().length === 0 ? '' : normalizeUrl(url),
+          url: url.trim().length === 0 ? null : normalizeUrl(url),
         },
       });
       onClose();
@@ -108,7 +116,7 @@ const EditAppDialogForm = ({
             className="shrink-0 self-start rounded-2xl transition-shadow hover:ring-2 hover:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <AppIcon
-              icon={icon === '' ? null : icon}
+              icon={previewIcon}
               name={displayName.trim() || app.name}
               hue={app.color}
               className="size-16 text-xl"
@@ -141,7 +149,9 @@ const EditAppDialogForm = ({
                   setUrl(event.target.value);
                   setError(null);
                 }}
-                placeholder="Auto-detected"
+                // Left empty while the card has no url override, with the address it opens shown
+                // as the hint: clearing the field is the way back to that, not a hidden default.
+                placeholder={app.url ?? 'Auto-detected'}
               />
               <FieldError error={urlError} />
             </label>
@@ -165,12 +175,16 @@ const EditAppDialogForm = ({
       {pickerOpen && (
         <IconPickerDialog
           icons={icons}
-          selected={icon === '' ? null : icon}
+          selected={icon}
           suggestion={{
             name: displayName.trim() || app.name,
             images: app.services
               .map((service) => service.image)
               .filter((image): image is string => image !== null),
+          }}
+          onAuto={() => {
+            setIcon(null);
+            setPickerOpen(false);
           }}
           onSelect={(path) => {
             setIcon(path ?? '');

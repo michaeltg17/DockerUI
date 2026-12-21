@@ -17,6 +17,13 @@ type IconPickerDialogProps = {
    * for this name (and container images), using the same catalogs as the apps.
    */
   suggestion?: { name: string; images?: string[] };
+  /**
+   * When set, 'Auto' means "let the dashboard resolve this card's icon": it clears the override
+   * instead of pinning the suggested path. An app card follows its runtime — its image and labels
+   * decide its icon tomorrow as they do today — while a shortcut has no runtime to follow, so its
+   * picker keeps pinning what Auto suggests.
+   */
+  onAuto?: () => void;
   onSelect: (icon: string | null) => void;
   onClose: () => void;
 };
@@ -30,6 +37,7 @@ export const IconPickerDialog = ({
   icons,
   selected,
   suggestion,
+  onAuto,
   onSelect,
   onClose,
 }: IconPickerDialogProps) => {
@@ -41,6 +49,14 @@ export const IconPickerDialog = ({
     suggestion?.images ?? [],
   );
   const autoIcon = suggested?.icon ?? null;
+
+  // Whether this card currently follows its runtime: only an app card can ('Auto' clears the
+  // override), and only when none is set. A shortcut's picker has no such state to show.
+  const followsRuntime = onAuto !== undefined && selected === null;
+
+  // The two state buttons are marked with the same accent the grid uses to mark a picked tile,
+  // so the current answer is recognisable in one place and the next.
+  const pressedClass = 'bg-accent text-accent-foreground';
 
   useEffect(() => {
     // The base dialog focuses the search box on open.
@@ -74,15 +90,27 @@ export const IconPickerDialog = ({
           <Button
             type="button"
             variant="outline"
-            disabled={autoIcon === null}
+            aria-pressed={followsRuntime}
+            className={followsRuntime ? pressedClass : undefined}
+            disabled={onAuto === undefined && autoIcon === null}
             title={
-              autoIcon !== null
-                ? `Use the ${iconLabel(autoIcon)} icon`
-                : isFetching
-                  ? 'Checking for a matching icon…'
-                  : 'No icon matches this name'
+              onAuto === undefined
+                ? autoIcon !== null
+                  ? `Use the ${iconLabel(autoIcon)} icon`
+                  : isFetching
+                    ? 'Checking for a matching icon…'
+                    : 'No icon matches this name'
+                : followsRuntime
+                  ? 'This card uses the icon the dashboard resolves for it'
+                  : 'Use the icon the dashboard resolves for this card'
             }
-            onClick={() => autoIcon !== null && onSelect(autoIcon)}
+            onClick={() => {
+              if (onAuto) {
+                onAuto();
+                return;
+              }
+              if (autoIcon !== null) onSelect(autoIcon);
+            }}
           >
             {autoIcon !== null ? (
               <img
@@ -97,7 +125,16 @@ export const IconPickerDialog = ({
             Auto
           </Button>
         )}
-        <Button type="button" variant="outline" onClick={() => onSelect(null)}>
+        {/* A card's icon has three answers, and each one is marked where it is chosen: a tile
+            in the grid below is the icon that was picked, 'None' is the operator's own no icon,
+            and 'Auto' is the card following what its runtime resolves. */}
+        <Button
+          type="button"
+          variant="outline"
+          aria-pressed={selected === ''}
+          className={selected === '' ? pressedClass : undefined}
+          onClick={() => onSelect(null)}
+        >
           None
         </Button>
       </div>

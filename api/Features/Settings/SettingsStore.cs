@@ -37,12 +37,14 @@ internal sealed class SettingsStore(AppSettingsStore store)
         });
 
     /// <summary>
-    /// Saves the display name, icon, and url overrides of the given card. A member the body leaves
-    /// out is not touched at all; an empty one is an explicit instruction: an empty name or url
-    /// clears the override so the card falls back to its runtime name/url, while an empty icon
-    /// persists an explicit 'no icon', so the card's auto-resolved icon stays off.
+    /// Saves the display name, icon, and url overrides of the given card, each member asked for as a
+    /// <see cref="SettingsMember"/>: a member the request leaves out is not touched at all, a string
+    /// writes it, and a member carried as null removes it — which is how a card gets back a value it
+    /// does not override, the name, icon or url its runtime resolves. An empty name or url asks for the
+    /// same removal; an empty icon does not, it persists an explicit 'no icon' so the card's
+    /// auto-resolved icon stays off.
     /// </summary>
-    public void SaveAppSettings(string appKey, string? displayName, string? icon, string? url)
+    public void SaveAppSettings(string appKey, SettingsMember? displayName, SettingsMember? icon, SettingsMember? url)
         => store.UpdateSection(section =>
         {
             var entry = GetAppEntry(section, appKey);
@@ -50,19 +52,21 @@ internal sealed class SettingsStore(AppSettingsStore store)
 
             // A name equal to the name the card would show anyway is not an override; the
             // comparison is with the key's own default name, never with the key itself.
-            if (displayName is not null)
+            if (displayName is { Value: var requestedName })
             {
-                var targetName = !string.IsNullOrWhiteSpace(displayName) && !string.Equals(displayName, AppKey.DefaultNameOf(appKey), StringComparison.Ordinal)
-                    ? displayName
+                var targetName = !string.IsNullOrWhiteSpace(requestedName) && !string.Equals(requestedName, AppKey.DefaultNameOf(appKey), StringComparison.Ordinal)
+                    ? requestedName
                     : null;
                 changed |= SetEntryValue(entry, nameof(AppUserSettings.Name), targetName);
             }
 
-            if (icon is not null)
-                changed |= SetEntryValue(entry, nameof(AppUserSettings.Icon), string.IsNullOrWhiteSpace(icon) ? string.Empty : icon);
+            // Null is 'no override' (the label, the images and the catalogs decide again); an empty
+            // string is the operator saying 'no icon', which is a different setting.
+            if (icon is { Value: var requestedIcon })
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Icon), requestedIcon is null ? null : requestedIcon.Length == 0 ? string.Empty : requestedIcon);
 
-            if (url is not null)
-                changed |= SetEntryValue(entry, nameof(AppUserSettings.Url), string.IsNullOrWhiteSpace(url) ? null : url);
+            if (url is { Value: var requestedUrl })
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Url), string.IsNullOrWhiteSpace(requestedUrl) ? null : requestedUrl);
 
             return changed && PruneAppEntry(section, appKey);
         });

@@ -84,11 +84,24 @@ through its socket.
   includes the map form older versions wrote, which cannot be read at all for the `:` separator
   reason above. A silently ignored entry would drop a hidden card, a pinned order or a color;
   there is no migration from the old name-keyed settings on purpose.
-- The runtime flow wins over the LAN flow: `LanService.ScanAndAddAsync` skips any endpoint
-  a docker/kubernetes app or an operator's shortcut already opens, and drops the discovered
-  record of it once a runtime starts exposing that address. Dedup is by `(host, port)`, never
-  by a card's name: `LanScanner` yields one finding per open endpoint, so one host serving two
-  probed ports is two cards.
+- The runtime flow wins over a LAN scan's list, never over an operator's cards: the scan marks an
+  endpoint a docker/kubernetes app or a shortcut already opens (`LanService.GetCoveredEndpointsAsync` →
+  `coveredByRuntime`, `existingShortcut`, `existingCard`) instead of hiding it, and the row says which
+  card covers it. The person reading the list decides - "Add anyway" is how a deliberate second card
+  for one address is made - and nothing is added, hidden or removed by a scan on its own. Dedup is by
+  `(host, port)`, never by a card's name: `LanScanner` yields one finding per open endpoint, so one
+  host serving two probed ports is two rows.
+- A LAN scan is a job the dashboard owns, not a request that answers with cards. `LanService` runs one
+  at a time (a second start 409s), can be stopped where it stands, keeps its rows in memory for the
+  process and never on disk, and pushes its counts over the hub (`lanScanUpdated`) as its two passes go:
+  an ICMP-echo liveness pass (`SOCK_DGRAM`, not `Ping` - the image has no `ping` program; where the
+  socket is refused every address goes on to the port sweep, which is slower but still right), then the
+  port sweep of the addresses that answered. Only the rows a person selects become cards
+  (`POST api/lan/scan/add`): one `ObservedLanCard` record in the state file plus the ordinary
+  `DockerUI:Apps[key].Hidden` setting, and those rows leave the list. `DockerUI:Lan` therefore holds
+  only what is true of the network - the subnet to offer, the addresses to leave out, whether to browse
+  mDNS. There is no `Ports` setting: the range belongs to the run, so a list of ports cannot go stale
+  in a file, and what a scan was asked for is part of its snapshot, not of the settings.
 - A shortcut is something a person typed; a discovered service is something the dashboard saw,
   and they live in different files. `DockerUI:Shortcuts` carries only hand-added links (`Name`,
   `Url`, `Icon`) and addresses them as `Shortcut:<name>`; what a LAN scan observed lives in the
@@ -136,9 +149,10 @@ through its socket.
   app owns and regenerates when missing: `auth.key`, the session signing key, and
   `appstate.json`, what the app *observed* — the baseline of cards it has seen (which is
   what makes a later one look new), a kubernetes workload's replica count from before its
-  last stop, a standalone pod's spec snapshot, and what a LAN scan found: one `LanCards`
-  record per open endpoint (its url, its page title, its favicon), which is where a
-  discovered card comes from. An observed value never goes in the settings
+  last stop, a standalone pod's spec snapshot, and one `LanCards` record for each
+  discovered card — for each endpoint a person turned into a card (its url, its page
+  title, its favicon), which is where that card comes from. What a scan merely reached
+  is not persisted: its rows live in memory, and only a chosen row has a record. An observed value never goes in the settings
   file: that file's whole value is that a `git diff` of it is a change someone made on
   purpose (#273). Per-card entries in both files are **lists whose entries carry a `Key`
   value**, never maps keyed by the card: `:` is the configuration provider's path separator,

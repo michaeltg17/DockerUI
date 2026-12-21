@@ -50,6 +50,12 @@ through its socket.
   component tree, so a dialog opened from a card would otherwise answer a right-click that
   belongs to the page behind it; `AppMenu.handleContextMenu` returns when the event's target
   is outside `currentTarget`, which leaves the browser's own menu to that surface.
+- TypeScript: a logs search is a view over a read, never a query parameter:
+  `ui/src/features/apps/log-lines.tsx` filters the text `GET /apps/logs` already
+  returned (the term never leaves the browser, so typing costs nothing and the read
+  stays what it was), and it keeps a unit's `=== <unit> ===` heading beside any line
+  under it — which container an answer came from is part of the answer, and a unit
+  with no match leaves the list.
 - Central package management: add package versions in the solution's
   `Directory.Packages.props` (`api/` for the API, `e2e/` for tests),
   references in csproj files.

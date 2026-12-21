@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Playwright;
 
 namespace E2E.Playwright;
@@ -36,6 +37,15 @@ public sealed partial class AppsPage(IPage page)
 
     /// <summary>A logs dialog, addressed by its accessible name (e.g. 'Docker UI logs' or 'web-stack logs').</summary>
     public ILocator LogsDialog(string title) => Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = title, Exact = true });
+
+    /// <summary>The search field every logs dialog offers (#240).</summary>
+    public ILocator LogsSearchBox => Page.GetByRole(AriaRole.Searchbox, new PageGetByRoleOptions { Name = "Search logs", Exact = true });
+
+    /// <summary>How many lines a logs search kept, the answer a term is typed for.</summary>
+    public ILocator LogsMatchCount => Page.GetByText(LogsMatchCountPattern());
+
+    [GeneratedRegex(@"\d+ of \d+ lines")]
+    private static partial Regex LogsMatchCountPattern();
 
     /// <summary>The dashboard rename dialog, addressed by its accessible name.</summary>
     public ILocator RenameDialog => Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Rename dashboard", Exact = true });

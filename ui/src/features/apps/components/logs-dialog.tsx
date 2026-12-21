@@ -1,5 +1,5 @@
-import { RefreshCw } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { RefreshCw, Search } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 
 import { Dialog } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
@@ -7,6 +7,12 @@ import { cn } from '@/utils/cn';
 
 import type { Logs } from '../api/get-logs';
 import { useLogs } from '../hooks/use-logs';
+import {
+  headingOf,
+  highlightLine,
+  isSearching,
+  searchLogLines,
+} from '../log-lines';
 
 type LogsDialogProps = {
   open: boolean;
@@ -40,14 +46,23 @@ export const LogsDialog = ({
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLPreElement>(null);
+  // The term this dialog is searched by. It is never sent to the api: it filters the
+  // text that read already returned, so typing costs nothing and the read stays what
+  // it was. It belongs to this opening of the dialog, not to the card.
+  const [term, setTerm] = useState('');
+  const searching = isSearching(term);
   // While true the view stays pinned to the newest lines; the user scrolling
   // up releases the pin so their position is respected.
   const stickToBottomRef = useRef(true);
 
-  // Re-arm the pin every time the dialog opens, so a freshly mounted scroll
-  // area starts at the end even when the logs are served from the cache.
+  // Re-arm the pin and start an open of the dialog unsearched, so a freshly mounted
+  // scroll area starts at the end and a card's logs are not quietly filtered by a
+  // term typed minutes ago.
   useEffect(() => {
-    if (open) stickToBottomRef.current = true;
+    if (open) {
+      stickToBottomRef.current = true;
+      setTerm('');
+    }
   }, [open]);
 
   // Pin to the most recent lines as the content is laid out and grows. A
@@ -74,7 +89,7 @@ export const LogsDialog = ({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [open, data]);
+  }, [open, data, term]);
 
   const releasePinIfScrolledUp = () => {
     const scroller = scrollRef.current;
@@ -83,7 +98,50 @@ export const LogsDialog = ({
       scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
   };
 
+  const search = (value: string) => {
+    setTerm(value);
+    // A search is a request for its newest answer, so the filtered view opens at the end.
+    stickToBottomRef.current = true;
+  };
+
   if (!open) return null;
+
+  const logs = data?.available === false ? null : (data?.logs ?? null);
+  const hasLogs = !isPending && !isError && logs !== null && logs.length > 0;
+  const result =
+    searching && logs !== null && logs.length > 0
+      ? searchLogLines(logs, term)
+      : null;
+
+  // What a search leaves on the screen: the matching lines, each under the heading of the
+  // unit it came from - which container an answer belongs to is part of the answer.
+  const searchView = () =>
+    result === null ? null : result.sections.length === 0 ? (
+      <p className="py-12 text-center text-sm text-muted-foreground">
+        No line contains &ldquo;{term.trim()}&rdquo;. Clear the search to see
+        the logs again.
+      </p>
+    ) : (
+      <pre
+        ref={contentRef}
+        className="whitespace-pre-wrap break-words font-mono text-xs leading-5"
+      >
+        {result.sections.map((section, sectionIndex) => (
+          <Fragment key={sectionIndex}>
+            {section.unit === null
+              ? null
+              : [...highlightLine(headingOf(section.unit), term), '\n']}
+            {section.lines.map((line, lineIndex) => (
+              <Fragment key={lineIndex}>
+                {highlightLine(line, term)}
+                {'\n'}
+              </Fragment>
+            ))}
+            {'\n'}
+          </Fragment>
+        ))}
+      </pre>
+    );
 
   return (
     <Dialog
@@ -106,6 +164,36 @@ export const LogsDialog = ({
         </button>
       }
     >
+      {hasLogs && (
+        // shrink-0: this is the dialog's fixed part; on a short window it is the log
+        // view that shrinks and scrolls.
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2">
+          <Search
+            className="size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={term}
+            onChange={(event) => search(event.target.value)}
+            aria-label="Search logs"
+            placeholder="Search these logs"
+            className="h-8 w-full max-w-xs rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          {searching && result !== null && (
+            // role=status: the count answers a term as it is typed, and a person who
+            // cannot see the list needs to hear that it changed.
+            <span
+              role="status"
+              className="shrink-0 text-xs text-muted-foreground"
+            >
+              {result.matched === 0
+                ? 'No matching lines'
+                : `${result.matched} of ${result.total} lines`}
+            </span>
+          )}
+        </div>
+      )}
       <div
         ref={scrollRef}
         onScroll={releasePinIfScrolledUp}
@@ -133,12 +221,14 @@ export const LogsDialog = ({
             Logs are only available when the dashboard runs in a Docker
             container.
           </p>
-        ) : data?.logs ? (
+        ) : result !== null ? (
+          searchView()
+        ) : logs !== null && logs.length > 0 ? (
           <pre
             ref={contentRef}
             className="whitespace-pre-wrap break-words font-mono text-xs leading-5"
           >
-            {data.logs}
+            {logs}
           </pre>
         ) : (
           <p className="py-12 text-center text-sm text-muted-foreground">

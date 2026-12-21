@@ -30,6 +30,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     /// <summary>How long to let a context menu answer a click before claiming none opened.</summary>
     const int ContextMenuSettleMs = 250;
 
+    /// <summary>How long to let a log search apply before claiming its answer is wrong.</summary>
+    const int LogsSearchTimeoutSeconds = 15;
+
+    /// <summary>How often to recount the log lines while waiting for a search's answer.</summary>
+    const int LogsSearchPollDelayMs = 100;
+
     [Fact]
     public async Task Uses_the_logo_as_favicon_in_light_and_dark_variants()
     {
@@ -208,6 +214,130 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .GetByText("Now listening on")
             .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
     }
+
+    [Fact]
+    public async Task Searching_the_logs_leaves_only_the_lines_that_contain_the_term()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        // The dashboard's own logs are used here because two of their lines are known to the
+        // host that writes them: ASP.NET Core logs its listen address and its content root
+        // beside each other at startup, so one term selects one of them and not the other.
+        var dialog = await OpenDashboardLogsAsync(apps);
+        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because the host logs its listen address at startup");
+
+        await apps.LogsSearchBox.FillAsync("Content root path");
+
+        await WaitForLogLinesAsync(dialog, "Content root path", HasAny, "because the lines the term names stay on screen");
+        await WaitForLogLinesAsync(dialog, "Now listening on", HasNone, "because a search shows the lines that contain the term, not the whole read");
+
+        // The count is what makes "one line" a result rather than a broken filter.
+        (await apps.LogsMatchCount.First.IsVisibleAsync())
+            .Should().BeTrue("because a term answers how many of the lines it kept");
+
+        // Clearing it is not a new read: the same text is there again.
+        await apps.LogsSearchBox.FillAsync(string.Empty);
+        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because clearing the term shows the read that was already made");
+        await WaitForLogLinesAsync(dialog, "Content root path", HasAny, "because the whole read is back, not a shorter one");
+    }
+
+    [Fact]
+    public async Task A_logs_search_names_the_unit_whose_lines_matched()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
+
+        // web-stack runs an nginx and a redis service, and the api heads each unit's lines with
+        // '=== <service> ===' (the section test above asserts both headings). A term that belongs
+        // to one unit must not leave the other unit's heading on the screen: which container an
+        // answer came from is part of the answer, and a heading that stayed would say otherwise.
+        var cardMenu = await apps.OpenCardMenuAsync("web-stack");
+        await AppsPage.MenuItem(cardMenu, "View logs").ClickAsync();
+
+        var dialog = apps.LogsDialog("web-stack logs");
+        await WaitForLogLinesAsync(dialog, "=== nginx ===", HasAny, "because the fixture's stack runs an nginx service");
+        await WaitForLogLinesAsync(dialog, "=== redis ===", HasAny, "because it runs a redis service beside it");
+
+        await apps.LogsSearchBox.FillAsync("redis");
+
+        await WaitForLogLinesAsync(dialog, "=== redis ===", HasAny, "because that unit's section is what the term belongs to");
+        await WaitForLogLinesAsync(dialog, "=== nginx ===", HasNone, "because the nginx unit's lines do not contain the term, so its section is not part of the answer");
+        (await apps.LogsMatchCount.First.IsVisibleAsync())
+            .Should().BeTrue("because the answer says how many lines it kept, which is what an empty section means");
+    }
+
+    [Fact]
+    public async Task A_logs_term_no_line_contains_says_so_and_clearing_brings_the_read_back()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        const string term = "no-line-says-this-docker-ui-e2e";
+
+        var dialog = await OpenDashboardLogsAsync(apps);
+        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because the host logs its listen address at startup");
+
+        await apps.LogsSearchBox.FillAsync(term);
+
+        // An empty answer says it is empty and names the term it is about, rather than showing
+        // an empty panel that reads like the logs went away.
+        await WaitForLogLinesAsync(dialog, $"No line contains \u201C{term}\u201D", HasAny, "because an empty answer says so and names the term");
+        await WaitForLogLinesAsync(dialog, "Now listening on", HasNone, "because no line contains the term");
+
+        await apps.LogsSearchBox.FillAsync(string.Empty);
+        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because clearing the term shows the read that was already made");
+    }
+
+    /// <summary>Opens the dashboard's own logs through the dashboard menu and returns the dialog.</summary>
+    static async Task<ILocator> OpenDashboardLogsAsync(AppsPage apps)
+    {
+        var menu = await apps.OpenDashboardMenuAsync();
+        await AppsPage.MenuItem(menu, "View logs").ClickAsync();
+
+        var dialog = apps.LogsDialog("Docker UI logs");
+        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        return dialog;
+    }
+
+    /// <summary>
+    /// Waits until the log lines of a dialog satisfy an expectation about how many of them contain the
+    /// given text. A count rather than a locator wait, for two reasons this feature needs both: a filtered
+    /// answer may hold the same line more than once (a dashboard that restarted its own container logged
+    /// its startup block twice), and a Playwright strict-mode wait refuses an ambiguous locator - which a
+    /// marked-up match makes worse, since every highlighted occurrence is its own element. And "no line
+    /// contains it" is a real claim here, which waiting for something to be visible cannot express.
+    /// </summary>
+    static async Task WaitForLogLinesAsync(
+        ILocator dialog,
+        string text,
+        Func<int, bool> expectation,
+        string because)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(LogsSearchTimeoutSeconds);
+
+        while (true)
+        {
+            if (expectation(await dialog.GetByText(text).CountAsync()))
+                return;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException(
+                    $"The lines containing '{text}' never satisfied the expectation, {because}.");
+
+            await Task.Delay(LogsSearchPollDelayMs, TestContext.Current.CancellationToken);
+        }
+    }
+
+    static bool HasAny(int count) => count > 0;
+
+    static bool HasNone(int count) => count == 0;
 
     [Fact]
     public async Task Maxing_a_dialog_scrollbar_does_not_scroll_the_page_behind()

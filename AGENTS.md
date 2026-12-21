@@ -55,7 +55,13 @@ through its socket.
   watch (`AppStateMonitor.RefreshConfigurationIfChanged`, its `DateTimeOffset.MinValue`
   sentinel) both treat their first observation as the baseline and act only on later
   changes. The `KnownApps` baseline grows on purpose — pruning it would re-tag a
-  redeployed stack as new.
+  redeployed stack as new. What is observed is a set of **card keys**, so every kind of card
+  is in it — a container, a shortcut, a discovered service — and its 'new' badge is stamped
+  from that one observation (`AppService.PersistAppNewness`, `BuildShortcutApps`): a card
+  that just appeared has to be findable whatever brought it. On the first build after this
+  reaches an existing install, every shortcut and LAN card that predates it badges once,
+  because its key was never in a baseline that only ever held runtime cards; each clears
+  on the first interaction, and no card is hidden or reordered by it.
 - A card's identity is its **card key**, never a name: `AppKey` (`api/Domain/`) is the
   grammar (`Docker:<project>`, `Docker:<project>:<service>`, `Docker:Container:<name>`,
   `Kubernetes:<ns>:<Kind>:<name>`, `Shortcut:<name>`, `Lan:<host>:<port>`) and the only way
@@ -95,21 +101,32 @@ through its socket.
   card came from a container, a shortcut or a scan (`AppService.TryResolveCardAsync`,
   `SettingsStore.SaveAppHidden`).
 - A settings verb patches, it does not overwrite. `SetAppSettingsEndpoint` reads its body as a JSON
-  merge patch (RFC 7386) and `SettingsStore.SaveAppSettings` takes each member as a `SettingsMember`:
-  a member the request leaves out is untouched, a string writes one, `null` removes one — which is how
-  a field goes back to what the runtime resolves. A card's `Icon` is tri-state and its three answers
-  are three settings: a path, `""` (the operator's own "no icon", which suppresses the inference
-  below) and no member at all (no decision). `AppDto` keeps that apart too — `IconOverride`/`UrlOverride`
-  are what the operator set, `Icon`/`Url` what the card shows — and a dialog prefills from the
-  overrides: a form prefilled from resolved values turns an ordinary save into an override nobody chose.
-- Icon hues are derived, never stored: `AppCatalog.IconHue(source, key)` is the only
-  place a card's default hue is resolved (a hash of the source and the card key), and
-  the `Color` member of the card's `DockerUI:Apps` entry — a value only the *user*
-  sets, never the app — is the one
-  hue that can appear in the settings file (it overrides a runtime card's derived hue;
-  shortcut and LAN cards always use the derived one). Nothing may persist a decided hue:
-  the same card has to come back in the same color in a fresh process with an empty
-  settings file.
+  merge patch (RFC 7386) and `SettingsStore.SaveAppSettings` takes each member as a
+  `SettingsMember<TValue>`: a member the request leaves out is untouched, a value writes one, `null`
+  removes one — which is how a field goes back to what the runtime resolves. The one type covers text
+  (name, icon, url) and a number (`Color`) because the three answers are the same shape for either;
+  the value is written in the type the file would hold by hand, so a hue is a JSON number. A card's
+  `Icon` is tri-state and its three answers are three settings: a path, `""` (the operator's own
+  "no icon", which suppresses the inference below) and no member at all (no decision). `AppDto` keeps
+  that apart too — `IconOverride`/`UrlOverride`/`ColorOverride` are what the operator set,
+  `Icon`/`Url`/`Color` what the card shows — and a dialog prefills from the overrides: a form
+  prefilled from resolved values turns an ordinary save into an override nobody chose, and "take it
+  back" would have nothing to mean.
+- A hue is persisted only when a person chose it — by hand in the file or in a card's dialog. The app
+  never invents one: `AppCatalog.IconHue(source, key)` is the only place a default hue is resolved (a
+  hash of the source and the card key), so a settings file with no `Color` member and every card
+  nobody touched still reproduce their colors in a fresh process. `AppUserSettings.MaxIconHue` is the
+  one bound, read both by the settings validator (a hand-written `Color` outside it is a boot error)
+  and by the verb that saves one. A card's dialog offers the wheel in steps plus `Auto`, and
+  `Auto` *removes the member* rather than writing the derived number — that is the difference between
+  a color that was decided and a color that is derived, and it is why a stack that is removed and
+  redeployed keeps its color while an untouched card keeps nothing in the file. A shortcut created
+  through its dialog is the one color written by a verb other than the settings one
+  (`ShortcutService.CreateAsync`): the card-settings verb addresses a card by its key, and a card that
+  does not exist yet cannot be addressed. A hue moves with the card, not with the key it was filed
+  under first — `SettingsStore.RenameAppEntry` re-keys the whole entry when a shortcut is renamed.
+  Choosing `Auto` *while renaming* therefore moves the color once, because the derived hue follows the
+  new key: deliberate, and only ever on an explicit `Auto`.
 - Persistent state has exactly three homes, and every value belongs to one of them:
   the **settings file** is intent (git-tracked, hand-editable, rewritten in place — cards by
   card key, order, splits, the shortcuts a person typed, the auth *mode* and *where* the

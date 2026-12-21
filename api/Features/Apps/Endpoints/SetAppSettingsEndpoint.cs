@@ -3,13 +3,14 @@ using Api.Exceptions;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Settings;
+using Api.Settings;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Api.Features.Apps.Endpoints
 {
     /// <summary>
-    /// PUT /api/apps/settings?app=&lt;key&gt; — the display name, icon and url overrides of a card,
+    /// PUT /api/apps/settings?app=&lt;key&gt; — the display name, icon, url and color overrides of a card,
     /// keyed by its card key in 'DockerUI:Apps'. Any card can be addressed this way, including a
     /// shortcut or a discovered service: these are the settings of a card, not of a runtime unit.
     /// </summary>
@@ -20,6 +21,7 @@ namespace Api.Features.Apps.Endpoints
         const string DisplayNameMember = "displayName";
         const string IconMember = "icon";
         const string UrlMember = "url";
+        const string ColorMember = "color";
 
         public static void Map(IEndpointRouteBuilder group)
         {
@@ -43,9 +45,10 @@ namespace Api.Features.Apps.Endpoints
 
                 settingsStore.SaveAppSettings(
                     app,
-                    Member(overrides, DisplayNameMember),
-                    Member(overrides, IconMember),
-                    Member(overrides, UrlMember));
+                    TextMember(overrides, DisplayNameMember),
+                    TextMember(overrides, IconMember),
+                    TextMember(overrides, UrlMember),
+                    HueMember(overrides));
 
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
@@ -53,18 +56,36 @@ namespace Api.Features.Apps.Endpoints
         }
 
         /// <summary>
-        /// One member of the body as the store asks for it: absent when the body does not name it, a
+        /// One text member of the body as the store asks for it: absent when the body does not name it, a
         /// string when it carries one, null when it carries null — the three cases of JSON Merge Patch
         /// (RFC 7386), which is what lets a card be set back to a value it does not override. Anything
         /// that is not text or null is a malformed request; any other member of the body changes nothing.
         /// </summary>
-        static SettingsMember? Member(JsonObject body, string wireName) =>
+        static SettingsMember<string?>? TextMember(JsonObject body, string wireName) =>
             body.TryGetPropertyValue(wireName, out var member)
                 ? member switch
                 {
-                    null => new SettingsMember(null),
-                    JsonValue text when text.TryGetValue<string>(out var value) => new SettingsMember(value),
+                    null => new SettingsMember<string?>(null),
+                    JsonValue text when text.TryGetValue<string>(out var value) => new SettingsMember<string?>(value),
                     _ => throw new BadHttpRequestException($"'{wireName}' must be text or null."),
+                }
+                : null;
+
+        /// <summary>
+        /// The color member, in the same three cases as the text members. A hue is a whole number of
+        /// degrees, and the bound is the one the setting itself defines: a hand-written settings file is
+        /// refused at boot for the same range this verb refuses in a request, so neither lets a card be
+        /// given a color nothing can render.
+        /// </summary>
+        static SettingsMember<int?>? HueMember(JsonObject body) =>
+            body.TryGetPropertyValue(ColorMember, out var member)
+                ? member switch
+                {
+                    null => new SettingsMember<int?>(null),
+                    JsonValue number when number.TryGetValue(out int hue)
+                        && hue is >= 0 and <= AppUserSettings.MaxIconHue => new SettingsMember<int?>(hue),
+                    _ => throw new BadHttpRequestException(
+                        $"'{ColorMember}' must be a whole hue between 0 and {AppUserSettings.MaxIconHue} degrees, or null."),
                 }
                 : null;
     }

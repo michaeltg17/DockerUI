@@ -106,6 +106,13 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         app.GetProperty("displayName").GetString().Should().Be(ServiceTitle, "because the card is enriched with the page title");
         app.GetProperty("url").GetString().Should().Be($"http://{ServiceIp}", "because the service is discovered on port 80");
         app.GetProperty("icon").ValueKind.Should().Be(JsonValueKind.Null, "because the demo service serves no favicon");
+
+        // A service the scan just found is a card the dashboard had not seen, which is exactly what the
+        // 'new' tag means - the observation is made of card keys, not of how a card came to exist.
+        app.GetProperty("isNew").GetBoolean()
+            .Should().BeTrue("because a card discovered after the baseline is tagged like any new card");
+
+        await apps.NewTag(ServiceTitle).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
     }
 
     [Fact]

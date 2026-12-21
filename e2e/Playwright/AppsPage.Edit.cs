@@ -2,7 +2,7 @@ using Microsoft.Playwright;
 
 namespace E2E.Playwright;
 
-/// <summary>AppsPage part: the app edit dialog (name, icon, url).</summary>
+/// <summary>AppsPage part: the card edit dialog (name, icon, url, color).</summary>
 public sealed partial class AppsPage
 {
     /// <summary>The app edit dialog, addressed by its accessible name ('Edit {name}').</summary>

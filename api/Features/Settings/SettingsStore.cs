@@ -37,14 +37,19 @@ internal sealed class SettingsStore(AppSettingsStore store)
         });
 
     /// <summary>
-    /// Saves the display name, icon, and url overrides of the given card, each member asked for as a
-    /// <see cref="SettingsMember"/>: a member the request leaves out is not touched at all, a string
-    /// writes it, and a member carried as null removes it — which is how a card gets back a value it
-    /// does not override, the name, icon or url its runtime resolves. An empty name or url asks for the
-    /// same removal; an empty icon does not, it persists an explicit 'no icon' so the card's
-    /// auto-resolved icon stays off.
+    /// Saves the display name, icon, url and color overrides of the given card, each member asked for as
+    /// a <see cref="SettingsMember{TValue}"/>: a member the request leaves out is not touched at all, a
+    /// value writes it, and a member carried as null removes it — which is how a card gets back what it
+    /// does not override, the name, icon, url or derived color its runtime and the dashboard resolve.
+    /// An empty name or url asks for the same removal; an empty icon does not, it persists an explicit
+    /// 'no icon' so the card's auto-resolved icon stays off.
     /// </summary>
-    public void SaveAppSettings(string appKey, SettingsMember? displayName, SettingsMember? icon, SettingsMember? url)
+    public void SaveAppSettings(
+        string appKey,
+        SettingsMember<string?>? displayName,
+        SettingsMember<string?>? icon,
+        SettingsMember<string?>? url,
+        SettingsMember<int?>? color)
         => store.UpdateSection(section =>
         {
             var entry = GetAppEntry(section, appKey);
@@ -68,6 +73,11 @@ internal sealed class SettingsStore(AppSettingsStore store)
             if (url is { Value: var requestedUrl })
                 changed |= SetEntryValue(entry, nameof(AppUserSettings.Url), string.IsNullOrWhiteSpace(requestedUrl) ? null : requestedUrl);
 
+            // A hue is stored only because a person chose it; removing the member is what gives a card
+            // back the color the dashboard derives from its identity.
+            if (color is { Value: var requestedHue })
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Color), requestedHue);
+
             return changed && PruneAppEntry(section, appKey);
         });
 
@@ -87,6 +97,16 @@ internal sealed class SettingsStore(AppSettingsStore store)
 
             return true;
         });
+
+    /// <summary>
+    /// Renames a card's whole settings entry so a card that changes its key (a renamed manual
+    /// shortcut) keeps what its operator chose about it: the display name, icon, url, color and
+    /// hidden state all live in that one entry. Does nothing when the key does not change (a
+    /// discovered card is keyed by its endpoint) or when the card has no entry at all.
+    /// </summary>
+    public void RenameAppEntry(string oldKey, string newKey)
+        => store.UpdateSection(section =>
+            CardEntries.MoveEntry(section, nameof(DockerUISettings.Apps), oldKey, newKey));
 
     /// <summary>
     /// Saves the custom display order (a list of card keys) in the 'DockerUI:Order' setting.
@@ -254,5 +274,12 @@ internal sealed class SettingsStore(AppSettingsStore store)
     /// state never rewrites the settings file.
     /// </summary>
     static bool SetEntryValue(JsonObject entry, string member, string? target) =>
+        CardEntries.SetValue(entry, member, target);
+
+    /// <summary>
+    /// The same for a member that holds a number: the settings file keeps it as a number, the way a
+    /// person editing the file would write it.
+    /// </summary>
+    static bool SetEntryValue(JsonObject entry, string member, int? target) =>
         CardEntries.SetValue(entry, member, target);
 }

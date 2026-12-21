@@ -379,6 +379,7 @@ namespace Api.Features.Apps
                 // these so that saving a form it did not change writes no override.
                 IconOverride = perApp?.Icon,
                 UrlOverride = perApp?.Url,
+                ColorOverride = perApp?.Color,
             };
         }
 

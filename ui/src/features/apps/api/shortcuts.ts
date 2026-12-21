@@ -12,8 +12,12 @@ export const suggestIcon = (name: string, images: string[]) =>
     silentError: true,
   });
 
-export const addShortcut = (shortcut: Shortcut) =>
-  http.post<Shortcut[]>('/shortcuts', shortcut);
+// The color travels beside the link rather than inside it: it is a setting of the card this link
+// becomes ('DockerUI:Apps[Shortcut:<name>].Color'), and this is the one moment it cannot be written
+// there directly — the card-settings verb addresses a card by its key, and a shortcut that has not been
+// created has no card to address yet.
+export const addShortcut = (shortcut: Shortcut, color: number | null) =>
+  http.post<Shortcut[]>('/shortcuts', { ...shortcut, color });
 
 // A shortcut is identified inside 'DockerUI:Shortcuts' by its name, which may contain
 // anything, so it travels as a query value rather than a path segment.

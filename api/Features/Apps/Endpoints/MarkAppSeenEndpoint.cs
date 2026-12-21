@@ -26,8 +26,9 @@ namespace Api.Features.Apps.Endpoints
             {
                 AppKeyValidator.Validate(app);
 
-                // Resolve against the raw container list so hidden apps still count as existing.
-                if (!await appService.TryResolveAppAsync(app, cancellationToken).ConfigureAwait(false))
+                // Any card can carry the tag - a container, a shortcut, a discovered service - so the
+                // card is resolved the way the settings endpoints resolve it, not as a runtime app.
+                if (!await appService.TryResolveCardAsync(app, cancellationToken).ConfigureAwait(false))
                     throw new AppNotFoundException(app);
 
                 appStateStore.MarkAppSeen(app);

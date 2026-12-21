@@ -7,10 +7,13 @@ namespace Api.Features.Shortcuts.Endpoints
         public static void Map(IEndpointRouteBuilder group)
         {
             group.MapPost("/", async (
-                Shortcut input,
+                ShortcutRequest input,
                 ShortcutService shortcutService,
                 CancellationToken cancellationToken) =>
-                Results.Ok(await shortcutService.CreateAsync(input, cancellationToken).ConfigureAwait(false)));
+                Results.Ok(await shortcutService.CreateAsync(
+                    new Shortcut(input.Name, input.Url, input.Icon),
+                    input.Color,
+                    cancellationToken).ConfigureAwait(false)));
         }
     }
 }

@@ -9,13 +9,15 @@ using Xunit;
 namespace E2E.Tests.Basic;
 
 /// <summary>
-/// End-to-end tests for the 'new' tag on newly detected docker apps: the dashboard's
-/// first observation of the app list is the baseline (tagging nothing), a stack that
-/// appears later is tagged 'new' until the user's first interaction with its card, and
-/// the tag survives reloads in between. The observation lives in the state file the
-/// dashboard writes for itself (appstate.json, in its state directory), so the test
-/// deletes that file to make the dashboard observe from scratch, stops a leftover stack,
-/// and waits for the fresh baseline before it brings the stack up.
+/// End-to-end tests for the 'new' tag on cards that appeared after the dashboard's first observation:
+/// that first observation is the baseline (tagging nothing), anything the dashboard sees later is
+/// tagged 'new' until the user's first interaction with its card, and the tag survives reloads in
+/// between. The observation is the same for every kind of card - a compose stack the daemon reports, a
+/// shortcut an operator adds through its dialog - because it is made of card keys, and the tag is what
+/// makes a new card findable in a grid of familiar ones. The record lives in the state file the
+/// dashboard writes for itself (appstate.json, in its state directory), so a test deletes that file to
+/// make the dashboard observe from scratch, takes the card it wants to appear out of the way first, and
+/// waits for the fresh baseline before it brings the card up.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -81,6 +83,78 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
         finally
         {
             await DockerCli.EnsureSucceededAsync(NewStackDirectory, ["compose", "down"], cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task A_shortcut_added_after_the_baseline_carries_the_same_tag()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string name = "E2E New Tag Shortcut";
+        const string cardKey = "Shortcut:E2E New Tag Shortcut";
+
+        // A crashed previous run may have left the shortcut behind: it must be gone when the dashboard
+        // re-baselines, and the delete is a no-op when it already is.
+        using var client = new HttpClient();
+        await client.DeleteAsync(new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
+        await WaitUntilCardIsGoneAsync(client, cardKey, cancellationToken);
+
+        await environment.DeleteAppStateAsync(cancellationToken);
+
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        // The reset has landed: the baseline is back and does not know this card, so the card this
+        // test creates next is the one thing that can be tagged.
+        await WaitUntilBaselineExcludesAsync(cardKey, cancellationToken);
+
+        try
+        {
+            // A shortcut added through its dialog is a card that just appeared, and it is tagged like
+            // one: the same cue for a link someone typed as for a stack that was just deployed.
+            var dialog = await apps.OpenAddShortcutDialogAsync(name, "https://example.com/new");
+            await AppsPage.SubmitShortcutDialogAsync(dialog);
+
+            await apps.WaitForAppAsync(name);
+            await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+
+            // The tag persists across reloads until the first interaction with the card...
+            await apps.Page.ReloadAsync();
+            await apps.WaitForAppAsync(name);
+            await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+
+            // ...and any action in the card's menu is that interaction: Edit opens the dialog, and the
+            // tag is gone behind it.
+            await apps.OpenEditDialogAsync(name);
+            await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+            await apps.ClickDialogBackdropAsync();
+        }
+        finally
+        {
+            await client.DeleteAsync(new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
+        }
+    }
+
+    /// <summary>Waits until the dashboard no longer lists the given card.</summary>
+    async Task WaitUntilCardIsGoneAsync(HttpClient client, string cardKey, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+
+        while (true)
+        {
+            using var response = await client.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
+            response.EnsureSuccessStatusCode();
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+
+            if (document.RootElement.EnumerateArray().All(card => card.GetProperty("key").GetString() != cardKey))
+                return;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"The dashboard still lists the card '{cardKey}'.");
+
+            await Task.Delay(TimeSpan.FromSeconds(0.5), cancellationToken);
         }
     }
 

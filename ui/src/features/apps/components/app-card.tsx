@@ -134,6 +134,23 @@ export const AppCard = ({
     if (event.button === 1) event.preventDefault();
   };
 
+  // Selecting any action is the first interaction with the card, which clears its 'new' tag; the
+  // submenu entries (Split services) count the same. Every card kind wraps its menu this way, because
+  // every card kind can carry the tag.
+  const withInteraction = (item: AppMenuItem): AppMenuItem => {
+    const onSelect = item.onSelect;
+    return {
+      ...item,
+      onSelect: onSelect
+        ? () => {
+            reportInteraction();
+            onSelect();
+          }
+        : undefined,
+      children: item.children?.map(withInteraction),
+    };
+  };
+
   if (!isRuntimeApp) {
     // A discovered service is not a record anyone can edit away: it is a card because something
     // answers on that port. What can be done to it is re-check what its page shows, give it a name
@@ -177,7 +194,7 @@ export const AppCard = ({
               onSelect: () => setDeleteOpen(true),
             },
           ]),
-    ];
+    ].map(withInteraction);
 
     return (
       <>
@@ -195,12 +212,15 @@ export const AppCard = ({
               {...cardDragProps}
               className={cn(cardClasses, isDragging && 'opacity-50')}
             >
-              <AppIcon
-                icon={app.icon}
-                name={app.displayName}
-                hue={app.color}
-                className="size-24 text-3xl"
-              />
+              <div className="relative">
+                <AppIcon
+                  icon={app.icon}
+                  name={app.displayName}
+                  hue={app.color}
+                  className="size-24 text-3xl"
+                />
+                {isNew && <NewTag />}
+              </div>
               <h3 className="max-w-full truncate text-sm font-medium">
                 {app.displayName}
               </h3>
@@ -227,14 +247,11 @@ export const AppCard = ({
             onClose={() => setEditing(false)}
           />
         ) : (
+          // A shortcut is the card's own record, so its dialog edits the card: the link comes from the
+          // record, the color is the card's setting, and a rename moves those settings with it.
           <ShortcutDialog
             open={editing}
-            initial={{
-              name: app.name,
-              icon: app.icon,
-              url: app.url ?? '',
-            }}
-            hue={app.color}
+            app={app}
             onClose={() => setEditing(false)}
           />
         )}
@@ -292,22 +309,6 @@ export const AppCard = ({
         selected: true,
       })),
     ],
-  };
-
-  // Selecting any action is the first interaction with the card, which clears
-  // its 'new' tag; the submenu entries (Split services) count the same.
-  const withInteraction = (item: AppMenuItem): AppMenuItem => {
-    const onSelect = item.onSelect;
-    return {
-      ...item,
-      onSelect: onSelect
-        ? () => {
-            reportInteraction();
-            onSelect();
-          }
-        : undefined,
-      children: item.children?.map(withInteraction),
-    };
   };
 
   const actions: AppMenuItem[] = [
@@ -385,12 +386,7 @@ export const AppCard = ({
                   isDimmed && 'brightness-50',
                 )}
               />
-              {isNew && (
-                // Centered on the icon's top edge: half the tag inside, half outside.
-                <span className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-primary-foreground">
-                  New
-                </span>
-              )}
+              {isNew && <NewTag />}
               {(app.state === 'stopped' || problem !== null) && (
                 <span
                   role="button"
@@ -482,6 +478,18 @@ export const AppCard = ({
     </>
   );
 };
+
+/**
+ * The 'new' tag: this card appeared after the dashboard's first observation and nobody has used it
+ * yet. Every card kind renders it the same way, so a new shortcut or a newly discovered service is as
+ * findable as a stack that was just deployed.
+ */
+const NewTag = () => (
+  // Centered on the icon's top edge: half the tag inside, half outside.
+  <span className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-primary-foreground">
+    New
+  </span>
+);
 
 /** The vertical bar marking where the dragged card will be placed. */
 const DropIndicator = () => (

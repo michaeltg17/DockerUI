@@ -14,6 +14,13 @@ namespace Api.Settings
     internal sealed record AppUserSettings
     {
         /// <summary>
+        /// The highest valid icon hue: hues are whole degrees of the 360-degree color wheel. This is
+        /// the bound next to the setting it bounds, so the settings validator and the verb that saves
+        /// a card's color read the same number.
+        /// </summary>
+        public const int MaxIconHue = 359;
+
+        /// <summary>
         /// Which card this entry describes: its card key. A value, never a property name (see the
         /// remarks); the settings validator rejects an entry whose key is missing or is only an app name.
         /// </summary>
@@ -36,10 +43,10 @@ namespace Api.Settings
         public bool Hidden { get; set; }
 
         /// <summary>
-        /// Icon hue override (0–359) for this card. The app never writes it: a card's default hue
-        /// is derived from its source and card key (AppCatalog.IconHue), so only a value set by the
-        /// user belongs here, and a card whose stack is removed and recreated keeps its color
-        /// without anything being stored.
+        /// The hue (0–<see cref="MaxIconHue"/>) this card shows. It is here only when a person chose
+        /// it - by hand in this file or in a card's dialog. The app never writes one: every default
+        /// comes from <c>AppCatalog.IconHue</c>, so a settings file without a Color and every card
+        /// nobody touched still reproduce their colors in a fresh process.
         /// </summary>
         public int? Color { get; set; }
 

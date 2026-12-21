@@ -13,6 +13,7 @@ import { useIcons } from '../hooks/use-shortcuts';
 import type { App } from '../types';
 
 import { AppIcon } from './app-icon';
+import { HuePicker } from './hue-picker';
 import { IconPickerDialog } from './icon-picker-dialog';
 
 type EditAppDialogProps = {
@@ -50,6 +51,9 @@ const EditAppDialogForm = ({
   // runtime resolved has no override, and prefilling one would pin it on the first plain save.
   const [icon, setIcon] = useState<string | null>(app.iconOverride);
   const [url, setUrl] = useState(app.urlOverride ?? '');
+  // Same for the color: what is shown may be the hue the dashboard derives from the card's identity,
+  // and 'Auto' has to be able to say 'that one, and nothing of mine'.
+  const [color, setColor] = useState<number | null>(app.colorOverride);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +69,8 @@ const EditAppDialogForm = ({
     : null;
 
   // The tile previews what the grid would show: no override is the card's own resolved icon,
-  // an explicit empty one is the initials tile, a path is that icon.
+  // an explicit empty one is the initials tile, a path is that icon; and the color chosen here,
+  // or the one the card derives while 'Auto' stands.
   const previewIcon = icon === null ? app.icon : icon === '' ? null : icon;
 
   // Anything that would survive a save differs from what was shown on open;
@@ -73,7 +78,8 @@ const EditAppDialogForm = ({
   const dirty =
     displayName.trim() !== app.displayName.trim() ||
     url.trim() !== (app.urlOverride ?? '') ||
-    icon !== app.iconOverride;
+    icon !== app.iconOverride ||
+    color !== app.colorOverride;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -88,6 +94,9 @@ const EditAppDialogForm = ({
           // operator's own 'no icon', a path is that icon.
           icon,
           url: url.trim().length === 0 ? null : normalizeUrl(url),
+          // A hue is what was chosen; null is 'Auto' and gives the card back the color the
+          // dashboard derives from its identity.
+          color,
         },
       });
       onClose();
@@ -118,7 +127,7 @@ const EditAppDialogForm = ({
             <AppIcon
               icon={previewIcon}
               name={displayName.trim() || app.name}
-              hue={app.color}
+              hue={color ?? app.color}
               className="size-16 text-xl"
             />
           </button>
@@ -155,6 +164,14 @@ const EditAppDialogForm = ({
               />
               <FieldError error={urlError} />
             </label>
+
+            {/* The color a card shows is either its operator's choice or the one the dashboard derives
+                from the card's identity, and 'Auto' is the way back to the second. */}
+            <HuePicker
+              selected={color}
+              onSelect={setColor}
+              onAuto={() => setColor(null)}
+            />
           </div>
         </div>
 

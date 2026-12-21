@@ -138,4 +138,60 @@ internal static class CardEntries
 
         return true;
     }
+
+    /// <summary>
+    /// Applies a numeric member — the same three cases as the text one, because a color is a number
+    /// and the answer a person gives about it is the same shape: leave the member out, give it a value,
+    /// or set it to null. The value is written as a number, which is what a hand edit would write.
+    /// </summary>
+    public static bool SetValue(JsonObject entry, string member, int? target)
+    {
+        var current = entry[member];
+
+        var unchanged = current is null
+            ? target is null
+            : target is not null && current is JsonValue value && value.TryGetValue(out int stored)
+                && stored == target;
+
+        if (unchanged)
+            return false;
+
+        if (target is null)
+            entry.Remove(member);
+        else
+            entry[member] = target.Value;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Moves one card's entry to a new card key. What a person chose about a card belongs to the card,
+    /// not to the key it happened to be filed under first, so a card whose key changes (a renamed
+    /// shortcut) keeps its name, icon, url, color and hidden state. An entry already filed under the
+    /// new key is dropped: it describes nothing that lives there now, while this one describes the card
+    /// that does.
+    /// </summary>
+    public static bool MoveEntry(JsonObject root, string sectionName, string fromKey, string toKey)
+    {
+        if (string.Equals(fromKey, toKey, StringComparison.Ordinal))
+            return false;
+
+        if (root[sectionName] is not JsonArray entries)
+            return false;
+
+        var index = IndexOf(entries, fromKey);
+
+        if (index < 0)
+            return false;
+
+        var entry = (JsonObject)entries[index]!;
+
+        var existing = IndexOf(entries, toKey);
+
+        if (existing >= 0)
+            entries.RemoveAt(existing);
+
+        entry[KeyMember] = toKey;
+        return true;
+    }
 }

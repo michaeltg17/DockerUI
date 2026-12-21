@@ -12,9 +12,10 @@ type AppIconProps = {
   className?: string;
 };
 
-// Every card hue comes from the API (AppCatalog.IconHue, or a user-set Apps.<name>.Color
-// override), so a hue is always known here. This is the fallback for the one case that
-// has no card yet: the icon preview of a shortcut that is being created.
+// Every card hue comes from the API (AppCatalog.IconHue, or the Color a person chose for the card) and
+// every dialog paints from a color it has on screen, so a hue is always known here. This is the last
+// resort for a caller that has none - and a color nobody chose should not look like a decision, which
+// is why it is neutral rather than one of the picker's.
 const NeutralHue = 222;
 
 // The initials tile's background; the tile text color is derived from it
@@ -58,6 +59,10 @@ export const AppIcon = ({ icon, name, hue, className }: AppIconProps) => {
         'flex items-center justify-center rounded-2xl font-semibold',
         className,
       )}
+      // The hue this tile is painted with, named rather than only shown: the color a card wears is a
+      // property of the card (the one a person chose or the one the dashboard derived), and the grid
+      // already names the rest of what a card is (data-state, data-card-key).
+      data-hue={resolvedHue}
       style={{
         backgroundColor: `hsl(${resolvedHue} ${TileSaturation * 100}% ${TileLightness * 100}%)`,
         color: readableTileTextColor(

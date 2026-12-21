@@ -76,6 +76,13 @@ export const AppsPage = () => {
   const apps = useMemo(() => filterApps(data ?? [], query), [data, query]);
   const hasQuery = query.trim().length > 0;
 
+  // The colors the cards on the grid are wearing, whether the search hides them or not: a shortcut
+  // being added starts in the color furthest from all of these.
+  const gridColors = useMemo(
+    () => (data ?? []).map((app) => app.color),
+    [data],
+  );
+
   return (
     // The shell is exactly viewport-height: the header stays pinned and the
     // apps panel below it scrolls, so the page itself never gets a scrollbar.
@@ -105,7 +112,9 @@ export const AppsPage = () => {
 
       <ShortcutDialog
         open={shortcutOpen}
-        initial={null}
+        app={null}
+        // The colors a new shortcut must not look like: every card the grid is showing.
+        takenColors={gridColors}
         onClose={() => setShortcutOpen(false)}
       />
 

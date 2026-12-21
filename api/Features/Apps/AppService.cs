@@ -15,8 +15,8 @@ namespace Api.Features.Apps
     /// <see cref="IAppRuntime"/>; this service adds the dashboard-level concerns: shortcuts,
     /// the base url, the per-card settings (<see cref="SettingsStore"/>: name, icon, url and
     /// color overrides) and the dashboard's own observations (<see cref="AppStateStore"/>: the
-    /// card baseline behind the 'new' badge). Icon hues are not a setting: AppCatalog.IconHue
-    /// derives them.
+    /// card baseline behind the 'new' badge). A card's color is a setting only when a person chose it;
+    /// every default is derived (AppCatalog.IconHue), so nothing the app decides is ever stored.
     /// </summary>
     internal sealed partial class AppService(
         IAppRuntime runtime,
@@ -46,12 +46,15 @@ namespace Api.Features.Apps
                 cancellationToken).ConfigureAwait(false);
             var apps = WithNewBadges(visible, observed).ToList();
 
+            // The cards the runtime does not build are tagged from the same observation: a shortcut
+            // someone just added and a service a scan just found look new exactly like a stack that was
+            // just deployed, which is the cue that makes a new card findable in the grid.
+            var (shortcutApps, hiddenShortcutApps) = BuildShortcutApps(observed);
+            apps.AddRange(shortcutApps);
+
             // The baseline and the 'new' flags cover hidden apps too: the dashboard
             // observes them even though the dashboard card list does not show them.
-            PersistAppNewness(apps.Concat(hidden));
-
-            var (shortcutApps, _) = BuildShortcutApps();
-            apps.AddRange(shortcutApps);
+            PersistAppNewness(apps.Concat(hidden).Concat(hiddenShortcutApps));
 
             return AppCatalog.OrderApps(apps, settings);
         }
@@ -75,7 +78,7 @@ namespace Api.Features.Apps
                 .Where(app => !string.Equals(app.Key, selfKey, StringComparison.Ordinal))
                 .ToList();
 
-            var (_, hiddenShortcuts) = BuildShortcutApps();
+            var (_, hiddenShortcuts) = BuildShortcutApps(observed);
 
             return AppCatalog.OrderApps([.. WithNewBadges(hiddenApps, observed), .. hiddenShortcuts], settings);
         }
@@ -157,11 +160,12 @@ namespace Api.Features.Apps
         /// file, because a shortcut exists because someone typed it in) and the services a LAN scan
         /// found (the state file, one per endpoint, because a discovered service exists because the
         /// dashboard saw it). Both are cards in the same grid as the runtime ones, and what the
-        /// operator chooses about either one - name, icon, url, hidden - is the same per-card setting
-        /// as any other card's ('DockerUI:Apps'), which is also applied here: for a discovered card
-        /// that is the only place a choice about it can live.
+        /// operator chooses about either one - name, icon, url, color, hidden - is the same per-card
+        /// setting as any other card's ('DockerUI:Apps'), which is also applied here: for a discovered
+        /// card that is the only place a choice about it can live. Their 'new' badges come from the same
+        /// observation the runtime cards' badges come from.
         /// </summary>
-        (IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden) BuildShortcutApps()
+        (IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden) BuildShortcutApps(ObservedState? observed)
         {
             var visible = new List<AppDto>();
             var hidden = new List<AppDto>();
@@ -204,12 +208,14 @@ namespace Api.Features.Apps
                     AppCatalog.ResolveUrlOverride(key, settings, logger) ?? url,
                     [],
                     source,
-                    AppCatalog.IconHue(source, key))
+                    settings?.Color ?? AppCatalog.IconHue(source, key))
                 {
                     // The card's own link (the shortcut's url, the discovered endpoint) is never an
                     // override; only what 'DockerUI:Apps' says about this card is.
                     IconOverride = settings?.Icon,
                     UrlOverride = settings?.Url,
+                    ColorOverride = settings?.Color,
+                    IsNew = observed?.IsNewCard(key) ?? false,
                 };
 
                 (settings?.Hidden == true ? hidden : visible).Add(app);
@@ -232,16 +238,14 @@ namespace Api.Features.Apps
         /// Makes the 'new' observation durable in the dashboard's own state file: the first app list
         /// built records every card it sees (so none of them is tagged), and every later build appends
         /// the card keys it has not seen, tagging those 'new' until the first interaction clears the
-        /// flag. Runs on every build (the monitor polls constantly), so a steady state must be a no-op,
-        /// and a transient write failure must not break the app list: an unpersisted observation is
-        /// simply persisted again on the next build.
+        /// flag. Every source is observed the same way - a container, a shortcut, a discovered service -
+        /// because a key is what the observation is made of. Runs on every build (the monitor polls
+        /// constantly), so a steady state must be a no-op, and a transient write failure must not break
+        /// the app list: an unpersisted observation is simply persisted again on the next build.
         /// </summary>
         void PersistAppNewness(IEnumerable<AppDto> apps)
         {
-            var keys = apps
-                .Where(app => app.Source == runtime.Source)
-                .Select(app => app.Key)
-                .ToList();
+            var keys = apps.Select(app => app.Key).ToList();
 
             if (keys.Count == 0)
                 return;
@@ -257,9 +261,9 @@ namespace Api.Features.Apps
         }
 
         /// <summary>
-        /// Stamps the 'new' badge of runtime cards from the observed state (see
-        /// <see cref="ObservedState.IsNewCard"/>). Called only with cards the active runtime built:
-        /// shortcuts and lan cards are not part of the observation, so they are never tagged.
+        /// Stamps the 'new' badge of the runtime's cards from the observed state (see
+        /// <see cref="ObservedState.IsNewCard"/>). The cards the runtime does not build are stamped where
+        /// they are built (<see cref="BuildShortcutApps"/>), from the same observation.
         /// </summary>
         static IReadOnlyList<AppDto> WithNewBadges(IReadOnlyList<AppDto> apps, ObservedState? observed) =>
             [.. apps.Select(app => app with { IsNew = observed?.IsNewCard(app.Key) ?? false })];

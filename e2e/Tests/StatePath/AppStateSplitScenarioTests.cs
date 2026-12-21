@@ -53,19 +53,27 @@ public sealed class AppStateSplitScenarioTests(StatePathEnvironment environment)
 
             settings.Should().Contain(ProbeUrl, "because a shortcut is intent, and intent belongs in the file under version control");
 
-            var state = await environment.ReadAppStateAsync(cancellationToken);
+            // The baseline is a set of card keys, and it holds every kind of card on purpose: a shortcut
+            // the operator just added joins it exactly as a stack that was just deployed does, because
+            // that record is the only thing that can say which card appeared later.
+            var state = await WaitUntilAsync(
+                () => environment.ReadAppStateAsync(cancellationToken),
+                text => text is not null && KnownAppsOf(text).Contains(ProbeShortcutCard),
+                "the state file naming the new card's key",
+                cancellationToken);
 
             state.Should().NotBeNull("because the dashboard has observed its apps by now");
 
-            // The other file knows nothing about it: a shortcut is not something that was detected,
-            // and its url and name are not an observation.
-            state.Should().NotContain(ProbeShortcut)
-                .And.NotContain(ProbeUrl, "because the state file records what the dashboard saw, and it saw nothing here");
+            KnownAppsOf(state!).Should().Contain(ProbeShortcutCard,
+                "because the baseline is what makes a card that appeared later look new, whatever brought it");
 
-            var knownApps = KnownAppsOf(state!);
-            knownApps.Should().NotContain(ProbeShortcutCard, "because a card the operator added is never part of the observed baseline")
-                .And.NotContain(key => key.StartsWith("Shortcut:", StringComparison.Ordinal),
-                    "because no shortcut card is ever observed");
+            // What the state file learned about this card is only that it was seen. The link itself - the
+            // name and the url the operator typed - is intent, and intent never comes here.
+            state.Should().NotContain(ProbeUrl,
+                "because the state file records what the dashboard saw, and it saw nothing here");
+
+            NewFlaggedKeysOf(state!).Should().Contain(ProbeShortcutCard,
+                "because a card that appeared after the baseline is tagged until it is used, and that flag is the only thing observed about it");
         }
         finally
         {
@@ -185,6 +193,17 @@ public sealed class AppStateSplitScenarioTests(StatePathEnvironment environment)
     /// <summary>Whether the state file records no per-card observations.</summary>
     static bool HasNoCardEntries(string state) =>
         !TryGetMember(JsonElement.Parse(state), "Apps", out var cards) || cards.GetArrayLength() == 0;
+
+    /// <summary>
+    /// The card keys whose per-card record says <c>New</c> - the cards that appeared after the baseline
+    /// and have not been used since.
+    /// </summary>
+    static List<string> NewFlaggedKeysOf(string state) =>
+        TryGetMember(JsonElement.Parse(state), "Apps", out var cards)
+            ? [.. cards.EnumerateArray()
+                .Where(entry => TryGetMember(entry, "New", out var flag) && flag.ValueKind == JsonValueKind.True)
+                .Select(entry => TryGetMember(entry, "Key", out var key) ? key.GetString() ?? string.Empty : string.Empty)]
+            : [];
 
     /// <summary>
     /// Reads an object member ignoring case. These tests read the record the dashboard wrote for itself,

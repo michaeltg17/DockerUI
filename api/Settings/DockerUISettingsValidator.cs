@@ -10,9 +10,6 @@ namespace Api.Settings
     [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Registered in the dependency container.")]
     internal sealed partial class DockerUISettingsValidator(IConfiguration configuration) : IValidateOptions<DockerUISettings>
     {
-        /// <summary>The highest valid icon hue: hues are whole degrees of the 360-degree color wheel.</summary>
-        const int MaxIconHue = 359;
-
         /// <summary>
         /// How many stale entries a settings message names. Enough to fix the file by hand, bounded so
         /// a whole section of old keys cannot turn one validation error into a page of them.
@@ -23,8 +20,8 @@ namespace Api.Settings
         [GeneratedRegex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", RegexOptions.CultureInvariant)]
         private static partial Regex NamespaceNameRegex();
 
-        /// <summary>Whether the value is a valid icon hue: absent, or within [0, MaxIconHue].</summary>
-        static bool IsValidIconHue(int? color) => color is null or (>= 0 and <= MaxIconHue);
+        /// <summary>Whether the value is a valid icon hue: absent, or within the range the setting defines.</summary>
+        static bool IsValidIconHue(int? color) => color is null or (>= 0 and <= AppUserSettings.MaxIconHue);
 
         public ValidateOptionsResult Validate(string? name, DockerUISettings settings)
         {
@@ -155,7 +152,7 @@ namespace Api.Settings
                         validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.Apps), appKey));
 
                     if (!IsValidIconHue(appSettings.Color))
-                        validationErrors.Add($"The '{nameof(DockerUISettings.Apps)}:{appKey}:{nameof(AppUserSettings.Color)}' setting must be between 0 and {MaxIconHue}");
+                        validationErrors.Add($"The '{nameof(DockerUISettings.Apps)}:{appKey}:{nameof(AppUserSettings.Color)}' setting must be between 0 and {AppUserSettings.MaxIconHue}");
                 }
 
                 // Two entries for one card would make the card's settings depend on the file's

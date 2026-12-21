@@ -49,17 +49,23 @@ export interface App {
   services: AppService[];
   source: AppSource;
   /**
-   * The hue of the initials icon: a random hue decided once (when the app was
-   * first seen, or the shortcut was created), persisted server-side and never
-   * changed by the app. The API resolves a hue for every app before it reaches
-   * the wire, so this is never null.
+   * The hue of the initials icon: what the operator chose for this card, or the hue the api derives
+   * from the card's identity (`AppCatalog.IconHue`) when nobody chose one. The api resolves a hue for
+   * every card before it reaches the wire, so this is never null, and nothing the app derives is ever
+   * stored — the same card comes back in the same color in a fresh process.
    */
   color: number;
   /**
-   * Whether the docker app is still tagged 'new': detected after the dashboard's
-   * first observation and not yet interacted with. Persisted server-side and
-   * cleared by the first interaction with the card; always false for shortcuts
-   * and lan apps.
+   * The hue the operator chose, or null when none is set and the color above is the derived one.
+   * Same reason as `iconOverride`: a dialog prefilled from the resolved color would write a color
+   * nobody chose on its first ordinary save, and 'Auto' would have nothing to mean.
+   */
+  colorOverride: number | null;
+  /**
+   * Whether the card is still tagged 'new': it appeared after the dashboard's first observation and has
+   * not been interacted with yet. Persisted server-side and cleared by the first interaction with the
+   * card. Every source is observed the same way, so a shortcut that was just added and a service a scan
+   * just found are tagged like a stack that was just deployed.
    */
   isNew: boolean;
   /**

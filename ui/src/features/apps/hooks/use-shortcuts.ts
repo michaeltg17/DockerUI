@@ -49,7 +49,15 @@ const useShortcutMutation = <TVariables>(
   });
 };
 
-export const useAddShortcut = () => useShortcutMutation(addShortcut);
+/**
+ * Creates a shortcut. The color of the card it becomes is a separate variable, not a field of the
+ * shortcut record: the record is the link, the color is a setting of the card.
+ */
+export const useAddShortcut = () =>
+  useShortcutMutation(
+    ({ shortcut, color }: { shortcut: Shortcut; color: number | null }) =>
+      addShortcut(shortcut, color),
+  );
 
 export const useUpdateShortcut = () =>
   useShortcutMutation(

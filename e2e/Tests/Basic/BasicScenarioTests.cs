@@ -2237,6 +2237,23 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        // This test is about a card with no icon setting of its own. Another test may have taken
+        // one back moments ago, and the dashboard applies a settings change on its next poll, so
+        // the file is settled first and only then is the card read.
+        await WaitForAppEntryAsync(
+            "Docker:web-stack", entry => entry is null || !entry.Value.TryGetProperty("Icon", out _),
+            "the card follows its images", cancellationToken);
+        await apps.CardIconImage("web-stack").WaitForAsync(
+            new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        // What the card shows is what its containers' images resolve, and that is exactly what
+        // 'Auto' stands for: the absence of an override. Which of the stack's two images wins is
+        // not asserted - the card's own list order decides that, not this test.
+        var cardIcon = await apps.CardIconImage("web-stack").GetAttributeAsync("src");
+        cardIcon.Should().NotBeNull("because web-stack's images have built-in icons");
+
         await apps.OpenEditDialogAsync("web-stack");
         var dialog = apps.EditAppDialog("web-stack");
 
@@ -2244,24 +2261,21 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
             .ClickAsync();
 
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
+        var picker = apps.IconPicker();
         await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        // web-stack matches the built-in catalog through its images, so the Auto button offers
-        // that icon and the dialog keeps showing it: for an app card Auto is the absence of an
-        // override - the card follows what its images resolve - not a pinned copy of it.
+        // The picker resolves an icon from the card's images too, and offers it on the Auto button -
+        // which is marked, because following the runtime is this card's current answer.
         var auto = picker.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Auto", Exact = true });
-        var suggestion = auto.Locator("img");
-        await suggestion.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var suggestedIcon = await suggestion.GetAttributeAsync("src");
-        suggestedIcon.Should().NotBeNull("because web-stack's images have built-in icons");
+        await auto.Locator("img").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await AppsPage.MarksIconStateAsync(picker, "Auto"))
+            .Should().BeTrue("because nothing overrides this card's icon");
 
         await auto.ClickAsync();
         await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
-        (await dialog.Locator($"img[src='{suggestedIcon}']").CountAsync())
-            .Should().Be(1, "because the auto pick previews the resolved icon in the dialog");
+        (await dialog.Locator($"img[src='{cardIcon}']").CountAsync())
+            .Should().Be(1, "because Auto leaves no icon set, so the dialog shows what the card already shows");
 
         await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
     }

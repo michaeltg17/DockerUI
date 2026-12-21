@@ -416,7 +416,15 @@ namespace Api.Features.Apps
                     GetContainerProblem(container)))
                 .ToList();
 
-            var labelIcon = containers
+            // The stack is walked in service-name order — the order the card lists its services in.
+            // Which container's label or image decides a card's icon is a decision the operator reads
+            // as stable, so it may not depend on the order the daemon happens to answer a container
+            // list in, which changes across recreations (compose creates them in parallel).
+            var inServiceOrder = containers
+                .OrderBy(GetServiceName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var labelIcon = inServiceOrder
                 .Select(GetIcon)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
@@ -427,7 +435,7 @@ namespace Api.Features.Apps
                 units,
                 ResolveUrl(containers, baseUrl),
                 labelIcon,
-                [.. containers.Select(container => container.Image)],
+                [.. inServiceOrder.Select(container => container.Image)],
                 iconCatalog,
                 settings,
                 logger,

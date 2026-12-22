@@ -209,6 +209,82 @@ internal sealed class SettingsStore(AppSettingsStore store)
             return true;
         });
 
+    /// <summary>
+    /// Removes the named services from the 'DockerUI:AppSplits' list, and with it any entry that has
+    /// nothing left to say - which is the same result as joining its last part by hand. Whether a service
+    /// is stale is not this method's judgement: the caller decides it from the cards the dashboard just
+    /// built, and only says so after seeing it twice (<see cref="Apps.AppService.PruneStaleSplits"/>).
+    /// A steady state writes nothing, because a list that names none of these services is left untouched.
+    /// </summary>
+    public void RemoveStaleSplits(IReadOnlyCollection<(string StackKey, string Service)> staleServices)
+        => store.UpdateSection(section =>
+        {
+            if (section[nameof(DockerUISettings.AppSplits)] is not JsonArray splits)
+            {
+                return false;
+            }
+
+            var byStack = staleServices
+                .GroupBy(item => item.StackKey, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.Service).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+            var changed = false;
+
+            // Walked backwards because entries are removed while walking them.
+            for (var index = splits.Count - 1; index >= 0; index--)
+            {
+                if (splits[index] is not JsonObject entry ||
+                    entry[nameof(AppSplitSettings.Key)] is not JsonValue keyNode ||
+                    !keyNode.TryGetValue(out string? stackKey) ||
+                    !byStack.TryGetValue(stackKey, out var stale))
+                {
+                    continue;
+                }
+
+                // An entry that lists no services has nothing here to remove (the split endpoint writes
+                // an empty list as no entry at all), so it is left as it stands.
+                if (entry[nameof(AppSplitSettings.Services)] is not JsonArray listed)
+                {
+                    continue;
+                }
+
+                var kept = new List<string>();
+
+                foreach (var item in listed)
+                {
+                    if (item is JsonValue value &&
+                        value.TryGetValue(out string? service) &&
+                        !stale.Contains(service))
+                    {
+                        kept.Add(service);
+                    }
+                }
+
+                if (kept.Count == listed.Count)
+                {
+                    continue;
+                }
+
+                // Nothing left to say is the same answer as joining the last part: the entry goes.
+                if (kept.Count == 0)
+                {
+                    splits.RemoveAt(index);
+                }
+                else
+                {
+                    entry[nameof(AppSplitSettings.Services)] = new JsonArray([.. kept.Select(service => (JsonNode)service)]);
+                }
+
+                changed = true;
+            }
+
+            if (splits.Count == 0)
+            {
+                section.Remove(nameof(DockerUISettings.AppSplits));
+            }
+
+            return changed;
+        });
+
     /// <summary>Saves the subnet a LAN scan used in the 'DockerUI:Lan:Subnet' setting.</summary>
     public void SaveLanSubnet(string subnet)
         => store.UpdateSection(section =>

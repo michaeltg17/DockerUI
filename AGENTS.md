@@ -74,7 +74,13 @@ through its socket.
   terminal unchanged.
 - Central package management: add package versions in the solution's
   `Directory.Packages.props` (`api/` for the API, `e2e/` for tests),
-  references in csproj files.
+  references in csproj files. A *transitive* version is raised the same way — a
+  `PackageVersion` entry plus `CentralPackageTransitivePinningEnabled` in
+  `Directory.Build.props` — because a fresh restore audits the whole graph and
+  `TreatWarningsAsErrors` turns a published advisory into NU1903, a build error
+  (YamlDotNet, GHSA-r5w3-c3gf-w53h, is `KubernetesClient`'s, pinned to the patched
+  release; no `KubernetesClient` version ships that YamlDotNet yet, so bumping it is
+  not the fix).
 - The API response interceptor in the UI unwraps `response.data`; use the
   `http.get/post` helpers from `ui/src/lib/api-client.ts` for typed calls.
 - The first observation is a baseline, never an action: the app-newness baseline
@@ -82,7 +88,11 @@ through its socket.
   watch (`AppStateMonitor.RefreshConfigurationIfChanged`, its `DateTimeOffset.MinValue`
   sentinel) both treat their first observation as the baseline and act only on later
   changes. The `KnownApps` baseline grows on purpose — pruning it would re-tag a
-  redeployed stack as new. What is observed is a set of **card keys**, so every kind of card
+  redeployed stack as new. A third case of the same rule is a *removal*:
+  `AppService.PruneStaleSplits` drops an `AppSplits` service only after two consecutive app-list builds
+  report no card for it, because one build with no container is what a compose recreate looks like from
+  here, and losing a person's layout is not the price worth paying for a tidier file.
+  What is observed is a set of **card keys**, so every kind of card
   is in it — a container, a shortcut, a discovered service — and its 'new' badge is stamped
   from that one observation (`AppService.PersistAppNewness`, `BuildShortcutApps`): a card
   that just appeared has to be findable whatever brought it. On the first build after this
@@ -167,6 +177,13 @@ through its socket.
   under first — `SettingsStore.RenameAppEntry` re-keys the whole entry when a shortcut is renamed.
   Choosing `Auto` *while renaming* therefore moves the color once, because the derived hue follows the
   new key: deliberate, and only ever on an explicit `Auto`.
+- A settings entry about a card that is **absent** is dormant intent, not a lie: the file keeps a stack's
+  split, color, name and hidden state while that stack is not deployed, because a stack comes back, and
+  nothing is pruned from the file merely because its card is missing. What *is* corrected is a member that
+  contradicts a card the runtime does have — `AppService.PruneStaleSplits` and `SettingsStore.RemoveStaleSplits`
+  drop an `AppSplits` service whose stack is present and reports no such service, two app-list builds later
+  (the baseline rule above), which is how a compose-file edit stops leaving a name behind. **Join** still
+  removes an entry by hand, and an entry left with nothing to say goes, exactly then.
 - Persistent state has exactly three homes, and every value belongs to one of them:
   the **settings file** is intent (git-tracked, hand-editable, rewritten in place — cards by
   card key, order, splits, the shortcuts a person typed, the auth *mode* and *where* the

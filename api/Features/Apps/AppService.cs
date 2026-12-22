@@ -28,6 +28,16 @@ namespace Api.Features.Apps
         ShortcutStore shortcutStore,
         ILogger<AppService> logger)
     {
+        /// <summary>
+        /// The split settings found describing no card by the previous build of the app list, kept so the
+        /// next build can act on them instead of this one. In memory only, never on disk - it is a second
+        /// look, not a record - and guarded because the app list is built by the monitor and by requests at
+        /// the same time. A restart starts the two looks again, which is the safe direction: it delays a
+        /// removal, it never causes one.
+        /// </summary>
+        readonly Lock splitGate = new();
+        HashSet<(string StackKey, string Service)> unconfirmedSplits = [];
+
         public async Task<IReadOnlyList<AppDto>> GetAppsAsync(CancellationToken cancellationToken = default)
         {
             var settings = settingsStore.Current;
@@ -56,7 +66,114 @@ namespace Api.Features.Apps
             // observes them even though the dashboard card list does not show them.
             PersistAppNewness(apps.Concat(hidden).Concat(hiddenShortcutApps));
 
+            // The same list of cards is the evidence for what the split settings still describe.
+            PruneStaleSplits(apps.Concat(hidden), settings);
+
             return AppCatalog.OrderApps(apps, settings);
+        }
+
+        /// <summary>
+        /// Removes what 'DockerUI:AppSplits' says about a service that has no card, so the settings file
+        /// carries no split that is not in effect. A split <em>is</em> in effect exactly when its part card
+        /// exists - <see cref="AppCatalog"/> builds one for every configured service that has containers and
+        /// none for a service that has none - so the cards this build just made are the whole evidence, and
+        /// no second read of the daemon is needed. Visible and hidden cards both count: a hidden card's
+        /// containers are as real as any other's, and its split is still the person's decision.
+        ///
+        /// Two things are deliberately not treated as stale:
+        /// <list type="bullet">
+        /// <item><description>A stack with no card at all keeps its entry. That entry is not wrong, it is
+        /// dormant: it says how the stack is laid out if it comes back, which is what every other per-card
+        /// setting of a stack that is gone says too (its colour, its name, its hidden state). Removing it
+        /// would quietly cost a redeployed stack the layout its operator chose.</description></item>
+        /// <item><description>A service that is missing from one build is only remembered, not removed. A
+        /// compose recreate - <c>docker compose up -d</c> after an edit, one service restarted - leaves that
+        /// service with no container for a moment, and one build's absence is a baseline, not a change: the
+        /// same rule the newness baseline and the settings-file watch follow. A service the compose file
+        /// really dropped is missing from every build, so it is removed on the second one.</description></item>
+        /// </list>
+        ///
+        /// Reading a stale entry was already harmless for the dashboard, so this is not a correctness fix -
+        /// it is the settings file kept honest about what is in effect, which is the whole value of a file
+        /// someone reads and diffs. Splitting is a docker concept, so a kubernetes deployment is left alone.
+        /// </summary>
+        void PruneStaleSplits(IEnumerable<AppDto> cards, DockerUISettings? settings)
+        {
+            if (settings is null ||
+                settings.AppSplits is not { Count: > 0 } ||
+                !string.Equals(settings.Backend, DockerUISettings.BackendDocker, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var stackCards = new HashSet<string>(StringComparer.Ordinal);
+            var partCards = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var card in cards)
+            {
+                if (!AppKey.TryDockerTarget(card.Key, out var target))
+                {
+                    continue;
+                }
+
+                // A stack card makes its stack present; a part card makes its stack present and answers
+                // for its own service. A standalone container ('Docker:Container:<name>') is nobody's
+                // split and matches neither form.
+                if (target.Kind == AppKey.DockerTargetKind.Stack)
+                {
+                    stackCards.Add(card.Key);
+                }
+                else if (target.Kind == AppKey.DockerTargetKind.Part)
+                {
+                    partCards.Add(card.Key);
+                    stackCards.Add(AppKey.DockerProject(target.Project!));
+                }
+            }
+
+            List<(string StackKey, string Service)> missing = [];
+
+            foreach (var entry in settings.AppSplits)
+            {
+                // An entry this build cannot read as a stack key is left alone (the settings validator
+                // refuses those at boot), and so is any entry of a stack that has no card.
+                if (!AppKey.TryDockerTarget(entry.Key, out var stack) ||
+                    stack.Kind != AppKey.DockerTargetKind.Stack ||
+                    !stackCards.Contains(entry.Key!) ||
+                    entry.Services is not { Count: > 0 })
+                {
+                    continue;
+                }
+
+                foreach (var service in entry.Services)
+                {
+                    if (!partCards.Contains(AppKey.DockerPart(stack.Project!, service)))
+                    {
+                        missing.Add((entry.Key!, service));
+                    }
+                }
+            }
+
+            List<(string StackKey, string Service)> confirmed;
+
+            lock (splitGate)
+            {
+                confirmed = [.. missing.Where(item => unconfirmedSplits.Contains(item))];
+                unconfirmedSplits = [.. missing];
+            }
+
+            if (confirmed.Count == 0)
+            {
+                return;
+            }
+
+            settingsStore.RemoveStaleSplits(confirmed);
+
+            // A settings file this app rewrote is worth naming in the log: the operator's file changed
+            // without them asking, and this is the only place that says which entry and why.
+            foreach (var (stackKey, service) in confirmed)
+            {
+                LogStaleSplitRemoved(logger, stackKey, service);
+            }
         }
 
         /// <summary>The apps currently hidden from the dashboard: hidden apps and hidden shortcuts.</summary>
@@ -300,5 +417,10 @@ namespace Api.Features.Apps
             Level = LogLevel.Warning,
             Message = "The observed cards could not be persisted to the app state file (unexpected now that boot verified the state directory is writable); the 'new' observation is persisted again on the next build.")]
         static partial void LogAppNewnessNotPersisted(ILogger logger);
+
+        [LoggerMessage(
+            Level = LogLevel.Information,
+            Message = "Removed the split of {StackKey}/{Service} from the settings file: the stack is deployed but reports no such service, which is what editing a compose file leaves behind.")]
+        static partial void LogStaleSplitRemoved(ILogger logger, string stackKey, string service);
     }
 }

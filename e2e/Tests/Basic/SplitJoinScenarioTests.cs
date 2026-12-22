@@ -3,6 +3,7 @@ using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace E2E.Tests.Basic;
@@ -232,6 +233,81 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
         }
     }
 
+    /// <summary>
+    /// A split entry that names a service with no card is dropped out of the settings file rather than left
+    /// there unread. Such an entry never drew a card and nothing acted on it, so the file was the only place
+    /// the stale name still had any effect - and the file is the one place a person reads and diffs. Two
+    /// things are deliberately left alone, and the test says so: a live service in the same entry keeps its
+    /// entry and its card (pruning an entry is not joining a part), and the entry of a stack that is not
+    /// deployed stays, because that is intent for when it comes back - the same answer a colour or a hidden
+    /// state gives the same stack.
+    /// </summary>
+    [Fact]
+    public async Task A_split_entry_that_names_no_card_is_dropped_from_the_settings()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string StaleService = "removed-service";
+        const string AbsentStackKey = "Docker:removed-stack";
+        var original = await environment.ReadSettingsAsync(cancellationToken);
+
+        try
+        {
+            // Written by hand, because nothing in the interface leaves this behind: one service the compose
+            // file still has and one it no longer has - what editing a compose file leaves in the file -
+            // next to the entry of a stack that is simply not deployed.
+            var settings = JsonNode.Parse(original)!.AsObject();
+            settings["DockerUI"]!["AppSplits"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["Key"] = "Docker:web-stack",
+                    ["Services"] = new JsonArray(
+                        [.. new[] { OnlyNginx[0], StaleService }.Select(service => (JsonNode)service)]),
+                },
+                new JsonObject
+                {
+                    ["Key"] = AbsentStackKey,
+                    ["Services"] = new JsonArray([(JsonNode)"db"]),
+                },
+            };
+            var wroteFixtureAt = DateTimeOffset.UtcNow;
+            await environment.WriteSettingsAsync(settings.ToJsonString() + Environment.NewLine, cancellationToken);
+
+            // The next builds of the app list are what know what exists, and the monitor polls one every
+            // PollIntervalSeconds (2s in this scenario). A service missing from a single build is only
+            // remembered, not removed, so this asks for the file to read exactly the live service: it
+            // starts as [nginx, removed-service], so an unpruned file never passes it.
+            await WaitForSplitStoredAsync(OnlyNginx, cancellationToken, wroteFixtureAt);
+
+            using (var document = await environment.ReadSettingsDocumentAsync(cancellationToken))
+            {
+                ScenarioSettingsJson.Records(document.RootElement, "AppSplits")
+                    .Select(entry => entry.GetProperty(ScenarioSettingsJson.KeyMember).GetString())
+                    .Should().Contain(AbsentStackKey,
+                        "because a stack that is not deployed keeps the split it was given, like it keeps its color");
+            }
+
+            using var client = CreateApiClient();
+            var appList = await FetchAppsAsync(client, cancellationToken);
+
+            FindApp(appList, "Docker:web-stack:nginx")
+                .GetProperty("displayName").GetString().Should().Be("nginx",
+                    "because the live half of that entry still describes a card of its own");
+            SplitServices(FindApp(appList, "Docker:web-stack")).Should().BeEquivalentTo(OnlyNginx,
+                "because the stack card still says which of its services is split out");
+            appList.EnumerateArray().Select(app => app.GetProperty("key").GetString())
+                .Should().NotContain($"Docker:web-stack:{StaleService}",
+                    "because a service the compose file does not have has no card to keep");
+        }
+        finally
+        {
+            // The settings back as the fixture has them (no split section), and the stack back as the
+            // scenario started it: the entry above split nginx, so that part card is real.
+            await environment.WriteSettingsAsync(original, cancellationToken);
+            await EnsureUnsplitAsync(cancellationToken);
+        }
+    }
+
     /// <summary>Creates a plain API client for the scenario's dashboard.</summary>
     HttpClient CreateApiClient() => new()
     {
@@ -309,10 +385,15 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     }
 
     /// <summary>
-    /// Waits until the scenario's appsettings (bind-mounted into the dashboard) carry the
-    /// expected split of the web stack.
+    /// Waits until the scenario's appsettings (bind-mounted into the dashboard) carry the expected split of
+    /// the web stack. A timeout quotes the dashboard's own log for the window since the caller asked, because
+    /// only an entry of a <em>present</em> stack that reports no such service is ever removed by the dashboard
+    /// — and the log says which ones it removed.
     /// </summary>
-    async Task WaitForSplitStoredAsync(string[] services, CancellationToken cancellationToken)
+    async Task WaitForSplitStoredAsync(
+        string[] services,
+        CancellationToken cancellationToken,
+        DateTimeOffset? sinceUtc = null)
     {
         var deadline = DateTime.UtcNow.AddSeconds(SettingsWriteTimeoutSeconds);
 
@@ -347,8 +428,19 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
                 return;
 
             if (DateTime.UtcNow >= deadline)
+            {
+                // A test that names no instant still gets the window it just waited through.
+                var since = sinceUtc ?? DateTimeOffset.UtcNow.AddSeconds(-SettingsWriteTimeoutSeconds);
+                var logs = await environment.GetDashboardLogsSinceAsync(since, cancellationToken);
+                var splitLines = (logs.StandardOutput + logs.StandardError)
+                    .Split('\n')
+                    .Where(line => line.Contains("split", StringComparison.OrdinalIgnoreCase))
+                    .Aggregate(string.Empty, (current, line) => current + "\n" + line.TrimEnd());
+
                 throw new TimeoutException(
-                    $"The scenario's appsettings do not carry the expected split [{string.Join(", ", services)}]; found [{string.Join(", ", stored)}].");
+                    $"The scenario's appsettings do not carry the expected split [{string.Join(", ", services)}]; "
+                    + $"found [{string.Join(", ", stored)}]. Dashboard log lines about splits:{splitLines}");
+            }
 
             await Task.Delay(200, cancellationToken);
         }

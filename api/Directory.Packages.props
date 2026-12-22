@@ -4,6 +4,14 @@
     <PackageVersion Include="Docker.DotNet" Version="3.125.15" />
     <!-- Kubernetes -->
     <PackageVersion Include="KubernetesClient" Version="21.0.8" />
+    <!--
+      YamlDotNet is KubernetesClient's dependency, not ours. It is pinned here to the patched
+      release of GHSA-r5w3-c3gf-w53h (recursive node hashing in YamlMappingNode.GetHashCode is
+      an uncatchable StackOverflowException): a fresh `dotnet restore` reports the older
+      transitive version as NU1903, and TreatWarningsAsErrors makes that a build error. Raising
+      KubernetesClient does not help - 21.0.41 still asks for YamlDotNet 18.1.0.
+    -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Discovery -->
     <PackageVersion Include="Haukcode.Mdns" Version="1.1.24" />
     <!-- Fuzzy matching -->

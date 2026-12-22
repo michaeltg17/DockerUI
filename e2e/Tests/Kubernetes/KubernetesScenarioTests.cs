@@ -1,7 +1,9 @@
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
+using System.Text.Json;
 using Xunit;
 
 namespace E2E.Tests.Kubernetes;
@@ -91,6 +93,84 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
         (await PostAppActionAsync($"api/apps/start?app={Uri.EscapeDataString(otherKey)}", cancellationToken))
             .EnsureSuccessStatusCode();
         await apps.WaitForStateByKeyAsync(otherKey, AppsPage.RunningState);
+    }
+
+    /// <summary>
+    /// What the second half of that pair is for: every per-card setting addresses one namespace. A name
+    /// the two workloads share cannot carry a display name, a hidden state or a place in the order, so
+    /// each of those is filed under the key - and the file ends up with one entry per namespace for what
+    /// reads as one workload name everywhere else.
+    /// </summary>
+    [Fact]
+    public async Task A_card_setting_names_one_namespace_of_a_shared_workload_name()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        const string defaultKey = "Kubernetes:default:Deployment:k8s-dup";
+        const string otherKey = "Kubernetes:e2e-two:Deployment:k8s-dup";
+
+        using var client = new ScenarioApiClient(environment);
+
+        try
+        {
+            using var renamed = await client.SetAppSettingsAsync(otherKey, """{"displayName":"second namespace"}""", cancellationToken);
+            renamed.EnsureSuccessStatusCode();
+            using var hidden = await client.SetAppVisibilityAsync(otherKey, """{"hidden":true}""", cancellationToken);
+            hidden.EnsureSuccessStatusCode();
+
+            // The dashboard's own answer keeps the two apart: the card that was named and hidden is the
+            // one that was asked about, and its namesake stays on the grid under its own title.
+            var cards = await client.GetAppsAsync(cancellationToken);
+            FindCard(cards, defaultKey).GetProperty("displayName").GetString().Should().Be("k8s-dup",
+                "because nothing was asked of this namespace's card, so it keeps the name the workload publishes");
+
+            var hiddenCards = await client.GetHiddenAppsAsync(cancellationToken);
+            FindCard(hiddenCards, otherKey).GetProperty("displayName").GetString().Should().Be("second namespace",
+                "because the name and the hidden state belong to the one key they were written for");
+
+            // The file behind those answers: one entry for one namespace, and nothing written about the
+            // other - a name-keyed file could not hold two entries for one workload name.
+            using var settings = await environment.ReadSettingsDocumentAsync(cancellationToken);
+            var entry = ScenarioSettingsJson.EntryFor(settings.RootElement, "Apps", otherKey);
+            entry.GetProperty("DisplayName").GetString().Should().Be("second namespace",
+                "because a card's title is a setting of its key");
+            entry.GetProperty("Hidden").GetBoolean().Should().BeTrue("because hiding that card is its own setting");
+            ScenarioSettingsJson.Records(settings.RootElement, "Apps")
+                .Select(card => card.GetProperty("Key").GetString())
+                .Should().NotContain(defaultKey, "because the other namespace's card was never addressed");
+
+            // The order list is a list of keys for the same reason: two same-named workloads can be put
+            // in either order, which is what a list of names could not say.
+            using var ordered = await client.SetAppOrderAsync(
+                $$"""{"order":["{{otherKey}}","{{defaultKey}}"]}""", cancellationToken);
+            ordered.EnsureSuccessStatusCode();
+
+            using var orderedSettings = await environment.ReadSettingsDocumentAsync(cancellationToken);
+            orderedSettings.RootElement.GetProperty("DockerUI").GetProperty("Order")
+                .EnumerateArray().Select(key => key.GetString())
+                .Should().Equal(otherKey, defaultKey, "because the order says which of the two comes first");
+        }
+        finally
+        {
+            using var clearName = await client.SetAppSettingsAsync(otherKey, """{"displayName":null}""", cancellationToken);
+            using var shown = await client.SetAppVisibilityAsync(otherKey, """{"hidden":false}""", cancellationToken);
+            using var clearOrder = await client.SetAppOrderAsync("""{"order":[]}""", cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// One card of an app list, found by its key. A name would not identify one of these two, which is
+    /// the point of the test that asks for it.
+    /// </summary>
+    static JsonElement FindCard(JsonElement cards, string key)
+    {
+        var card = cards
+            .EnumerateArray()
+            .FirstOrDefault(candidate => string.Equals(candidate.GetProperty("key").GetString(), key, StringComparison.Ordinal));
+
+        return card.ValueKind == JsonValueKind.Undefined
+            ? throw new InvalidOperationException($"The card '{key}' was not in the app list.")
+            : card;
     }
 
     [Fact]

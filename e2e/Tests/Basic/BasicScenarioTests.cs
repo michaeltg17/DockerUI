@@ -2432,6 +2432,70 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     }
 
     [Fact]
+    public async Task Edit_shortcut_renaming_onto_another_shortcuts_name_shows_the_error()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        const string name = "E2E Rename First";
+        const string taken = "E2E Rename Second";
+        await apps.CreateShortcutAsync(name, "https://example.com/rename-first");
+        await apps.WaitForAppAsync(name);
+        await apps.CreateShortcutAsync(taken, "https://example.com/rename-second");
+        await apps.WaitForAppAsync(taken);
+
+        var orderBefore = await apps.CardNamesAsync();
+
+        var menu = await apps.OpenCardMenuAsync(name);
+        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
+
+        var dialog = apps.ShortcutDialog($"Edit {name}");
+        await dialog.WaitForAsync();
+
+        await dialog
+            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+            .FillAsync(taken);
+        await dialog
+            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
+            .ClickAsync();
+
+        // The edit dialog checks only that a name is not empty and a url is valid, so a name that is
+        // already taken reaches the API and comes back as its conflict answer - the same error slot the
+        // create case shows, and the dialog stays open with what was typed so it can be fixed.
+        var error = dialog.GetByRole(AriaRole.Alert);
+        await error.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await error.InnerTextAsync())
+            .Should()
+            .Be($"A shortcut named '{taken}' already exists.", "because the API reports the duplicate name");
+        (await dialog
+                .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+                .InputValueAsync())
+            .Should()
+            .Be(taken, "because a rejected save keeps what the person typed");
+
+        // Nothing was written: the guard runs before the entry is re-keyed, so both cards keep their
+        // names, their urls, and their place in the grid.
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
+        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+
+        await apps.WaitForAppAsync(name);
+        await apps.WaitForAppAsync(taken);
+        (await apps.CardNamesAsync())
+            .Should()
+            .Equal(orderBefore, "because a rejected rename leaves the card list and its order alone");
+        (await GetShortcutAsync(name, TestContext.Current.CancellationToken))
+            .GetProperty("url")
+            .GetString()
+            .Should()
+            .Be("https://example.com/rename-first", "because the rejected rename changed nothing about the shortcut");
+
+        await apps.DeleteShortcutAsync(name);
+        await apps.DeleteShortcutAsync(taken);
+    }
+
+    [Fact]
     public async Task Shortcut_icon_picker_filters_by_name_and_selects_an_icon()
     {
         await using var context = await browser.NewContextAsync(environment);

@@ -1,12 +1,12 @@
 ﻿using Api.Features.Apps.Endpoints;
 using Api.Features.Apps.Hubs;
+using Api.Features.Apps.Icons.Endpoints;
 using Api.Features.Auth.Endpoints;
 using Api.Features.Health;
 using Api.Features.Lan.Endpoints;
 using Api.Features.Logging;
 using Api.Features.Self;
 using Api.Features.Settings;
-using Api.Features.Shortcuts;
 using Api.Features.Shortcuts.Endpoints;
 
 namespace Api.Setup;
@@ -21,6 +21,7 @@ internal static class EndpointsMapper
     public const string AppsPath = $"{BasePath}/apps";
     public const string AppsHubPath = $"{AppsPath}/hub";
     public const string AuthPath = $"{BasePath}/auth";
+    public const string IconsPath = $"{BasePath}/icons";
     public const string ShortcutsPath = $"{BasePath}/shortcuts";
     public const string SelfPath = $"{BasePath}/self";
     public const string LanPath = $"{BasePath}/lan";
@@ -31,7 +32,6 @@ internal static class EndpointsMapper
         GetSettingsEndpoint.Map(app);
         SetNameEndpoint.Map(app);
         GetLogsEndpoint.Map(app);
-        IconsEndpoint.Map(app);
 
         var apps = app.MapGroup(AppsPath);
         GetAppsEndpoint.Map(apps);
@@ -46,6 +46,10 @@ internal static class EndpointsMapper
         MarkAppSeenEndpoint.Map(apps);
         SplitAppEndpoint.Map(apps);
         JoinAppEndpoint.Map(apps);
+
+        var icons = app.MapGroup(IconsPath);
+        GetIconsEndpoint.Map(icons);
+        GetSuggestedIconEndpoint.Map(icons);
 
         var shortcuts = app.MapGroup(ShortcutsPath);
         GetShortcutsEndpoint.Map(shortcuts);

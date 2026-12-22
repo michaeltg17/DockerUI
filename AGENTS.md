@@ -13,6 +13,10 @@ through its socket.
 - `Api` — ASP.NET Core minimal API. Feature-based: `Features/Apps`
   (endpoints incl. split/join of stack services into their own cards,
   `AppService`, `AppCatalog`, SignalR hub, background monitor),
+  `Features/Apps/Icons` (the icon catalog plus its two one-file endpoints,
+  `GET /api/icons` and `GET /api/icons/suggest` — the url belongs to the catalog,
+  because a suggestion reads form state and no app exists yet; the folder belongs
+  to Apps, because that is where the catalogs live),
   `Features/Health`, `Features/Auth` (`CredentialProvider` reads the
   deployment's credential at boot, `PasswordHash` + `PhcString` verify and
   produce argon2id hashes, the login/me endpoints, the auth requirement and the

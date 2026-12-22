@@ -210,16 +210,21 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
                 .Should().Be(0, "because a part has nothing left to split");
 
             // The stack's Split submenu lists the remaining services (actionable, no icon)
-            // and the already split ones (checked, informational).
+            // and the already split ones (checked, informational). The menu renders the app list the
+            // page holds, so each entry is waited for before it is counted - and the split the checked
+            // entry stands for is first confirmed in the settings file, which is what the menu reads.
+            await WaitForSplitStoredAsync(OnlyNginx, cancellationToken);
             var stackMenu = await apps.OpenCardMenuAsync("web-stack");
             var splitSubmenu = await apps.OpenGroupSubmenuAsync(stackMenu, AppsPage.SplitLabel);
 
             var redisItem = AppsPage.MenuItem(splitSubmenu, "redis");
             (await redisItem.CountAsync()).Should().Be(1, "because the remaining service can be split");
+            await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "redis", marked: false);
             (await redisItem.Locator("svg").CountAsync()).Should().Be(0, "because an actionable entry has no icon");
 
             var nginxItem = AppsPage.MenuItem(splitSubmenu, "nginx");
             (await nginxItem.CountAsync()).Should().Be(1, "because the split service is listed");
+            await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "nginx", marked: true);
             (await nginxItem.Locator("svg").CountAsync()).Should().Be(1, "because the split service is marked with a check");
 
             // A single-service stack offers no Split at all: splitting the only service

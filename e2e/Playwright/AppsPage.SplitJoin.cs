@@ -30,4 +30,18 @@ public sealed partial class AppsPage
         await MenuItem(menu, JoinLabel).ClickAsync();
         await Card(part).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs, State = WaitForSelectorState.Hidden });
     }
+
+    /// <summary>
+    /// Waits until an entry of a stack's Split submenu carries the icon that marks an already split
+    /// service, or until it carries none. A menu is a view over the app list the page currently holds, so
+    /// an entry that has not been re-rendered yet shows the other answer: counting the mark without waiting
+    /// for it asserts what the page happened to paint a moment ago.
+    /// </summary>
+    public static async Task WaitForSplitMarkAsync(ILocator submenu, string service, bool marked, int timeoutMs = StateChangeTimeoutMs)
+        => await MenuItem(submenu, service).Locator("svg").WaitForAsync(
+            new LocatorWaitForOptions
+            {
+                Timeout = timeoutMs,
+                State = marked ? WaitForSelectorState.Attached : WaitForSelectorState.Detached,
+            });
 }

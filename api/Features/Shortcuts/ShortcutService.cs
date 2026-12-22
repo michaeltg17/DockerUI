@@ -128,14 +128,14 @@ namespace Api.Features.Shortcuts
                 : trimmed;
         }
 
-        // The original (trimmed) url is stored, not the parsed Uri: Uri.ToString()
-        // normalizes (e.g. appends '/' to 'obs://startstream'), which changes the
-        // exact string a browser protocol handler receives. The UI already
-        // https-prefixes scheme-less values, so the stored url is always absolute.
-        static string ValidateUrl(string? url) =>
-            url is { } && Uri.TryCreate(url.Trim(), UriKind.Absolute, out _)
-                ? url.Trim()
-                : throw new BadHttpRequestException("The shortcut url must be an absolute URL, e.g. https://example.com.");
+        // The rule is not this feature's own: a shortcut and a card's url override are held to the
+        // same grammar, because the two of them may open one address. The original (trimmed) url is
+        // stored, not the parsed Uri: Uri.ToString() normalizes (e.g. appends '/' to
+        // 'obs://startstream'), which changes the exact string a browser protocol handler receives.
+        // The UI already https-prefixes scheme-less values, so the stored url is always absolute.
+        const string UrlSubject = "shortcut";
+
+        static string ValidateUrl(string? url) => AbsoluteUrl.Validate(url, UrlSubject);
 
         // A hue is a whole number of degrees, and the bound is the one the setting defines: a request
         // that names a color is held to what a hand-written settings file is held to at boot.

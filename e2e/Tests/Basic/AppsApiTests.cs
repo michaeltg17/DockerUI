@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
+using System.Net;
 using System.Text.Json;
 using Xunit;
 
@@ -263,6 +264,108 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IClassFixture<B
             "because a body nobody could read changed nothing about the card");
     }
 
+    /// <summary>
+    /// A card's url override is the link every client opens - the browser, another tab, an agent - so the
+    /// API holds it to the same grammar a shortcut's url is held to. The dashboard's own dialog prefixes
+    /// what a person types with https, so nothing in this UI can produce these bodies; they are what a
+    /// script or a hand-written request sends, and the sentence that refuses them is one sentence for both
+    /// verbs, with only the subject differing. <c>://x</c> is the interesting case: the UI's rule counts
+    /// <c>://</c> as an explicit scheme and prefixes it, and this is where the value is refused.
+    /// </summary>
+    [Theory]
+    [InlineData("not a url")]
+    [InlineData("example.com/x")]
+    [InlineData("://x")]
+    [InlineData("   dfdfdf   ")]
+#pragma warning disable CA1054 // The value is the text sent in a request body, including the values that are not urls - that is the point of the case.
+    public async Task A_card_url_that_is_not_an_address_is_refused_with_the_shortcut_rule(string url)
+#pragma warning restore CA1054
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var entryBefore = await AppEntryInSettingsAsync(StackKey, cancellationToken);
+
+        using var response = await client.SetAppSettingsAsync(StackKey, $$"""{ "url": "{{url}}" }""", cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(400, "because a card that opens nothing is a card the grid cannot open");
+        problem.ContentType.Should().Be("application/problem+json");
+        problem.Detail.Should().Be("The app url must be an absolute URL, e.g. https://example.com.",
+            "because the rule is shared with shortcuts and names what was refused, not the caller's grammar");
+        problem.Instance.Should().Be("/api/apps/settings");
+
+        (await AppEntryInSettingsAsync(StackKey, cancellationToken)).Should().Be(entryBefore,
+            "because a url that was refused never reached the card or its settings file");
+    }
+
+    /// <summary>
+    /// Blank is not a bad url: it is the card's operator saying 'no url override', which is the third case of
+    /// the merge patch this verb speaks. Refusing it would make the dialog's own 'leave it empty' impossible
+    /// to send, so the guard runs only on a value that claims to be an address.
+    /// </summary>
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("\"   \"")]
+    [InlineData("null")]
+#pragma warning disable CA1054 // The member is the text of a JSON body: 'null', an empty string and spaces are the three cases the merge patch defines.
+    public async Task A_blank_card_url_clears_the_override_instead_of_being_refused(string urlMember)
+#pragma warning restore CA1054
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+
+        using var set = await client.SetAppSettingsAsync(StackKey, """{ "url": "https://example.com/clear-me" }""", cancellationToken);
+        set.EnsureSuccessStatusCode();
+        (await AppEntryInSettingsAsync(StackKey, cancellationToken))
+            .Should().Contain("https://example.com/clear-me", "because the override that is about to be cleared is in the file");
+
+        using var response = await client.SetAppSettingsAsync(StackKey, $$"""{ "url": {{urlMember}} }""", cancellationToken);
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, "because clearing an override is an answer, not a rejection");
+
+        (await AppEntryInSettingsAsync(StackKey, cancellationToken))
+            .Should().NotContain("\"Url\"", "because an empty url means the card goes back to what its runtime resolves");
+
+        var card = (await client.GetAppsAsync(cancellationToken)).EnumerateArray()
+            .First(app => string.Equals(app.GetProperty("key").GetString(), StackKey, StringComparison.Ordinal));
+        (card.TryGetProperty("urlOverride", out var urlOverride) && urlOverride.ValueKind != JsonValueKind.Null)
+            .Should().BeFalse("because the card shows what its runtime resolved, not a leftover empty string");
+    }
+
+    /// <summary>
+    /// A url that is an address is stored exactly as it was sent - the text, not a re-rendered <see cref="Uri"/>.
+    /// A protocol handler such as <c>obs://</c> is the case that proves it: parsing and re-writing would append a
+    /// slash the handler does not accept. Surrounding spaces are the one thing that is corrected, because a
+    /// stored url with spaces in it is a link that breaks somewhere else.
+    /// </summary>
+    [Theory]
+    [InlineData("obs://startstream", "obs://startstream")]
+    [InlineData("  https://example.com/padded  ", "https://example.com/padded")]
+#pragma warning disable CA1054 // One of the pair is deliberately not a url as typed; the pair is the point of the case.
+    public async Task A_card_url_is_stored_as_the_text_that_was_sent(string url, string expected)
+#pragma warning restore CA1054
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+
+        try
+        {
+            using var response = await client.SetAppSettingsAsync(StackKey, $$"""{ "url": "{{url}}" }""", cancellationToken);
+            response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            (await AppEntryInSettingsAsync(StackKey, cancellationToken))
+                .Should().Contain($$"""{{expected}}""", "because the settings file holds what a person wrote, not a parsed copy of it");
+
+            var card = (await client.GetAppsAsync(cancellationToken)).EnumerateArray()
+                .First(app => string.Equals(app.GetProperty("key").GetString(), StackKey, StringComparison.Ordinal));
+            card.GetProperty("urlOverride").GetString().Should().Be(expected,
+                "because the card opens the address that was chosen, spaces and all");
+        }
+        finally
+        {
+            await ClearUrlOverrideQuietlyAsync(client, cancellationToken);
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     static Task<HttpResponseMessage> AskAsync(ScenarioApiClient client, string verb, string cardKey, CancellationToken cancellationToken) => verb switch
@@ -281,6 +384,12 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IClassFixture<B
     static async Task JoinQuietlyAsync(ScenarioApiClient client, string service, CancellationToken cancellationToken)
     {
         using var response = await client.JoinAppAsync($"Docker:web-stack:{service}", cancellationToken);
+    }
+
+    /// <summary>Clearing the url override as cleanup: a case that failed mid-way should not leave the card pointed elsewhere.</summary>
+    static async Task ClearUrlOverrideQuietlyAsync(ScenarioApiClient client, CancellationToken cancellationToken)
+    {
+        using var response = await client.SetAppSettingsAsync(StackKey, """{ "url": null }""", cancellationToken);
     }
 
     static async Task<string?> DashboardNameAsync(ScenarioApiClient client, CancellationToken cancellationToken)

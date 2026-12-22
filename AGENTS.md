@@ -45,11 +45,16 @@ through its socket.
 
 ## Conventions
 
-- TypeScript: keep `ui/src/lib/url.ts` scheme handling in sync with the API:
-  the UI accepts any absolute URL (`://` or `:?` counts as an explicit scheme,
-  anything else is https-prefixed so `host:port` keeps working);
-  `ShortcutService.ValidateUrl` accepts any absolute URI — validate on one side
-  only, the UI is the gate.
+- A url is **normalized by the UI and guarded by the API**, and the two rules are not the same rule.
+  `ui/src/lib/url.ts` normalizes what a person types: `://` or `:?` counts as an explicit scheme,
+  anything else is https-prefixed so `host:port` keeps working — so the value the dashboard sends is
+  already absolute. `Domain/AbsoluteUrl` is the guard and the only place that decides whether a stored
+  string can be opened: the shortcut verbs and a card's url override both call it, because a settings
+  file written by hand and a request from an agent must not disagree about what the same card opens.
+  It is not there for the UI's dialog, which is *stricter* about a scheme-less value (no bare words,
+  `localhost` excepted) and normalizes before sending — it is for the client that has no dialog. One
+  difference is a setting, not a validation: a blank url on the card-settings verb is the operator
+  clearing the override, the third case of the merge patch, so it is never refused.
 - TypeScript: a context menu's trigger zone is what its `AppMenu` wrapper renders **in the
   DOM**, never what it nests in the component tree. React bubbles a portal's events up the
   component tree, so a dialog opened from a card would otherwise answer a right-click that
@@ -447,7 +452,13 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
 - `DockerUIException` → 500, `DaemonUnavailableException` → 503,
   `NotFoundException` → 404, `ConflictException` → 409 (mapped in
   `api/Setup/ExceptionHandlerConfigurator.cs`); problems are RFC 9457
-  `application/problem+json` with the human message in `detail`.
+  `application/problem+json` with the human message in `detail`. A path under
+  `EndpointsMapper.BasePathPrefix` that no endpoint matched is one of those problems too: the SPA
+  fallback's first branch throws `ApiRouteNotFoundException`, so a script that typed `/api/…` wrong
+  gets the same 404 document as any other missing resource instead of `index.html` with a 200. Only
+  a path outside the prefix is the page — that is how a deep link survives a refresh. (Because a
+  fallback matches every path, endpoint routing never answers 405 in this app; a wrong verb is
+  answered as a route that is not there, and `UnmappedRouteTests` pins that rather than assuming it.)
 - The SignalR hub is at `/api/apps/hub`; the vite dev proxy must forward
   web sockets (`ws: true`) for live updates in development.
 - UI build output (`ui/dist`) is copied into the API image's `wwwroot`;

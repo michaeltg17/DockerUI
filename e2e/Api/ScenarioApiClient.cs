@@ -132,6 +132,17 @@ sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
     public Task<HttpResponseMessage> AddLanCardsAsync(string jsonBody, CancellationToken cancellationToken)
         => PostAsync("api/lan/scan/add", jsonBody, cancellationToken);
 
+    // ---------------------------------------------------------------- the routes that have no endpoint
+
+    /// <summary>
+    /// A path with no endpoint behind it, asked as a plain GET. The path is written by the test on purpose:
+    /// what is under test is the answer to a route that does not exist, so there is no named route to call -
+    /// and the same method serves an unmatched path under <c>api/</c> and an unmatched path that belongs to
+    /// the SPA, which is the difference the answer has to get right.
+    /// </summary>
+    public Task<HttpResponseMessage> GetUnmappedRouteAsync(string path, CancellationToken cancellationToken)
+        => SendAsync(HttpMethod.Get, path, null, cancellationToken);
+
     // ---------------------------------------------------------------- the answer of a rejected request
 
     /// <summary>

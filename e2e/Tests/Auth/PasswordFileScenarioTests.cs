@@ -167,18 +167,25 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
         await SignInAsync(api, cancellationToken);
 
-        // The endpoint that used to change it is gone. An unknown path under 'api/' is answered by the
-        // SPA fallback, the same document any other unknown path gets: that is how this app spells
-        // 'no endpoint owns this route', and it is what a client sees after the change endpoint goes.
+        // The endpoint that used to change it is gone, and a client that asks for it is told so: an unknown
+        // path under 'api/' is a missing resource, answered with the same problem document every other 404
+        // in this API writes - even here, where a session was issued first. The page document would read
+        // like an answer; this reads like the correction.
         using (var removed = await PostJsonAsync(
                    api,
                    new Uri(environment.BaseUrl, "api/auth/change-password"),
                    new { currentPassword = Password, newPassword = "whatever-the-user-chose" },
                    cancellationToken))
         {
-            removed.StatusCode.Should().Be(HttpStatusCode.OK, "because the path is no longer an API route - it reaches the SPA document");
-            removed.Content.Headers.ContentType?.MediaType
-                .Should().Be("text/html", "because no endpoint answers 'api/auth/change-password': the credential belongs to the deployment");
+            var mediaType = removed.Content.Headers.ContentType?.MediaType ?? string.Empty;
+
+            removed.StatusCode.Should().Be(HttpStatusCode.NotFound, "because 'api/auth/change-password' is no longer an endpoint of this API");
+            mediaType.Should().Be("application/problem+json",
+                "because a signed-in client asking for a route that is gone gets the same answer an anonymous one does");
+
+            var body = await removed.Content.ReadAsStringAsync(cancellationToken);
+            body.Should().Contain("The API route '/api/auth/change-password' was not found.",
+                "because the credential belongs to the deployment, and the answer says the route is what is missing");
         }
 
         await using var context = await browser.NewContextAsync(environment);

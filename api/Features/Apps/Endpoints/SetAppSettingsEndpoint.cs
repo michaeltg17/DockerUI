@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Api.Domain;
 using Api.Exceptions;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
@@ -47,7 +48,7 @@ namespace Api.Features.Apps.Endpoints
                     app,
                     TextMember(overrides, DisplayNameMember),
                     TextMember(overrides, IconMember),
-                    TextMember(overrides, UrlMember),
+                    UrlSetting(overrides),
                     HueMember(overrides));
 
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
@@ -70,6 +71,30 @@ namespace Api.Features.Apps.Endpoints
                     _ => throw new BadHttpRequestException($"'{wireName}' must be text or null."),
                 }
                 : null;
+
+        /// <summary>
+        /// The url member, in the same three cases as the text members, with one difference that belongs to
+        /// this setting: a blank url is not a bad url, it is the card's operator saying 'no url override',
+        /// which is what the store writes for it. Anything else has to be an address something can be sent
+        /// to - the same rule a shortcut's url is held to, so a card and a shortcut that open one address
+        /// cannot disagree about whether it is one. The UI prefixes what a person types into the card's
+        /// dialog, so this guards the client that is not the UI: a script, an agent, a hand-written request.
+        /// </summary>
+        static SettingsMember<string?>? UrlSetting(JsonObject body)
+        {
+            var member = TextMember(body, UrlMember);
+
+            return member is { Value: var value } && !string.IsNullOrWhiteSpace(value)
+                ? new SettingsMember<string?>(AbsoluteUrl.Validate(value, UrlSubject))
+                : member;
+        }
+
+        /// <summary>
+        /// The subject the shared url rule names in its refusal, in this verb's own vocabulary: the parameter
+        /// a caller addresses a card with is <c>app</c> and its 404 says "The app '&lt;key&gt;' was not found",
+        /// so a rejected body from this verb reads like the rest of its answers.
+        /// </summary>
+        const string UrlSubject = "app";
 
         /// <summary>
         /// The color member, in the same three cases as the text members. A hue is a whole number of

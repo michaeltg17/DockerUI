@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using System.Net;
+using Api.Exceptions;
 using Api.Settings;
 
 namespace Api.Setup
@@ -8,6 +9,8 @@ namespace Api.Setup
     /// Serves the built React app for any route no endpoint matched, injecting the
     /// configured dashboard name into the document title so a page refresh never
     /// flashes the static default title before the SPA has loaded its settings.
+    /// A route under the API prefix is the one thing it does not serve: that is a
+    /// missing resource, answered as a problem document.
     /// </summary>
     internal static class SpaFallbackConfigurator
     {
@@ -24,6 +27,14 @@ namespace Api.Setup
             //earlier by UseStaticFiles).
             app.MapFallback(async httpContext =>
             {
+                //A path under the API prefix that no endpoint matched is a missing resource, not a
+                //page. The SPA would answer it with index.html and a 200, which reads like an answer
+                //to anything that is not the UI: a script, an agent, an orchestrator probing a path
+                //it typed wrong. The exception handler writes the same RFC 9457 document every other
+                //404 in this API writes.
+                if (httpContext.Request.Path.StartsWithSegments(EndpointsMapper.BasePathPrefix, StringComparison.OrdinalIgnoreCase))
+                    throw new ApiRouteNotFoundException(httpContext.Request.Path.ToString());
+
                 var webRootPath = app.Environment.WebRootPath;
                 var indexPath = webRootPath is null ? null : Path.Combine(webRootPath, IndexFileName);
 

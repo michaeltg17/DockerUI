@@ -32,12 +32,12 @@ export const PasswordSourceDialog = ({
 
         <ol className="list-decimal space-y-1 pl-5">
           <li>
-            Replace that file&rsquo;s contents, or point{' '}
+            Replace that file’s contents, or point{' '}
             <code className={codeClass}>DockerUI:Auth</code> at a different one.
           </li>
           <li>
-            Restart the container &mdash; the credential is read when the
-            dashboard boots.
+            Restart the container — the credential is read when the dashboard
+            boots.
           </li>
         </ol>
 

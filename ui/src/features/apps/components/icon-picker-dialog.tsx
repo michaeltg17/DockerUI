@@ -165,7 +165,7 @@ export const IconPickerDialog = ({
         ))}
         {visibleIcons.length === 0 && (
           <p className="col-span-full py-8 text-center text-sm text-muted-foreground">
-            No icons match &ldquo;{search.trim()}&rdquo;.
+            No icons match “{search.trim()}”.
           </p>
         )}
       </div>

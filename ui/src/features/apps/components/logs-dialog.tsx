@@ -151,8 +151,8 @@ export const LogsDialog = ({
         ) : result !== null ? (
           searchedText === null || searchedText.length === 0 ? (
             <p className="py-12 text-center text-sm text-muted-foreground">
-              No line contains &ldquo;{term.trim()}&rdquo;. Clear the search to
-              see the logs again.
+              No line contains “{term.trim()}”. Clear the search to see the logs
+              again.
             </p>
           ) : (
             <LogTerminal text={searchedText} />

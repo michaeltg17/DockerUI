@@ -244,6 +244,12 @@ through its socket.
   `TreatWarningsAsErrors`), so new code must not add analyzer warnings.
 - TypeScript: strict mode, kebab-case files/folders, LF line endings, `@/`
   alias to `ui/src`, Tailwind with the shadcn-style tokens from `index.css`.
+- TypeScript: text the interface says is written with typographic quotes — a no-match
+  message that repeats what you typed — uses the literal characters (`“`, `”`, `…`,
+  `—`, `’`), never HTML entities: the JSX transform decodes entities, so both work, and
+  only one of them reads the way the message renders. Straight quotes are not an option:
+  `react/no-unescaped-entities` is on in `ui/eslint.config.mjs`, and it rejects a literal
+  `"` in JSX text.
 
 ## Commands
 

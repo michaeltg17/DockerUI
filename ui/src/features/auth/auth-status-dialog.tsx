@@ -89,7 +89,7 @@ export const AuthStatusDialog = ({ open, onClose }: AuthStatusDialogProps) => {
               <li>Replace that file with the new credential.</li>
               <li>
                 Restart the container. Changing the credential signs everyone
-                out &mdash; a session behind the old one stops counting.
+                out — a session behind the old one stops counting.
               </li>
             </ol>
 

@@ -152,9 +152,7 @@ export const AppsPage = () => {
               <div className="flex flex-col items-center gap-2 py-24 text-center text-muted-foreground">
                 <Logo className="size-10" />
                 {hasQuery ? (
-                  <p className="text-sm">
-                    No apps match &ldquo;{query.trim()}&rdquo;.
-                  </p>
+                  <p className="text-sm">No apps match “{query.trim()}”.</p>
                 ) : (
                   <p className="text-sm">
                     No apps found. Start a Docker Compose stack to see it here.

@@ -21,14 +21,19 @@ namespace Api.Features.Apps.Endpoints
                 var outputs = await runtime.ReadLogsAsync(targets, cancellationToken).ConfigureAwait(false);
                 var logs = new StringBuilder();
                 var hasLogs = false;
+                var truncated = false;
 
-                foreach (var (unit, output) in outputs)
+                foreach (var (unit, raw) in outputs)
                 {
-                    if (string.IsNullOrWhiteSpace(output))
+                    if (string.IsNullOrWhiteSpace(raw))
                     {
                         continue;
                     }
 
+                    // A byte bound per unit, keeping that unit's newest output, so one unit that
+                    // redraws one status line cannot push every other unit out of the answer (#241).
+                    var (output, unitTruncated) = LogTail.KeepLatest(raw);
+                    truncated |= unitTruncated;
                     hasLogs = true;
 
                     // The dialog title already names a single-unit app, so only
@@ -43,7 +48,7 @@ namespace Api.Features.Apps.Endpoints
 
                 // With no log content at all the dialog shows its empty state instead of
                 // bare (multi-unit) section headers.
-                return Results.Ok(new AppLogsDto(hasLogs ? logs.ToString().TrimEnd() : string.Empty));
+                return Results.Ok(new AppLogsDto(hasLogs ? logs.ToString().TrimEnd() : string.Empty, truncated));
             });
         }
     }

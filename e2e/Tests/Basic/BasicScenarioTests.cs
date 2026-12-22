@@ -5,6 +5,7 @@ using Microsoft.Playwright;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -16,7 +17,7 @@ namespace E2E.Tests.Basic;
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
-public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixture browser) : IClassFixture<BasicEnvironment>
+public sealed partial class BasicScenarioTests(BasicEnvironment environment, BrowserFixture browser) : IClassFixture<BasicEnvironment>
 {
     /// <summary>How long to wait for the dashboard's own container to stop or come back.</summary>
     const int SelfActionTimeoutSeconds = 120;
@@ -35,6 +36,11 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
     /// <summary>How often to recount the log lines while waiting for a search's answer.</summary>
     const int LogsSearchPollDelayMs = 100;
+
+    /// <summary>The byte bound one unit's log output may reach (the api's <c>LogTail.MaxUnitBytes</c>; the image is what is tested here, so the number is spelled out).</summary>
+    const int MaxLogUnitBytes = 256 * 1024;
+    /// <summary>How many leading characters of a read's newest line identify it in a terminal: fewer than a row of one, so the marker survives the wrapping of a long line.</summary>
+    const int NewestLineMarkerLength = 40;
 
     [Fact]
     public async Task Uses_the_logo_as_favicon_in_light_and_dark_variants()
@@ -174,11 +180,13 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var dialog = apps.LogsDialog("Docker UI logs");
         await dialog.WaitForAsync();
 
-        // The ASP.NET Core host always logs its listen address at startup, so the dialog
-        // must show the dashboard's real container logs.
-        var listenLine = dialog.GetByText("Now listening on");
-        await listenLine.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await listenLine.IsVisibleAsync()).Should().BeTrue("because the logs dialog must show the real container logs");
+        // The ASP.NET Core host always logs its listen address at startup, so the read must contain it.
+        // A terminal only paints the rows of its viewport, so a line that old is not on the screen by
+        // itself - the search is how a person reaches it, and the answer it gives is what is asserted.
+        await AppsPage.WaitForLogViewTextAsync(dialog);
+        await apps.LogsSearchBox.FillAsync("Now listening on");
+        var shown = await AppsPage.WaitForLogViewTextAsync(dialog, "Now listening on");
+        shown.Should().Contain("Now listening on", "because the logs dialog must show the real container logs");
     }
 
     [Fact]
@@ -193,9 +201,10 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
         var dialog = apps.LogsDialog("Docker UI logs");
         await dialog.WaitForAsync();
-        await dialog
-            .GetByText("Now listening on")
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        // The line a re-read must still answer with: the newest line the view is holding. A terminal is
+        // bottom-pinned, so that line is on the screen whatever else the log has grown by.
+        var newestLine = AppsPage.NewestShownLine(await AppsPage.WaitForLogViewTextAsync(dialog));
 
         // Both buttons live in the dialog header; the refresh one is to the left of close.
         var refresh = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Refresh", Exact = true });
@@ -210,9 +219,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         // Re-reading the logs while the dialog is open succeeds and keeps showing them.
         await refresh.ClickAsync();
-        await dialog
-            .GetByText("Now listening on")
-            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+        await AppsPage.WaitForLogViewTextAsync(dialog, newestLine);
     }
 
     [Fact]
@@ -227,21 +234,26 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         // host that writes them: ASP.NET Core logs its listen address and its content root
         // beside each other at startup, so one term selects one of them and not the other.
         var dialog = await OpenDashboardLogsAsync(apps);
-        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because the host logs its listen address at startup");
+
+        // What the view holds before the term: its newest line, which a bottom-pinned terminal always
+        // shows. That is the line clearing the term has to bring back.
+        var newestLine = AppsPage.NewestShownLine(await AppsPage.WaitForLogViewTextAsync(dialog));
 
         await apps.LogsSearchBox.FillAsync("Content root path");
 
-        await WaitForLogLinesAsync(dialog, "Content root path", HasAny, "because the lines the term names stay on screen");
-        await WaitForLogLinesAsync(dialog, "Now listening on", HasNone, "because a search shows the lines that contain the term, not the whole read");
+        // The answer is read as text rather than as a locator on the screen: a search's answer is short,
+        // so everything it kept is on screen, and the claim is about what the filter left out.
+        var answer = await AppsPage.WaitForLogViewTextAsync(dialog, "Content root path");
+        answer.Should().Contain("Content root path", "because the lines the term names stay");
+        answer.Should().NotContain("Now listening on", "because the line beside it does not contain the term, so it is not part of the answer");
 
         // The count is what makes "one line" a result rather than a broken filter.
         (await apps.LogsMatchCount.First.IsVisibleAsync())
             .Should().BeTrue("because a term answers how many of the lines it kept");
 
-        // Clearing it is not a new read: the same text is there again.
+        // Clearing it is not a new read: the whole read is rendered again, newest line included.
         await apps.LogsSearchBox.FillAsync(string.Empty);
-        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because clearing the term shows the read that was already made");
-        await WaitForLogLinesAsync(dialog, "Content root path", HasAny, "because the whole read is back, not a shorter one");
+        await AppsPage.WaitForLogViewTextAsync(dialog, newestLine);
     }
 
     [Fact]
@@ -253,20 +265,21 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
         // web-stack runs an nginx and a redis service, and the api heads each unit's lines with
-        // '=== <service> ===' (the section test above asserts both headings). A term that belongs
+        // '=== <service> ===' (the test above asserts both headings are in the read). A term that belongs
         // to one unit must not leave the other unit's heading on the screen: which container an
         // answer came from is part of the answer, and a heading that stayed would say otherwise.
         var cardMenu = await apps.OpenCardMenuAsync("web-stack");
         await AppsPage.MenuItem(cardMenu, "View logs").ClickAsync();
 
         var dialog = apps.LogsDialog("web-stack logs");
-        await WaitForLogLinesAsync(dialog, "=== nginx ===", HasAny, "because the fixture's stack runs an nginx service");
-        await WaitForLogLinesAsync(dialog, "=== redis ===", HasAny, "because it runs a redis service beside it");
+        await AppsPage.WaitForLogViewTextAsync(dialog);
 
         await apps.LogsSearchBox.FillAsync("redis");
 
-        await WaitForLogLinesAsync(dialog, "=== redis ===", HasAny, "because that unit's section is what the term belongs to");
-        await WaitForLogLinesAsync(dialog, "=== nginx ===", HasNone, "because the nginx unit's lines do not contain the term, so its section is not part of the answer");
+        var answer = await AppsPage.WaitForLogViewTextAsync(dialog, "=== redis ===");
+        answer.Should().Contain("=== redis ===", "because an answer keeps the heading of the unit its lines came from");
+        answer.Should().NotContain("=== nginx ===", "because the nginx unit's lines do not contain the term, so its section is not part of the answer");
+
         (await apps.LogsMatchCount.First.IsVisibleAsync())
             .Should().BeTrue("because the answer says how many lines it kept, which is what an empty section means");
     }
@@ -282,17 +295,76 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         const string term = "no-line-says-this-docker-ui-e2e";
 
         var dialog = await OpenDashboardLogsAsync(apps);
-        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because the host logs its listen address at startup");
+        var newestLine = AppsPage.NewestShownLine(await AppsPage.WaitForLogViewTextAsync(dialog));
 
         await apps.LogsSearchBox.FillAsync(term);
 
         // An empty answer says it is empty and names the term it is about, rather than showing
         // an empty panel that reads like the logs went away.
-        await WaitForLogLinesAsync(dialog, $"No line contains \u201C{term}\u201D", HasAny, "because an empty answer says so and names the term");
-        await WaitForLogLinesAsync(dialog, "Now listening on", HasNone, "because no line contains the term");
+        var saysSo = await WaitForLogLinesAsync(dialog, $"No line contains \u201C{term}\u201D", HasAny, "because an empty answer says so and names the term");
+        var terminal = await AppsPage.LogsTerminal(dialog).CountAsync();
+        saysSo.Should().BeGreaterThan(0, "because an empty answer names the term it did not find");
+        terminal.Should().Be(0, "because a read filtered to nothing shows no terminal at all, rather than an empty one");
 
         await apps.LogsSearchBox.FillAsync(string.Empty);
-        await WaitForLogLinesAsync(dialog, "Now listening on", HasAny, "because clearing the term shows the read that was already made");
+        await AppsPage.WaitForLogViewTextAsync(dialog, newestLine);
+    }
+
+    [Fact]
+    public async Task A_container_that_redraws_one_line_shows_the_frame_that_survived()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("ticker-stack");
+
+        // ticker-stack prints 20000 frames, each one 'ESC[2K' (erase the line) + 'tick-<i>' + CR, and never
+        // a newline, then exits. To the log API that is one line of a few hundred kilobytes; to a terminal
+        // it is one line showing the last frame. Anything else is the failure the issue measured: 198k dead
+        // frames on screen, or a tab that never paints.
+        var cardMenu = await apps.OpenCardMenuAsync("ticker-stack");
+        await AppsPage.MenuItem(cardMenu, "View logs").ClickAsync();
+
+        var dialog = apps.LogsDialog("ticker-stack logs");
+        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+
+        var shown = await AppsPage.WaitForLogViewTextAsync(dialog, "tick-");
+
+        var frames = TickerFrames().Matches(shown);
+        frames.Should().HaveCount(1, "because every frame of a redraw run but the last one is overwritten in place, exactly as a TTY shows them");
+        frames[0].Value.Should().Be("tick-19999", "because the newest frame is the one a redraw run leaves on the screen");
+
+        // The read is byte-bounded, and the answer says so rather than reading like the whole log.
+        await AppsPage.LogsTrimmedNotice(dialog)
+            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+
+        // A dialog that is usable answers a search: the point of the terminal is that a huge log
+        // stops freezing the page, and the field of #240 works over it unchanged.
+        await apps.LogsSearchBox.FillAsync("tick-19999");
+        (await apps.LogsMatchCount.First.IsVisibleAsync())
+            .Should().BeTrue("because the search filters the same text a terminal is rendering");
+    }
+
+    [Fact]
+    public async Task A_log_read_is_bounded_by_bytes_and_keeps_its_newest_output()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new HttpClient();
+
+        // 'tail=500' bounds lines, and a line has no size: ticker-stack's tail of 500 lines is one
+        // line of ~290 KB. So the byte bound is what makes the answer small, and it has to keep the
+        // newest bytes, because those are the frames a terminal would be showing.
+        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps/logs?app=Docker:ticker-stack"), cancellationToken);
+        using var document = JsonDocument.Parse(json);
+
+        var logs = document.RootElement.GetProperty("logs").GetString() ?? string.Empty;
+
+        logs.Length.Should().BeGreaterThan(0, "because a finished container's log is still its log");
+        Encoding.UTF8.GetByteCount(logs)
+            .Should().BeLessThanOrEqualTo(MaxLogUnitBytes, "because a log read is bounded by bytes, not only by the daemon's line count");
+        logs.Should().Contain("tick-19999", "because the bytes a bound keeps are the newest ones, not the first ones of the tail");
+        document.RootElement.GetProperty("truncated").GetBoolean()
+            .Should().BeTrue("because older output was dropped, and an answer that trims says so");
     }
 
     /// <summary>Opens the dashboard's own logs through the dashboard menu and returns the dialog.</summary>
@@ -308,13 +380,14 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
     /// <summary>
     /// Waits until the log lines of a dialog satisfy an expectation about how many of them contain the
-    /// given text. A count rather than a locator wait, for two reasons this feature needs both: a filtered
-    /// answer may hold the same line more than once (a dashboard that restarted its own container logged
-    /// its startup block twice), and a Playwright strict-mode wait refuses an ambiguous locator - which a
-    /// marked-up match makes worse, since every highlighted occurrence is its own element. And "no line
-    /// contains it" is a real claim here, which waiting for something to be visible cannot express.
+    /// given text, and returns that count so the caller can assert it. A count rather than a locator
+    /// wait, for two reasons this feature needs both: a filtered answer may hold the same line more than
+    /// once (a dashboard that restarted its own container logged its startup block twice), and a
+    /// Playwright strict-mode wait refuses an ambiguous locator - which a marked-up match makes worse,
+    /// since every highlighted occurrence is its own element. And "no line contains it" is a real claim
+    /// here, which waiting for something to be visible cannot express.
     /// </summary>
-    static async Task WaitForLogLinesAsync(
+    static async Task<int> WaitForLogLinesAsync(
         ILocator dialog,
         string text,
         Func<int, bool> expectation,
@@ -324,8 +397,9 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         while (true)
         {
-            if (expectation(await dialog.GetByText(text).CountAsync()))
-                return;
+            var count = await dialog.GetByText(text).CountAsync();
+            if (expectation(count))
+                return count;
 
             if (DateTime.UtcNow >= deadline)
                 throw new TimeoutException(
@@ -335,9 +409,43 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         }
     }
 
+
+    /// <summary>
+    /// The logs the api returns for the card the given key names, as one text. That read is what the
+    /// dialog renders, so a test that needs to know which line is the newest one - or how many lines
+    /// there are - asks the api, rather than guessing from what a terminal's viewport happens to show.
+    /// </summary>
+    async Task<string> GetAppLogsAsync(string key, CancellationToken cancellationToken)
+    {
+        using var client = new HttpClient();
+        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, $"api/apps/logs?app={key}"), cancellationToken);
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.GetProperty("logs").GetString() ?? string.Empty;
+    }
+
+    /// <summary>
+    /// A marker for the newest line of a read: the characters it begins with. A line longer than the
+    /// terminal is wide is painted as several rows, so the whole line is never one string in the view's
+    /// text - its beginning is.
+    /// </summary>
+    static string NewestReadLineMarker(string read)
+    {
+        var line = read
+            .Split('\n')
+            .Select(value => value.Trim())
+            .LastOrDefault(value => value.Length > 0) ?? string.Empty;
+
+        line.Should().NotBeEmpty("because this test needs a read with a newest line to look for");
+        return line[..Math.Min(NewestLineMarkerLength, line.Length)];
+    }
+
+    /// <summary>How many lines of text a string holds: the unit a search counts and a terminal renders in.</summary>
+    static int CountLines(string text) => text.Split('\n').Count(value => value.Trim().Length > 0);
     static bool HasAny(int count) => count > 0;
 
-    static bool HasNone(int count) => count == 0;
+    /// <summary>The frames of the redrawing ticker that a log view leaves on screen.</summary>
+    [GeneratedRegex(@"tick-\d+")]
+    private static partial Regex TickerFrames();
 
     [Fact]
     public async Task Maxing_a_dialog_scrollbar_does_not_scroll_the_page_behind()
@@ -448,14 +556,16 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var dialog = apps.LogsDialog("web-stack logs");
         await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        // web-stack runs two units (the nginx and redis services); each unit's section is
-        // headed by the unit's name (the compose service name).
-        var nginxHeader = dialog.GetByText("=== nginx ===");
-        var redisHeader = dialog.GetByText("=== redis ===");
-        await nginxHeader.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await redisHeader.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await nginxHeader.IsVisibleAsync()).Should().BeTrue("because the nginx unit's section must show");
-        (await redisHeader.IsVisibleAsync()).Should().BeTrue("because the redis unit's section must show");
+        // web-stack runs two units (the nginx and redis services); the read the dialog renders heads each
+        // unit by its name (the compose service name). Asking for those headings by term is what puts
+        // them on the screen: a terminal paints only its viewport, and the first unit's heading is above
+        // it - which is exactly what a person typing in the search field is for.
+        await AppsPage.WaitForLogViewTextAsync(dialog);
+        await apps.LogsSearchBox.FillAsync("===");
+
+        var answer = await AppsPage.WaitForLogViewTextAsync(dialog, "=== nginx ===");
+        answer.Should().Contain("=== nginx ===", "because the nginx unit's section is named in the read");
+        answer.Should().Contain("=== redis ===", "because so is the redis unit's");
     }
 
     [Fact]
@@ -472,18 +582,16 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var dialog = apps.LogsDialog("restart-stack logs");
         await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        // The log area (a <pre>) only renders once non-empty log content has loaded, so
-        // waiting for it also proves restart-stack's nginx wrote container logs at startup.
-        await dialog
-            .Locator("pre")
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // restart-stack runs a single container and the dialog title already names the app,
-        // so its log content must not carry a per-container section header.
-        var content = await dialog.Locator("pre").InnerTextAsync();
-        content.Should().NotContain(
-            "=== restart-stack-web-1 ===",
-            "because a single-container app needs no per-container section header");
+        // restart-stack runs a single container and the dialog title already names the app, so its read
+        // carries no per-container section header at all: the term that matches every heading the api
+        // writes ('=== <unit> ===') answers with nothing.
+        await apps.LogsSearchBox.FillAsync("===");
+        var saysEmpty = await WaitForLogLinesAsync(
+            dialog,
+            "No line contains \u201C===\u201D",
+            HasAny,
+            "because a single-container app's read has no section header to find");
+        saysEmpty.Should().BeGreaterThan(0, "because no heading line is in the read");
     }
 
     [Fact]
@@ -576,19 +684,20 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
             var dialog = apps.LogsDialog("web-stack logs");
             await dialog.WaitForAsync();
-            await dialog
-                .GetByText("e2e-log-check")
-                .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-            var logArea = dialog.Locator(".overflow-auto");
-            (await logArea.EvaluateAsync<bool>("(el) => el.scrollHeight > el.clientHeight"))
-                .Should().BeTrue("because the generated log lines overflow the dialog's log area");
-            (await logArea.EvaluateAsync<bool>(
-                   "(el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2"))
-                .Should().BeTrue("because the dialog starts at the most recent logs");
+            // A terminal, not a scroll div, renders the read now (#241), so "the dialog starts at the
+            // recent logs" is a claim about which part of the read is on the screen: the newest line is
+            // there, and the screen holds far fewer lines than the read has - the same overflow this test
+            // used to measure with scrollHeight. The api answer is what names the newest line.
+            var read = await GetAppLogsAsync("Docker:web-stack", cancellationToken);
+            var newest = NewestReadLineMarker(read);
+            var shown = await AppsPage.WaitForLogViewTextAsync(dialog, newest);
+            CountLines(shown).Should().BeLessThan(
+                CountLines(read),
+                "because the generated lines are more than the screen holds, so the view cannot be showing the whole read");
+            shown.Should().Contain(newest, "because the dialog opens at the most recent logs, not at the top of the read");
 
             // Reopening shows the cached logs immediately, so the dialog must still
-            // start pinned to the most recent lines rather than at the top.
+            // open at the most recent lines rather than at the top of the read.
             await apps.ClickDialogBackdropAsync();
             await dialog.WaitForAsync(
                 new LocatorWaitForOptions
@@ -600,14 +709,11 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             var reopenedMenu = await apps.OpenCardMenuAsync("web-stack");
             await AppsPage.MenuItem(reopenedMenu, "View logs").ClickAsync();
             await dialog.WaitForAsync();
-            await dialog
-                .GetByText("e2e-log-check")
-                .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-            (await logArea.EvaluateAsync<bool>(
-                   "(el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2"))
-                .Should().BeTrue(
-                    "because reopening the logs stays pinned to the most recent lines");
+            // The cached answer is the same read, and a terminal opens at its end: that is the same
+            // claim as staying pinned to the most recent lines, made about the view instead of a scroll offset.
+            var shownAgain = await AppsPage.WaitForLogViewTextAsync(dialog, newest);
+            shownAgain.Should().Contain(newest, "because reopening the logs from the cache opens at their newest end too");
         }
         finally
         {

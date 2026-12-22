@@ -928,6 +928,10 @@ namespace Api.Features.Apps.Runtime
                         namespaceName,
                         container: containerName,
                         tailLines: PodLogTailLines,
+                        // The same reason as the docker read: tailLines counts lines and a line has
+                        // no size, so the api server's own byte limit is what bounds this response
+                        // (#241). The endpoint applies the shared keep-the-newest-tail slice.
+                        limitBytes: LogTail.MaxUnitBytes,
                         cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
                 using var stream = response.Body;

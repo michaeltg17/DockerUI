@@ -28,6 +28,7 @@ public static class Scenarios
             "scenarios/basic/stacks/crash-stack",
             "scenarios/basic/stacks/wavelog",
             "scenarios/basic/stacks/adguard",
+            "scenarios/basic/stacks/ticker-stack",
         ],
         SetupAsync = async (_, cancellationToken) =>
         {

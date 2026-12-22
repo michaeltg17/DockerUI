@@ -51,11 +51,23 @@ through its socket.
   belongs to the page behind it; `AppMenu.handleContextMenu` returns when the event's target
   is outside `currentTarget`, which leaves the browser's own menu to that surface.
 - TypeScript: a logs search is a view over a read, never a query parameter:
-  `ui/src/features/apps/log-lines.tsx` filters the text `GET /apps/logs` already
+  `ui/src/features/apps/log-lines.ts` filters the text `GET /apps/logs` already
   returned (the term never leaves the browser, so typing costs nothing and the read
   stays what it was), and it keeps a unit's `=== <unit> ===` heading beside any line
   under it — which container an answer came from is part of the answer, and a unit
   with no match leaves the list.
+- A log read is bounded by **bytes**, and the terminal is the renderer of record.
+  `tail=500`/`tailLines` bound lines and a line has no size — a container redrawing one
+  status line makes "500 lines" one line of megabytes — so `ContainerLogs` reads the
+  daemon's multiplexed frames into a rolling window of the newest bytes
+  (`MultiplexedStream.ReadOutputAsync`; `ReadOutputToEndAsync` buffers the whole log),
+  `KubernetesAppRuntime` passes the API's `limitBytes`, and `LogTail.KeepLatest` keeps the
+  newest bytes of one unit's output and reports `Truncated`, which the log DTOs carry and
+  the dialog states. Nothing rewrites `\r` or `ESC[2K]` on the way to the browser:
+  `log-terminal.tsx` (xterm, built-in DOM renderer, `import()` only while a dialog is open
+  so the entry chunk and the Lighthouse budget stay put) is what collapses a redraw run to
+  the frame that survives it. A search (#240) filters the same text, so it works over a
+  terminal unchanged.
 - Central package management: add package versions in the solution's
   `Directory.Packages.props` (`api/` for the API, `e2e/` for tests),
   references in csproj files.
@@ -452,6 +464,16 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    tests passed. A committed fixture therefore holds no derived state: the first
    observation is the baseline, so a scenario that wants no `New` badges needs no
    `KnownApps` in its file either.
+ - E2E: a logs dialog renders through a terminal, and xterm's DOM renderer puts only the rows of its
+   **viewport** in the DOM. A test that asserts an older line of a long log is then asserting what a
+   viewport shows, not what the read returned: read the view's text (`AppsPage.WaitForLogViewTextAsync`
+   + `NewestShownLine`) and assert on its newest part, or type the line into the search field and assert
+   what that answer says - which is what a person does to find an old line. `basic/stacks/ticker-stack`
+   is the fixture that makes a byte-bounded, redraw-only log deterministic: 20000 frames of
+   `ESC[2K` + `tick-<i>` + CR with no newline, then it exits - so its log is one line over the byte cap
+   and the terminal shows `tick-19999` alone. The escape comes *before* the frame on purpose: a program
+   that erased after each frame would leave its line blank on screen, which is what a TTY really shows
+   (measured) and would make the fixture assert nothing.
  - E2E: a test never spells out a scenario's file path. The settings file is read and written
    through `ScenarioEnvironment.ReadSettingsAsync` / `ReadSettingsDocumentAsync` /
    `WriteSettingsAsync`, the state file through `ReadAppStateAsync` / `AppStateFilePath` — both

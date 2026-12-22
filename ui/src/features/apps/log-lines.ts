@@ -1,5 +1,3 @@
-import type { JSX } from 'react';
-
 /**
  * The lines of a logs dialog, as the search field filters them.
  *
@@ -8,6 +6,9 @@ import type { JSX } from 'react';
  * which container a line came from. The search is done here, not at the api, because the answer
  * belongs to the text that is already on the screen: it re-filters as the term is typed, and the
  * read that produced the text is never changed by it (#240).
+ *
+ * It is also what hands the terminal its text (#241): a search's answer is the same lines joined
+ * back into text, which the terminal renders with its own control-sequence rules.
  */
 
 /** The line that starts a unit's section, as the api writes it. */
@@ -75,6 +76,16 @@ export const searchLogLines = (logs: string, term: string): LogSearchResult => {
   return { sections: visible, matched, total: countLines(sections) };
 };
 
+/** The sections as the text they came from, so a search's answer is what a terminal is given. */
+export const sectionsToText = (sections: LogSection[]): string =>
+  sections
+    .map((section) =>
+      [section.unit === null ? null : headingOf(section.unit), ...section.lines]
+        .filter((line): line is string => line !== null)
+        .join('\n'),
+    )
+    .join('\n\n');
+
 /** A term is a search once it says something. */
 export const isSearching = (term: string): boolean => term.trim().length > 0;
 
@@ -84,24 +95,3 @@ const countLines = (sections: LogSection[]): number =>
       total + section.lines.length + (section.unit === null ? 0 : 1),
     0,
   );
-
-/** The pieces of a line, the ones the term matches marked out. */
-export const highlightLine = (
-  line: string,
-  term: string,
-): (string | JSX.Element)[] => {
-  const parts = line.split(new RegExp(`(${escapeForRegExp(term)})`, 'giu'));
-
-  return parts.map((part, index) =>
-    index % 2 === 1 ? (
-      <mark key={index} className="rounded-sm bg-primary/25 text-foreground">
-        {part}
-      </mark>
-    ) : (
-      part
-    ),
-  );
-};
-
-const escapeForRegExp = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');

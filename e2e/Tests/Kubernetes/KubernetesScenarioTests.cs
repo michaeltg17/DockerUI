@@ -277,12 +277,10 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
         await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // A workload's logs come from its newest pod as a single section (the card menu
-        // addressed the workload, not a pod). The log area (<pre>) only renders once
-        // non-empty content has loaded, so waiting for it proves the nginx pod wrote
+        // addressed the workload, not a pod). The log view (a terminal) only renders once
+        // non-empty content has loaded, so waiting for its text proves the nginx pod wrote
         // its startup output.
-        var logArea = dialog.Locator("pre");
-        await logArea.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await logArea.InnerTextAsync()).Should().NotBeNullOrWhiteSpace("because the pod's startup output is shown");
+        (await AppsPage.WaitForLogViewTextAsync(dialog)).Should().NotBeNullOrWhiteSpace("because the pod's startup output is shown");
     }
 
     const string RestartedAtAnnotation = "kubectl.kubernetes.io/restartedAt";

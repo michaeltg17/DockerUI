@@ -412,11 +412,20 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   Community Build is main-branch only too. The build job's
   checkout uses `fetch-depth: 0` so the scanner gets git blame and the main
   ref; a shallow clone makes every line count as new code and skews the
-  gate. The project's Automatic Analysis is OFF (project Administration >
-  Analysis Method) so the scanner owns all analysis; ci.sh still detects a
-  rejected upload (if it were ever re-enabled) and skips the upload/gate with
-  a warning instead of failing. Local runs without the token take the
-  unchanged path.
+  gate. The project's Automatic Analysis must stay OFF (project Administration >
+  Analysis Method) so the scanner owns all analysis: ci.sh treats a rejected
+  upload as a failed prerequisite and exits 1, naming that setting when the
+  refusal is the one SonarCloud answers while Automatic Analysis owns the
+  project. A green build whose analysis never reached the server is worse than a
+  red one - the quality gate would then read an older analysis and answer with
+  numbers that are not this build's. The two tolerances that are *not* ours to
+  fix stay: the plan's limit on non-main-branch reads (403, a warning) and a
+  scope's first analysis, whose gate has no conditions to evaluate yet. Local
+  runs without the token take the unchanged path. That one branch is the only
+  part of the SonarQube window no token-less run reaches, so
+  `ci/selftest-sonar-upload.sh` (run from `ci.sh`) stubs the scanner and runs the
+  block taken out of `ci.sh` - a refused upload fails, the refusal names the
+  setting, an accepted upload carries on to the gate.
 - The published image runs as a non-root `dockerui` user (uid/gid 1000,
   created explicitly in the Dockerfile's runtime stage). `/app`, the packaged
   `appsettings.json` and `/var/lib/dockerui` (the default `DataPath` - the session

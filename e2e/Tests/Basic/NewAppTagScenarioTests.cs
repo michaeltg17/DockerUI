@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
@@ -95,8 +96,8 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
 
         // A crashed previous run may have left the shortcut behind: it must be gone when the dashboard
         // re-baselines, and the delete is a no-op when it already is.
-        using var client = new HttpClient();
-        await client.DeleteAsync(new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
+        using var client = new ScenarioApiClient(environment);
+        using var removeLeftover = await client.DeleteShortcutAsync(name, cancellationToken);
         await WaitUntilCardIsGoneAsync(client, cardKey, cancellationToken);
 
         await environment.DeleteAppStateAsync(cancellationToken);
@@ -137,22 +138,20 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
         }
         finally
         {
-            await client.DeleteAsync(new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
+            using var removeShortcut = await client.DeleteShortcutAsync(name, cancellationToken);
         }
     }
 
     /// <summary>Waits until the dashboard no longer lists the given card.</summary>
-    async Task WaitUntilCardIsGoneAsync(HttpClient client, string cardKey, CancellationToken cancellationToken)
+    static async Task WaitUntilCardIsGoneAsync(ScenarioApiClient client, string cardKey, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
 
         while (true)
         {
-            using var response = await client.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            var apps = await client.GetAppsAsync(cancellationToken);
 
-            if (document.RootElement.EnumerateArray().All(card => card.GetProperty("key").GetString() != cardKey))
+            if (apps.EnumerateArray().All(card => card.GetProperty("key").GetString() != cardKey))
                 return;
 
             if (DateTime.UtcNow >= deadline)

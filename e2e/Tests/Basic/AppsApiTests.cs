@@ -1,0 +1,318 @@
+using AwesomeAssertions;
+using E2E.Api;
+using E2E.Environments;
+using E2E.Playwright;
+using System.Text.Json;
+using Xunit;
+
+namespace E2E.Tests.Basic;
+
+/// <summary>
+/// The card verbs asked directly: what a client that is not this dashboard's own UI is answered when it
+/// asks for something that cannot be done, and what the dashboard did not do in answer to that request.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every case here is a guard the browser either cannot reach or only describes through its own copy: a
+/// card key that names no card, a card key that is not a card key, a split that no compose file would
+/// make, a body that is not JSON. The API is the same API for a script or an agent tool, so its answers
+/// are pinned at the wire - status, <c>problem+json</c> shape, and the sentence in <c>detail</c>.
+/// </para>
+/// <para>
+/// The claim that costs the most to leave unproved is the negative one: a refused request wrote nothing.
+/// These verbs all end in a write to the settings file, so each case reads that file back and compares it
+/// with what it held before the request.
+/// </para>
+/// </remarks>
+[Trait("Scenario", "basic")]
+[Collection(nameof(E2eCollectionFixture))]
+public sealed class AppsApiTests(BasicEnvironment environment) : IClassFixture<BasicEnvironment>
+{
+    const string StackKey = "Docker:web-stack";
+    const string MissingKey = "Docker:no-such-app-anywhere";
+
+    /// <summary>A card that exists in this scenario but is not a compose stack: no project to split.</summary>
+    const string StandaloneKey = "Docker:Container:e2e-standalone";
+
+    [Theory]
+    [InlineData("start")]
+    [InlineData("stop")]
+    [InlineData("restart")]
+    [InlineData("seen")]
+    [InlineData("visibility")]
+    [InlineData("settings")]
+    [InlineData("join")]
+    public async Task Every_card_verb_answers_the_same_404_for_a_key_that_names_no_card(string verb)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var cardsBefore = CardKeys(await client.GetAppsAsync(cancellationToken));
+
+        using var response = await AskAsync(client, verb, MissingKey, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(404, $"because {verb} has nothing to act on");
+        problem.ContentType.Should().Be("application/problem+json", "because the same document shape answers every verb");
+        problem.Type.Should().Be("https://tools.ietf.org/html/rfc9110#section-15.5.5");
+        problem.Detail.Should().Be($"The app '{MissingKey}' was not found.",
+            "because the key that was asked for is what the caller needs to correct");
+        problem.Instance.Should().Be($"/api/apps/{verb}", "because the document names the endpoint that refused it");
+
+        CardKeys(await client.GetAppsAsync(cancellationToken)).Should().Equal(cardsBefore,
+            "because asking for a card that does not exist did not make one, hide one or move one");
+    }
+
+    /// <summary>
+    /// A card key that cannot name a card is refused before any lookup runs, and the answer says why. The
+    /// unqualified case is the one a client written against the older routes sends: this build addresses
+    /// cards by key, so 'web-stack' gets the grammar back rather than a bare 404.
+    /// </summary>
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("..", "Invalid app '..'.")]
+    [InlineData("web-stack", "is an app name, not a card key")]
+    public async Task A_value_that_cannot_be_a_card_key_is_refused_with_the_grammar(string appValue, string? expectedDetail)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+
+        using var response = await client.StopAppAsync(appValue, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(400);
+        problem.ContentType.Should().Be("application/problem+json");
+
+        if (expectedDetail is not null)
+            problem.Detail.Should().Contain(expectedDetail);
+
+        if (appValue == "web-stack")
+            problem.Detail.Should().Contain("Docker:<project>",
+                "because the answer that teaches the grammar is what makes a wrong client right next time");
+    }
+
+    /// <summary>
+    /// Splitting is a compose concept. A card with no compose project has no services to split out, and the
+    /// answer says what is wrong with the card rather than pretending the service name was the problem.
+    /// </summary>
+    [Fact]
+    public async Task Splitting_a_card_that_is_not_a_compose_stack_is_refused_as_such()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
+
+        using var response = await client.SplitAppAsync(StandaloneKey, """{ "services": ["anything"] }""", cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(409, "because the card itself cannot be split, whatever is asked of it");
+        problem.ContentType.Should().Be("application/problem+json");
+        problem.Detail.Should().Be($"The app '{StandaloneKey}' is not a compose stack and cannot be split.");
+
+        (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore,
+            "because a split that was refused left the settings file as it found it");
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{ "services": [] }""")]
+    public async Task Splitting_nothing_out_of_a_stack_is_refused(string body)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
+
+        using var response = await client.SplitAppAsync(StackKey, body, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(400);
+        problem.Detail.Should().Be("The 'services' list must not be empty.",
+            "because a split with no services in it is a request that asks for nothing");
+
+        (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore);
+    }
+
+    [Theory]
+    [InlineData("""{ "services": [""] }""", 400, "Service names must not be empty.")]
+    [InlineData("""{ "services": ["  "] }""", 400, "Service names must not be empty.")]
+    [InlineData("""{ "services": ["no-such-service"] }""", 404, "The service 'no-such-service' was not found in the stack 'web-stack'.")]
+    public async Task Splitting_a_service_the_stack_does_not_have_says_which_part_was_wrong(string body, int expectedStatus, string expectedDetail)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
+
+        using var response = await client.SplitAppAsync(StackKey, body, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(expectedStatus,
+            "because a name that is empty is a bad request and a name the stack does not have is a missing one");
+        problem.ContentType.Should().Be("application/problem+json");
+        problem.Detail.Should().Be(expectedDetail);
+
+        (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore,
+            "because half of a split was not written either");
+    }
+
+    [Fact]
+    public async Task Splitting_a_service_that_is_already_split_says_so_instead_of_writing_it_twice()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+
+        using var first = await client.SplitAppAsync(StackKey, """{ "services": ["nginx"] }""", cancellationToken);
+        first.EnsureSuccessStatusCode();
+
+        try
+        {
+            var splitsAfterFirst = await SplitsInSettingsAsync(cancellationToken);
+
+            using var again = await client.SplitAppAsync(StackKey, """{ "services": ["nginx"] }""", cancellationToken);
+            var problem = await ScenarioApiClient.ReadProblemAsync(again, cancellationToken);
+
+            problem.Status.Should().Be(409, "because the service is already its own card");
+            problem.ContentType.Should().Be("application/problem+json");
+            problem.Detail.Should().Be("The service 'nginx' is already split out of the stack 'web-stack'.");
+
+            (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsAfterFirst,
+                "because a repeated split did not list the service twice");
+        }
+        finally
+        {
+            await JoinQuietlyAsync(client, "nginx", cancellationToken);
+        }
+    }
+
+    [Theory]
+    [InlineData(StackKey, "The app 'Docker:web-stack' is not a split part and cannot be joined.")]
+    [InlineData(StandaloneKey, "The app 'Docker:Container:e2e-standalone' is not a split part and cannot be joined.")]
+    public async Task Joining_a_card_that_is_not_a_split_part_names_the_card_it_was_asked_to_join(string cardKey, string expectedDetail)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
+
+        using var response = await client.JoinAppAsync(cardKey, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(409, "because the card is whole, so there is nothing to bring back");
+        problem.ContentType.Should().Be("application/problem+json");
+        problem.Detail.Should().Be(expectedDetail);
+
+        (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore,
+            "because a join that made no sense changed no split of anything");
+    }
+
+    /// <summary>
+    /// The dashboard's own name, on the verb that patches it. A name of only spaces is the case the header
+    /// input can send and the UI's own validation is not there to stop - and the answer is the same one the
+    /// UI would show, in the shape any client reads.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "name": "" }""")]
+    [InlineData("""{ "name": "   " }""")]
+    [InlineData("{}")]
+    public async Task A_dashboard_name_that_is_empty_is_refused_and_the_name_is_untouched(string body)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+
+        var nameBefore = await DashboardNameAsync(client, cancellationToken);
+
+        using var response = await client.SetDashboardNameAsync(body, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(400);
+        problem.ContentType.Should().Be("application/problem+json");
+        problem.Detail.Should().Be("The dashboard name is required.");
+        problem.Instance.Should().Be("/api/settings/name");
+
+        (await DashboardNameAsync(client, cancellationToken)).Should().Be(nameBefore,
+            "because a name that was refused did not replace the one that was there");
+
+        using var settings = await environment.ReadSettingsDocumentAsync(cancellationToken);
+        settings.RootElement.GetProperty("DockerUI").TryGetProperty("Name", out _).Should().BeFalse(
+            "because a request that was refused never reached the settings file");
+    }
+
+    /// <summary>
+    /// A body that is not JSON never reaches a guard of the app's own: the reader refuses it, and the answer
+    /// carries both what the endpoint expected and what the JSON reader made of it. This is the answer a
+    /// hand-written script gets most often, so it is worth pinning exactly.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "name": """)]
+    [InlineData("not json at all")]
+    public async Task A_body_that_is_not_JSON_is_answered_with_what_the_reader_made_of_it(string body)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var entryBefore = await AppEntryInSettingsAsync(StackKey, cancellationToken);
+
+        using var response = await client.SetAppSettingsAsync(StackKey, body, cancellationToken);
+        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
+
+        problem.Status.Should().Be(400);
+        problem.ContentType.Should().Be("application/problem+json");
+        problem.Detail.Should().NotBeNullOrWhiteSpace("because the reason the body could not be read is the answer");
+        problem.Detail.Should().Contain("request body as JSON",
+            "because the answer says the body is the problem, not the card it was addressed to");
+        problem.Detail.Should().Contain("BytePositionInLine",
+            "because the JSON reader's own reason is joined in, which is what turns 'bad request' into a fixable line");
+
+        (await AppEntryInSettingsAsync(StackKey, cancellationToken)).Should().Be(entryBefore,
+            "because a body nobody could read changed nothing about the card");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    static Task<HttpResponseMessage> AskAsync(ScenarioApiClient client, string verb, string cardKey, CancellationToken cancellationToken) => verb switch
+    {
+        "start" => client.StartAppAsync(cardKey, cancellationToken),
+        "stop" => client.StopAppAsync(cardKey, cancellationToken),
+        "restart" => client.RestartAppAsync(cardKey, cancellationToken),
+        "seen" => client.MarkAppSeenAsync(cardKey, cancellationToken),
+        "visibility" => client.SetAppVisibilityAsync(cardKey, """{ "hidden": true }""", cancellationToken),
+        "settings" => client.SetAppSettingsAsync(cardKey, """{ "name": "unused" }""", cancellationToken),
+        "join" => client.JoinAppAsync(cardKey, cancellationToken),
+        _ => throw new ArgumentOutOfRangeException(nameof(verb), verb, "not a card verb"),
+    };
+
+    /// <summary>Joining as cleanup: a case that failed before its split has nothing to join.</summary>
+    static async Task JoinQuietlyAsync(ScenarioApiClient client, string service, CancellationToken cancellationToken)
+    {
+        using var response = await client.JoinAppAsync($"Docker:web-stack:{service}", cancellationToken);
+    }
+
+    static async Task<string?> DashboardNameAsync(ScenarioApiClient client, CancellationToken cancellationToken)
+    {
+        var settings = await client.GetSettingsAsync(cancellationToken);
+        return settings.TryGetProperty("name", out var name) ? name.GetString() : null;
+    }
+
+    static string[] CardKeys(JsonElement apps) =>
+        [.. apps.EnumerateArray().Select(app => app.GetProperty("key").GetString() ?? string.Empty)];
+
+    /// <summary>Every split the settings file carries: one line per stack, its services, so a diff is readable.</summary>
+    async Task<string[]> SplitsInSettingsAsync(CancellationToken cancellationToken)
+    {
+        using var document = await environment.ReadSettingsDocumentAsync(cancellationToken);
+
+        return [.. ScenarioSettingsJson.Records(document.RootElement, "AppSplits")
+            .Select(entry => $"{entry.GetProperty(ScenarioSettingsJson.KeyMember).GetString()} = " +
+                string.Join(",", entry.TryGetProperty("Services", out var services)
+                    ? services.EnumerateArray().Select(service => service.GetString())
+                    : []))];
+    }
+
+    /// <summary>A card's settings entry as it stands in the file, or null when the card has none.</summary>
+    async Task<string?> AppEntryInSettingsAsync(string cardKey, CancellationToken cancellationToken)
+    {
+        using var document = await environment.ReadSettingsDocumentAsync(cancellationToken);
+        var entry = ScenarioSettingsJson.FindEntry(
+            document.RootElement.GetProperty("DockerUI").GetProperty("Apps"),
+            ScenarioSettingsJson.KeyMember,
+            cardKey);
+
+        return entry?.GetRawText();
+    }
+}

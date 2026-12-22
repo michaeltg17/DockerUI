@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
@@ -349,21 +350,20 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     public async Task A_log_read_is_bounded_by_bytes_and_keeps_its_newest_output()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
         // 'tail=500' bounds lines, and a line has no size: ticker-stack's tail of 500 lines is one
         // line of ~290 KB. So the byte bound is what makes the answer small, and it has to keep the
         // newest bytes, because those are the frames a terminal would be showing.
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps/logs?app=Docker:ticker-stack"), cancellationToken);
-        using var document = JsonDocument.Parse(json);
+        var read = await client.GetAppLogsAsync("Docker:ticker-stack", cancellationToken);
 
-        var logs = document.RootElement.GetProperty("logs").GetString() ?? string.Empty;
+        var logs = read.GetProperty("logs").GetString() ?? string.Empty;
 
         logs.Length.Should().BeGreaterThan(0, "because a finished container's log is still its log");
         Encoding.UTF8.GetByteCount(logs)
             .Should().BeLessThanOrEqualTo(MaxLogUnitBytes, "because a log read is bounded by bytes, not only by the daemon's line count");
         logs.Should().Contain("tick-19999", "because the bytes a bound keeps are the newest ones, not the first ones of the tail");
-        document.RootElement.GetProperty("truncated").GetBoolean()
+        read.GetProperty("truncated").GetBoolean()
             .Should().BeTrue("because older output was dropped, and an answer that trims says so");
     }
 
@@ -417,10 +417,9 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     /// </summary>
     async Task<string> GetAppLogsAsync(string key, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, $"api/apps/logs?app={key}"), cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("logs").GetString() ?? string.Empty;
+        using var client = new ScenarioApiClient(environment);
+        var read = await client.GetAppLogsAsync(key, cancellationToken);
+        return read.GetProperty("logs").GetString() ?? string.Empty;
     }
 
     /// <summary>
@@ -843,11 +842,9 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         await apps.LanScanStatus.GetByText("Looking for hosts")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        using var client = new HttpClient();
-        using var snapshot = JsonDocument.Parse(await client.GetStringAsync(
-            new Uri(environment.BaseUrl, "api/lan/scan"),
-            TestContext.Current.CancellationToken));
-        snapshot.RootElement.GetProperty("options").GetProperty("subnet").GetString()
+        using var client = new ScenarioApiClient(environment);
+        var snapshot = await client.GetLanScanAsync(TestContext.Current.CancellationToken);
+        snapshot.GetProperty("options").GetProperty("subnet").GetString()
             .Should().Be("192.168.1.0/24", "because an empty field means the default subnet the dialog names");
 
         await apps.CancelScanInDialogAsync();
@@ -1107,10 +1104,9 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         (await apps.CardIconImage("My Stack").GetAttributeAsync("src")).Should().Be(icon);
 
         // The url override is resolved by the API.
-        using var client = new HttpClient();
-        var response = await client.GetStringAsync(
-            new Uri(environment.BaseUrl, "api/apps"), TestContext.Current.CancellationToken);
-        var renamed = JsonElement.Parse(response).EnumerateArray()
+        using var client = new ScenarioApiClient(environment);
+        var appList = await client.GetAppsAsync(TestContext.Current.CancellationToken);
+        var renamed = appList.EnumerateArray()
             .Single(app => app.GetProperty("name").GetString() == "web-stack");
         renamed.GetProperty("url").GetString().Should().Be("https://example.org");
 
@@ -1522,13 +1518,13 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
 
         var cancellationToken = TestContext.Current.CancellationToken;
 
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
         // The API lists exactly the cards the grid shows, in the grid's order, so pairing the
         // two by position gives each slot's card key - the identity the order endpoint and the
         // settings file use. Pairing by title would be ambiguous: two cards may legitimately
         // share a title, which is exactly what card keys exist to allow.
-        var listed = await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken);
+        var listed = await GetApiAppsAsync(client, cancellationToken);
         var names = await apps.CardNamesAsync();
         names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
         names.Should().Equal(listed.Select(app => app.DisplayName), "because the grid shows the visible list in its order");
@@ -1594,11 +1590,7 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         await apps.WaitForCardOrderAsync(names);
 
         // Clear the persisted order so the scenario's settings file is left as found.
-        using var content = new StringContent("{\"order\":[]}", Encoding.UTF8, "application/json");
-        var response = await client.PutAsync(
-            new Uri(environment.BaseUrl, "api/apps/order"),
-            content,
-            cancellationToken);
+        using var response = await client.SetAppOrderAsync("""{"order":[]}""", cancellationToken);
         response.IsSuccessStatusCode.Should().BeTrue("because the order endpoint accepts an empty order");
 
         deadline = DateTime.UtcNow.AddSeconds(10);
@@ -1931,19 +1923,16 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         // endpoint directly: a scheme-less url must be refused, not stored and later 404 on.
         var cancellationToken = TestContext.Current.CancellationToken;
 
-        using var client = new HttpClient();
-        using var body = new StringContent(
-            """{"name":"E2E Relative Url","url":"example.com/relative"}""",
-            Encoding.UTF8,
-            "application/json");
+        using var client = new ScenarioApiClient(environment);
 
-        using var response = await client.PostAsync(new Uri(environment.BaseUrl, "api/shortcuts"), body, cancellationToken);
+        using var response = await client.CreateShortcutAsync(
+            """{"name":"E2E Relative Url","url":"example.com/relative"}""", cancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "because a scheme-less url is not an absolute URL");
         (await response.Content.ReadAsStringAsync(cancellationToken))
             .Should().Contain("absolute URL", "because the problem details tell the caller what to fix");
 
-        (await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
+        (await GetApiAppsAsync(client, cancellationToken))
             .Should().NotContain(app => app.DisplayName == "E2E Relative Url", "because a rejected shortcut is never stored");
     }
 
@@ -1960,10 +1949,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         // (its end assertion is that removing the last shortcut prunes the section from the file).
         var cancellationToken = TestContext.Current.CancellationToken;
 
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
-        foreach (var shortcutName in await GetShortcutNamesAsync(client, environment.BaseUrl, cancellationToken))
-            await DeleteShortcutViaApiAsync(client, environment.BaseUrl, shortcutName, cancellationToken);
+        foreach (var shortcutName in await GetShortcutNamesAsync(client, cancellationToken))
+            await DeleteShortcutViaApiAsync(client, shortcutName, cancellationToken);
 
         const string name = "E2E Zeta";
         await apps.CreateShortcutAsync(name, "https://example.com/zeta");
@@ -2089,11 +2078,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
         var cancellationToken = TestContext.Current.CancellationToken;
-        var iconsJson = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/icons"), cancellationToken);
-        using var iconsDocument = JsonDocument.Parse(iconsJson);
-        var iconPath = iconsDocument.RootElement
+        var icons = await client.GetIconsAsync(cancellationToken);
+        var iconPath = icons
             .EnumerateArray()
             .Select(element => element.GetString())
             .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
@@ -2289,26 +2277,20 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         await apps.CreateShortcutAsync(shortcut, "https://example.com/order");
         await apps.WaitForAppAsync(shortcut);
 
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
         // Pin the shortcut to the front with an explicit order so its position is user-defined.
         // The order is sent as card keys (the API's identity) while the grid shows the display
         // names, so a card whose title differs from what its runtime calls it cannot break the
         // assertion - and the shortcut's own key ('Shortcut:<name>') is asserted along the way.
-        var apiApps = await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken);
+        var apiApps = await GetApiAppsAsync(client, cancellationToken);
         var shortcutKey = $"Shortcut:{shortcut}";
         List<(string Key, string DisplayName, string Source)> orderedApps =
             [apiApps.First(app => app.Key == shortcutKey), .. apiApps.Where(app => app.Key != shortcutKey)];
         var pinned = orderedApps.Select(app => app.Key).ToList();
 
-        using var content = new StringContent(
-            JsonSerializer.Serialize(new { order = pinned }),
-            Encoding.UTF8,
-            "application/json");
-        var response = await client.PutAsync(
-            new Uri(environment.BaseUrl, "api/apps/order"),
-            content,
-            cancellationToken);
+        using var response = await client.SetAppOrderAsync(
+            JsonSerializer.Serialize(new { order = pinned }), cancellationToken);
         response.IsSuccessStatusCode.Should().BeTrue("because the order endpoint accepts the pinned order");
         var expected = orderedApps.Select(app => app.DisplayName).ToList();
         await apps.WaitForCardOrderAsync(expected);
@@ -2335,11 +2317,7 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         // Restore the scenario's defaults: delete the shortcut and clear the pinned order.
         await apps.DeleteShortcutAsync(renamed);
 
-        using var clearContent = new StringContent("{\"order\":[]}", Encoding.UTF8, "application/json");
-        var clearResponse = await client.PutAsync(
-            new Uri(environment.BaseUrl, "api/apps/order"),
-            clearContent,
-            cancellationToken);
+        using var clearResponse = await client.SetAppOrderAsync("""{"order":[]}""", cancellationToken);
         clearResponse.IsSuccessStatusCode.Should().BeTrue("because the order endpoint accepts an empty order");
     }
 
@@ -2930,11 +2908,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
 
     async Task<string> GetDashboardNameAsync(CancellationToken cancellationToken)
     {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/settings"), cancellationToken);
+        using var client = new ScenarioApiClient(environment);
+        var settings = await client.GetSettingsAsync(cancellationToken);
 
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("name").GetString() ?? string.Empty;
+        return settings.GetProperty("name").GetString() ?? string.Empty;
     }
 
     /// <summary>
@@ -2960,12 +2937,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
 
     async Task<JsonElement> GetShortcutAsync(string name, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/shortcuts"), cancellationToken);
+        using var client = new ScenarioApiClient(environment);
+        var shortcuts = await client.GetShortcutsAsync(cancellationToken);
 
-        using var document = JsonDocument.Parse(json);
-
-        foreach (var element in document.RootElement.EnumerateArray())
+        foreach (var element in shortcuts.EnumerateArray())
         {
             if (string.Equals(element.GetProperty("name").GetString(), name, StringComparison.Ordinal))
                 return element.Clone();
@@ -2978,24 +2953,21 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     /// The names of every saved shortcut - the identity the shortcut endpoints and the
     /// settings section use, unlike the card list, which is keyed by card key.
     /// </summary>
-    static async Task<IReadOnlyList<string>> GetShortcutNamesAsync(HttpClient client, Uri baseUrl, CancellationToken cancellationToken)
+    static async Task<IReadOnlyList<string>> GetShortcutNamesAsync(ScenarioApiClient client, CancellationToken cancellationToken)
     {
-        var json = await client.GetStringAsync(new Uri(baseUrl, "api/shortcuts"), cancellationToken);
-        using var document = JsonDocument.Parse(json);
+        var shortcuts = await client.GetShortcutsAsync(cancellationToken);
 
-        return [.. document.RootElement.EnumerateArray()
+        return [.. shortcuts.EnumerateArray()
             .Select(element => element.GetProperty("name").GetString() ?? string.Empty)];
     }
 
     /// <summary>The icon the API reports for the given app, or null when it has none.</summary>
     async Task<string?> GetAppIconAsync(string name, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
+        using var client = new ScenarioApiClient(environment);
+        var appList = await client.GetAppsAsync(cancellationToken);
 
-        using var document = JsonDocument.Parse(json);
-
-        foreach (var element in document.RootElement.EnumerateArray())
+        foreach (var element in appList.EnumerateArray())
         {
             if (string.Equals(element.GetProperty("name").GetString(), name, StringComparison.Ordinal))
                 return element.GetProperty("icon").GetString();
@@ -3053,12 +3025,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     /// </summary>
     async Task<JsonElement> GetAppDtoAsync(string name, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
+        using var client = new ScenarioApiClient(environment);
+        var appList = await client.GetAppsAsync(cancellationToken);
 
-        using var document = JsonDocument.Parse(json);
-
-        var card = document.RootElement.EnumerateArray()
+        var card = appList.EnumerateArray()
             .SingleOrDefault(element => string.Equals(element.GetProperty("name").GetString(), name, StringComparison.Ordinal));
 
         return card.ValueKind == JsonValueKind.Undefined
@@ -3152,13 +3122,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     /// when a card's title differs from what its runtime calls it.
     /// </summary>
     static async Task<IReadOnlyList<(string Key, string DisplayName, string Source)>> GetApiAppsAsync(
-        HttpClient client, Uri baseUrl, CancellationToken cancellationToken)
+        ScenarioApiClient client, CancellationToken cancellationToken)
     {
-        var response = await client.GetAsync(new Uri(baseUrl, "api/apps"), cancellationToken);
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.EnumerateArray()
+        var appList = await client.GetAppsAsync(cancellationToken);
+        return appList.EnumerateArray()
             .Select(element => (
                 element.GetProperty("key").GetString() ?? string.Empty,
                 element.GetProperty("displayName").GetString() ?? string.Empty,
@@ -3167,10 +3134,9 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     }
 
     /// <summary>Deletes a shortcut through the API (the same endpoint the card's menu uses).</summary>
-    static async Task DeleteShortcutViaApiAsync(HttpClient client, Uri baseUrl, string name, CancellationToken cancellationToken)
+    static async Task DeleteShortcutViaApiAsync(ScenarioApiClient client, string name, CancellationToken cancellationToken)
     {
-        var response = await client.DeleteAsync(
-            new Uri(baseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
+        using var response = await client.DeleteShortcutAsync(name, cancellationToken);
         response.EnsureSuccessStatusCode();
     }
 }

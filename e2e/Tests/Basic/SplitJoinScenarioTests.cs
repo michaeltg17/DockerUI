@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
@@ -45,8 +46,8 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
             // The part card shows the service name, is linked to the service's published
             // port, and remembers the stack it was split from...
-            using var client = CreateApiClient();
-            var appList = await FetchAppsAsync(client, cancellationToken);
+            using var client = new ScenarioApiClient(environment);
+            var appList = await client.GetAppsAsync(cancellationToken);
 
             var nginx = FindApp(appList, "Docker:web-stack:nginx");
             nginx.GetProperty("displayName").GetString().Should().Be("nginx", "because the part card shows the service name");
@@ -131,8 +132,8 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
                 .Should().BeTrue("because joining does not stop the remaining service's container");
 
             // The stack is whole again in the API: both services on the card, no split left.
-            using var client = CreateApiClient();
-            var appList = await FetchAppsAsync(client, cancellationToken);
+            using var client = new ScenarioApiClient(environment);
+            var appList = await client.GetAppsAsync(cancellationToken);
             var stack = FindApp(appList, "Docker:web-stack");
             ServiceNames(stack).Should().BeEquivalentTo(NginxAndRedis);
             SplitServices(stack).Should().BeEmpty("because every service is back on the stack");
@@ -170,8 +171,8 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await apps.JoinPartAsync("nginx");
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
-            using var client = CreateApiClient();
-            var appList = await FetchAppsAsync(client, cancellationToken);
+            using var client = new ScenarioApiClient(environment);
+            var appList = await client.GetAppsAsync(cancellationToken);
             var stack = FindApp(appList, "Docker:web-stack");
             ServiceNames(stack).Should().BeEquivalentTo(OnlyNginx, "because the joined service is back on the stack card");
             SplitServices(stack).Should().BeEquivalentTo(OnlyRedis, "because the other service is still split out");
@@ -287,8 +288,8 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
                         "because a stack that is not deployed keeps the split it was given, like it keeps its color");
             }
 
-            using var client = CreateApiClient();
-            var appList = await FetchAppsAsync(client, cancellationToken);
+            using var client = new ScenarioApiClient(environment);
+            var appList = await client.GetAppsAsync(cancellationToken);
 
             FindApp(appList, "Docker:web-stack:nginx")
                 .GetProperty("displayName").GetString().Should().Be("nginx",
@@ -308,29 +309,20 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
         }
     }
 
-    /// <summary>Creates a plain API client for the scenario's dashboard.</summary>
-    HttpClient CreateApiClient() => new()
-    {
-        BaseAddress = environment.BaseUrl,
-        Timeout = TimeSpan.FromSeconds(10),
-    };
-
     /// <summary>
     /// Puts the web stack back the way the scenario started it: joins any parts a previous
     /// test (or a crashed run) left behind and brings the whole stack back up.
     /// </summary>
     async Task EnsureUnsplitAsync(CancellationToken cancellationToken)
     {
-        using var client = CreateApiClient();
+        using var client = new ScenarioApiClient(environment);
 
         // Joining a key that is not a split part fails with a 409, which is fine here.
         foreach (var service in NginxAndRedis)
         {
             try
             {
-                var partKey = $"Docker:web-stack:{service}";
-                var joinUrl = new Uri(environment.BaseUrl, $"api/apps/join?app={Uri.EscapeDataString(partKey)}");
-                using var response = await client.PostAsync(joinUrl, content: null, cancellationToken);
+                using var response = await client.JoinAppAsync($"Docker:web-stack:{service}", cancellationToken);
             }
             catch (HttpRequestException)
             {
@@ -339,16 +331,6 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
         }
 
         await DockerCli.EnsureSucceededAsync(WebStackDirectory, ["compose", "up", "-d"], cancellationToken);
-    }
-
-    /// <summary>The dashboard's app list as served by the API.</summary>
-    static async Task<JsonElement> FetchAppsAsync(HttpClient client, CancellationToken cancellationToken)
-    {
-        using var response = await client.GetAsync(new Uri("api/apps", UriKind.Relative), cancellationToken);
-        response.EnsureSuccessStatusCode();
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        return document.RootElement.Clone();
     }
 
     /// <summary>

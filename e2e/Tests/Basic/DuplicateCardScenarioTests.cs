@@ -1,7 +1,7 @@
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Xunit;
@@ -29,14 +29,13 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     public async Task A_shortcut_named_like_a_stack_stays_a_second_card_with_its_own_key()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
         await CreateShortcutAsync(client, StackName, "https://example.com/two-cards", cancellationToken);
 
         try
         {
-            using var document = await GetAppsDocumentAsync(client, cancellationToken);
-            var root = document.RootElement;
+            var root = await client.GetAppsAsync(cancellationToken);
 
             var stack = FindCard(root, StackKey);
             var shortcut = FindCard(root, $"Shortcut:{StackName}");
@@ -61,7 +60,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     public async Task Writing_a_card_setting_for_one_of_two_same_titled_cards_leaves_the_other_alone()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
         await CreateShortcutAsync(client, StackName, "https://example.com/two-cards", cancellationToken);
 
@@ -69,14 +68,13 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
         {
             const string renamed = "Stack Card Title";
 
-            var response = await PutAsync(client, $"api/apps/settings?app={Uri.EscapeDataString(StackKey)}",
+            using var response = await client.SetAppSettingsAsync(StackKey,
                 """{"displayName":"Stack Card Title"}""", cancellationToken);
             response.StatusCode.Should().Be(HttpStatusCode.NoContent, "because the stack card is addressed by its key");
 
             await WaitUntilCardTitleAsync(client, StackKey, renamed, cancellationToken);
 
-            using var document = await GetAppsDocumentAsync(client, cancellationToken);
-            var root = document.RootElement;
+            var root = await client.GetAppsAsync(cancellationToken);
 
             FindCard(root, StackKey).GetProperty("displayName").GetString().Should().Be(renamed,
                 "because the setting was written for the stack card");
@@ -85,14 +83,13 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
 
             // A shortcut is a card like any other, so its title is a per-card setting too: the
             // endpoint takes its key, and the shortcut record (the link a person typed) is untouched.
-            var shortcutSettings = await PutAsync(client,
-                $"api/apps/settings?app={Uri.EscapeDataString($"Shortcut:{StackName}")}",
+            using var shortcutSettings = await client.SetAppSettingsAsync(
+                $"Shortcut:{StackName}",
                 """{"displayName":"Shortcut Card Title"}""", cancellationToken);
             shortcutSettings.StatusCode.Should().Be(HttpStatusCode.NoContent,
                 "because naming a card is one setting whatever made the card");
 
-            using var retitled = await GetAppsDocumentAsync(client, cancellationToken);
-            var retitledRoot = retitled.RootElement;
+            var retitledRoot = await client.GetAppsAsync(cancellationToken);
 
             FindCard(retitledRoot, $"Shortcut:{StackName}").GetProperty("displayName").GetString()
                 .Should().Be("Shortcut Card Title", "because the second card was named through its own key");
@@ -101,8 +98,8 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
         }
         finally
         {
-            await PutAsync(client, $"api/apps/settings?app={Uri.EscapeDataString(StackKey)}", """{"displayName":""}""", cancellationToken);
-            await PutAsync(client, $"api/apps/settings?app={Uri.EscapeDataString($"Shortcut:{StackName}")}", """{"displayName":""}""", cancellationToken);
+            using var clearStack = await client.SetAppSettingsAsync(StackKey, """{"displayName":""}""", cancellationToken);
+            using var clearShortcut = await client.SetAppSettingsAsync($"Shortcut:{StackName}", """{"displayName":""}""", cancellationToken);
             await DeleteShortcutAsync(client, StackName, cancellationToken);
         }
     }
@@ -111,7 +108,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     public async Task The_grid_labels_two_same_titled_cards_by_their_keys()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
         await CreateShortcutAsync(client, StackName, "https://example.com/two-cards", cancellationToken);
 
@@ -148,10 +145,11 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     public async Task An_app_value_that_is_a_bare_name_is_refused_with_the_key_grammar()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
-        using var response = await client.PostAsync(
-            new Uri(environment.BaseUrl, $"api/apps/stop?app={Uri.EscapeDataString(StackName)}"), content: null, cancellationToken);
+        // A bare name where a card key belongs: this is the ordinary call a person's 'Stop' makes,
+        // made with the wrong identity, which is what the guard refuses rather than guessing a card.
+        using var response = await client.StopAppAsync(StackName, cancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest,
             "because an app name is not a card key, and guessing which card was meant is how cards got mixed up");
@@ -160,45 +158,30 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
             .And.Contain("Docker:<project>", "because the answer shows the key shape to use instead");
     }
 
-    async Task CreateShortcutAsync(HttpClient client, string name, string url, CancellationToken cancellationToken)
+    static async Task CreateShortcutAsync(ScenarioApiClient client, string name, string url, CancellationToken cancellationToken)
     {
-        using var body = new StringContent($$"""{"name":"{{name}}","url":"{{url}}"}""", Encoding.UTF8, "application/json");
-        using var response = await client.PostAsync(new Uri(environment.BaseUrl, "api/shortcuts"), body, cancellationToken);
+        using var response = await client.CreateShortcutAsync($$"""{"name":"{{name}}","url":"{{url}}"}""", cancellationToken);
 
         // A previous run that was interrupted may have left the shortcut behind.
         response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.Conflict);
     }
 
-    async Task DeleteShortcutAsync(HttpClient client, string name, CancellationToken cancellationToken)
+    static async Task DeleteShortcutAsync(ScenarioApiClient client, string name, CancellationToken cancellationToken)
     {
-        using var response = await client.DeleteAsync(
-            new Uri(environment.BaseUrl, $"api/shortcuts?name={Uri.EscapeDataString(name)}"), cancellationToken);
+        using var response = await client.DeleteShortcutAsync(name, cancellationToken);
 
         response.StatusCode.Should().BeOneOf(HttpStatusCode.NoContent, HttpStatusCode.NotFound);
     }
 
-    async Task<HttpResponseMessage> PutAsync(HttpClient client, string path, string json, CancellationToken cancellationToken)
-    {
-        using var body = new StringContent(json, Encoding.UTF8, "application/json");
-        return await client.PutAsync(new Uri(environment.BaseUrl, path), body, cancellationToken);
-    }
-
-    async Task<JsonDocument> GetAppsDocumentAsync(HttpClient client, CancellationToken cancellationToken)
-    {
-        using var response = await client.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-    }
-
-    async Task WaitUntilCardTitleAsync(HttpClient client, string cardKey, string title, CancellationToken cancellationToken)
+    static async Task WaitUntilCardTitleAsync(ScenarioApiClient client, string cardKey, string title, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
 
         while (true)
         {
-            using var document = await GetAppsDocumentAsync(client, cancellationToken);
+            var apps = await client.GetAppsAsync(cancellationToken);
 
-            if (string.Equals(FindCard(document.RootElement, cardKey).GetProperty("displayName").GetString(),
+            if (string.Equals(FindCard(apps, cardKey).GetProperty("displayName").GetString(),
                     title, StringComparison.Ordinal))
                 return;
 

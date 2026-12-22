@@ -40,7 +40,8 @@ through its socket.
   Each scenario under `e2e/scenarios` is its own DockerUI instance (own port,
   own `appsettings.json`) plus demo stacks; `Environments/` orchestrates the
   compose environments, `Playwright/` holds the browser fixture and the
-  `AppsPage` locators (partials split by feature, one file per area).
+  `AppsPage` locators (partials split by feature, one file per area), `Api/` holds
+  `ScenarioApiClient`, the one place the suite's HTTP routes live.
 
 ## Conventions
 
@@ -509,6 +510,15 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    ends up reading the fixture of the scenario it was copied from. Looking an entry up in either
    file is `ScenarioSettingsJson.Records` / `EntryFor`: the per-card lists have the same shape in
    both files (#269), only the section around them differs.
+ - E2E: a test asks the dashboard through `e2e/Api/ScenarioApiClient` — every route it calls is a named
+   method that takes a **card key** (`StartAppAsync(cardKey)`, `SetAppSettingsAsync(cardKey, jsonBody)`), and a
+   rejected request is asserted as the answer it is: `ReadProblemAsync` gives status, type URI, detail and
+   `instance` from the RFC 9457 document. A hand-built `new Uri(baseUrl, "api/…")` inside a test class is how
+   one guard ends up asserted three different ways, and it is what broke when card keys moved from path
+   segments to `?app=` values. Bodies are sent as JSON text on purpose — the case under test is often one no
+   UI can produce (an empty list, a name that is only spaces, a body that is not JSON). The auth, self and
+   health endpoints are the client's known gap: they need a cookie container, which is a decision about the
+   auth scenarios, not a route to paste in.
  - E2E kubernetes scenario: the fixture creates a kind cluster
    (`e2e/Environments/KubernetesCluster.cs`, cluster `dockerui-e2e-k8s`) before
    the dashboard boots, applies `e2e/scenarios/kubernetes/workloads.yaml`

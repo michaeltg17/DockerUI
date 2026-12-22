@@ -29,18 +29,47 @@ internal static class LanScanEndpoint
 {
     public static void Map(IEndpointRouteBuilder group)
     {
-        group.MapGet("scan", (LanService lanService) => Results.Ok(lanService.Snapshot()));
+        group.MapGet("scan", (LanService lanService) => Results.Ok(lanService.Snapshot()))
+            .WithSummary("Where the scan this dashboard knows about stands")
+            .WithDescription("""
+                One scan per process, kept in memory and never on disk: the snapshot says whether it is running,
+                what it was asked to look at, how far each of its two passes has got, and the open endpoints it
+                has found. A row says which card already covers that address, when one does - nothing is hidden or
+                added by a scan on its own.
+                """)
+            .Produces<LanScanSnapshot>(StatusCodes.Status200OK);
 
         group.MapPost("scan", (LanScanRequest? request, LanService lanService) =>
-            Results.Ok(lanService.StartScan(request?.Subnet, request?.Ports)));
+            Results.Ok(lanService.StartScan(request?.Subnet, request?.Ports)))
+            .WithSummary("Start looking for services on the network")
+            .WithDescription("""
+                Two passes: which addresses answer at all, then which of those answer on the ports of the range
+                this request names. The subnet and the port range belong to the run, not to the settings, so they
+                are here and nowhere else. Progress and counts arrive over the SignalR hub while it runs; this
+                answer is the snapshot at the moment the scan started.
+                """)
+            .Produces<LanScanSnapshot>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
-        group.MapPost("scan/cancel", (LanService lanService) => Results.Ok(lanService.CancelScan()));
+        group.MapPost("scan/cancel", (LanService lanService) => Results.Ok(lanService.CancelScan()))
+            .WithSummary("Stop the scan where it stands")
+            .WithDescription("The rows it already found stay in the list - stopping is not undoing.")
+            .Produces<LanScanSnapshot>(StatusCodes.Status200OK);
 
         group.MapPost("scan/add", async (
             LanCardsRequest request,
             LanService lanService,
             CancellationToken cancellationToken) => Results.Ok(new LanCardsResult(
                 await lanService.WriteCardsAsync(request.Keys, request.Hidden, cancellationToken).ConfigureAwait(false),
-                request.Hidden)));
+                request.Hidden)))
+            .WithSummary("Make cards out of the rows a person chose")
+            .WithDescription("""
+                The rows are addressed by the key of the card each would become ('Lan:<host>:<port>'), which is
+                also the key of its record in the state file. Nothing a scan merely reached is written: a record
+                exists only for an endpoint a person turned into a card, and those rows leave the list.
+                """)
+            .Produces<LanCardsResult>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

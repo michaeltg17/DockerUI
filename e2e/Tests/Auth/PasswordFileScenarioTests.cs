@@ -41,7 +41,7 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
 
-        foreach (var path in new[] { "api/apps", "api/auth/me" })
+        foreach (var path in new[] { "api/apps", "api/auth/me", "api/openapi.json" })
         {
             using var response = await api.GetAsync(new Uri(environment.BaseUrl, path), cancellationToken);
             response.StatusCode

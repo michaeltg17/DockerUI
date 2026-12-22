@@ -21,7 +21,11 @@ namespace Api.Features.Apps.Icons.Endpoints
                     .ToList();
 
                 return Results.Ok(icons);
-            });
+            })
+                .WithSummary("Every icon path this dashboard can serve")
+                .WithDescription("The built-in catalog and this deployment's own mappings, as the urls a card's " +
+                    "'icon' setting may hold.")
+                .Produces<IReadOnlyList<string>>(StatusCodes.Status200OK);
         }
     }
 }

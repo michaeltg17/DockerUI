@@ -26,9 +26,6 @@ namespace Api;
 
 internal static class Program
 {
-    /// <summary>The dashboard's authentication cookie name.</summary>
-    const string AuthCookieName = "dockerui.auth";
-
     public static int Main(string[] args)
     {
         //The password commands answer and exit. Handling them before the host is built keeps the
@@ -92,6 +89,11 @@ internal static class Program
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHealthCheckDependencies();
         builder.Services.AddProblemDetails();
+
+        //The API described for a caller that is not the dashboard, built from the routes themselves. The
+        //document is served under the API prefix (EndpointsMapper), which is what puts it behind the same
+        //session rule as the routes it describes.
+        builder.Services.AddOpenApiDocument();
 
         //Compress the responses (the built app's few hundred kilobytes of javascript
         //mostly): a self-hosted dashboard is often reached over a slow link, and the
@@ -242,7 +244,7 @@ internal static class Program
             {
                 // The session's lifetime is decided at sign-in from the live settings;
                 // the options below are static for the whole request pipeline.
-                options.Cookie.Name = AuthCookieName;
+                options.Cookie.Name = SessionCookie.Name;
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;

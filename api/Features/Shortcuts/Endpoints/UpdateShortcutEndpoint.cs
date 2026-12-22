@@ -18,7 +18,15 @@ namespace Api.Features.Shortcuts.Endpoints
                 Shortcut input,
                 ShortcutService shortcutService,
                 CancellationToken cancellationToken) =>
-                Results.Ok(await shortcutService.UpdateAsync(name, input, cancellationToken).ConfigureAwait(false)));
+                Results.Ok(await shortcutService.UpdateAsync(name, input, cancellationToken).ConfigureAwait(false)))
+                .WithSummary("Rename a link, or change where it points")
+                .WithDescription("The shortcut is addressed by the name it carries in the shortcuts list, not by a " +
+                    "card key: a shortcut card's key is derived from that name, so renaming it moves the card and " +
+                    "everything set on it - its hidden state, its color - to the new key.")
+                .Produces<Shortcut>(StatusCodes.Status200OK)
+                .ProducesProblem(StatusCodes.Status400BadRequest)
+                .ProducesProblem(StatusCodes.Status404NotFound)
+                .ProducesProblem(StatusCodes.Status409Conflict);
         }
     }
 }

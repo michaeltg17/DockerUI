@@ -1,6 +1,8 @@
+using Api.Domain;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Apps.Runtime;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -26,7 +28,10 @@ namespace Api.Features.Apps.Endpoints
                 var stopped = await appService.GetAppAsync(app, cancellationToken).ConfigureAwait(false);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.Ok(stopped);
-            });
+            })
+                .WithSummary("Stop what a card addresses")
+                .Produces<AppDto>(StatusCodes.Status200OK)
+                .WithCardVerbProblems();
         }
     }
 }

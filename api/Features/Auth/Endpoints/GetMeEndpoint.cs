@@ -4,7 +4,8 @@ namespace Api.Features.Auth.Endpoints
 {
     internal static class GetMeEndpoint
     {
-        const string Path = "me";
+        /// <summary>The path under the auth group, named here because the OpenAPI document says which calls answer without a session.</summary>
+        public const string Path = "me";
 
         public static void Map(IEndpointRouteBuilder group)
         {
@@ -18,7 +19,15 @@ namespace Api.Features.Auth.Endpoints
                 return authService.IsPasswordRequired && !authService.SessionIsCurrent(http.User)
                     ? UnauthorizedResponse.Problem(UnauthorizedResponse.NotSignedInDetail)
                     : Results.Ok(AuthStatusResponse.From(credentials, showCredential: true));
-            }).AllowAnonymous();
+            }).AllowAnonymous()
+                .WithSummary("Whether a sign-in is needed, and what the credential is")
+                .WithDescription("""
+                    Answered without a session so a page can ask it before signing in: that is how the dashboard
+                    knows it does not need a login at all. While a password is required, the description of the
+                    credential - where the file lives, how the hash was made - is only for a current session.
+                    """)
+                .Produces<AuthStatusResponse>(StatusCodes.Status200OK)
+                .ProducesProblem(StatusCodes.Status401Unauthorized);
         }
     }
 }

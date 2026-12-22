@@ -2,6 +2,7 @@ using Api.Exceptions;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Settings;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -37,7 +38,12 @@ namespace Api.Features.Apps.Endpoints
                 settingsStore.SaveAppHidden(app, input.Hidden);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Hide a card, or show it again")
+                .WithDescription("The same verb for every kind of card - a container, a shortcut, a discovered " +
+                    "service - because hiding one is the same choice whichever made it.")
+                .Produces(StatusCodes.Status204NoContent)
+                .WithCardVerbProblems();
         }
     }
 }

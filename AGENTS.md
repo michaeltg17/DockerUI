@@ -27,7 +27,8 @@ through its socket.
   seen, what it measured about them — in `<DataPath>/appstate.json`, never in the
   settings file).
   `Setup/` holds the boot-time wiring, including the two credential command-line
-  verbs (`--hash-password`, `--verify-password`).
+  verbs (`--hash-password`, `--verify-password`) and the API's own description
+  (`OpenApiConfigurator`, with the refusals a kind of verb shares in `ProblemResponses`).
    `Program` composes DI (`AddDependencies`); `Configure()` adds the exception
    handler, static files, and the SPA fallback.
 - `ui/` — Vite + React SPA. `src/features/apps` holds the single feature
@@ -55,6 +56,25 @@ through its socket.
   `localhost` excepted) and normalizes before sending — it is for the client that has no dialog. One
   difference is a setting, not a validation: a blank url on the card-settings verb is the operator
   clearing the override, the third case of the merge patch, so it is never refused.
+- **The API describes itself, and that description is part of the boundary.** `Setup/OpenApiConfigurator`
+  turns the mapped endpoints into `GET /api/openapi.json`; it is generated from the routes, so it cannot name
+  one this build does not have, and it is served under `EndpointsMapper.BasePathPrefix`, which is what puts it
+  behind the same fallback policy as the calls it describes — a locked dashboard answers 401 for the document
+  too, because it is a map of what a caller may change. A verb's `.WithSummary`/`.WithDescription` and its
+  success type (`.Produces<AppDto>`) are written **at the endpoint**, because that is the text a script or an
+  agent tool reads, and its refusals come from one helper (`Setup/ProblemResponses`) so the answers a card verb
+  can meet are stated once rather than twenty times. `info` states the three rules no url can tell a caller —
+  the card-key grammar, the RFC 9457 problem shape, the merge-patch reading of a settings body — and its version
+  is `Setup/ProductVersion`, the same string the dashboard menu shows, so a client and a person are told one
+  thing about a build. Per-operation `security` is written by the transformer because the requirement comes from
+  the fallback policy rather than from anything an endpoint declares; the exceptions are read from the endpoints'
+  own path constants (`LoginEndpoint.Path`, `GetMeEndpoint.Path`, `HealthEndpoints`), never retyped, so the
+  document cannot disagree with what is mapped. The health probes are the anonymous surface **outside** the
+  document — they are not discoverable endpoints, and a probe is not a resource a client calls — and
+  `wiki/API.md` names the same exceptions for the same reason, which is the one place the two have to agree.
+  Testing this boundary stays in the e2e solution, the only test project: `e2e/Api/ScenarioApiClient` names every
+  route, `e2e/Tests/Basic/OpenApiDocumentTests` asserts what the document says about them, and the
+  locked-dashboard half sits with the auth scenario that keeps the document closed.
 - TypeScript: a context menu's trigger zone is what its `AppMenu` wrapper renders **in the
   DOM**, never what it nests in the component tree. React bubbles a portal's events up the
   component tree, so a dialog opened from a card would otherwise answer a right-click that

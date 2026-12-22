@@ -3,6 +3,7 @@ using Api.Exceptions;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Settings;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -49,7 +50,12 @@ namespace Api.Features.Apps.Endpoints
                 settingsStore.SaveAppSplits(stackKey, joined);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Bring a split part back into its stack")
+                .WithDescription("Works for a part whose containers are gone too - a card a split left behind is " +
+                    "still a card worth joining back.")
+                .Produces(StatusCodes.Status204NoContent)
+                .WithCardVerbProblems();
         }
     }
 }

@@ -5,6 +5,7 @@ using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Settings;
 using Api.Settings;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -53,7 +54,21 @@ namespace Api.Features.Apps.Endpoints
 
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Change what one card is called, shown, linked to, or colored")
+                .WithDescription("""
+                    The body is a JSON merge patch (RFC 7386): a member the request leaves out is untouched, a
+                    value writes one, and 'null' removes one - which is how a field goes back to what the runtime
+                    resolves. The members are 'displayName', 'icon', 'url' and 'color' (a hue, 0-359).
+
+                    A card's 'icon' has three states, and they are three different requests: a path, an empty
+                    string (the operator's own 'no icon', which suppresses the inference below it), and no member
+                    at all (no decision). The same three states are what GET /api/apps reports back, as
+                    'iconOverride' and 'icon'. A 'url' is accepted only when it is an absolute http(s) url; a
+                    relative or scheme-less value is refused rather than stored as a link that opens nothing.
+                    """)
+                .Produces(StatusCodes.Status204NoContent)
+                .WithCardVerbProblems();
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 using Api.Exceptions;
 using Api.Features.Apps;
 using Api.Features.Apps.Runtime;
+using Api.Setup;
 
 namespace Api.Features.Self
 {
@@ -19,7 +20,12 @@ namespace Api.Features.Self
                 await runtime.StopAsync(targets, cancellationToken).ConfigureAwait(false);
 
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Stop the dashboard itself")
+                .WithDescription("A stopped card stays in the list, so the dashboard can be started again the " +
+                    "ordinary way - including from the runtime's own tools.")
+                .Produces(StatusCodes.Status204NoContent)
+                .WithSelfVerbProblems();
         }
     }
 }

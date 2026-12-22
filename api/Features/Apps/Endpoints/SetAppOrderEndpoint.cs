@@ -1,6 +1,7 @@
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Settings;
+using Api.Setup;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Api.Features.Apps.Endpoints
@@ -30,7 +31,13 @@ namespace Api.Features.Apps.Endpoints
 
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Put the cards in the order a person chose")
+                .WithDescription("The whole order, as card keys: a key left out is not pinned, and an empty list " +
+                    "means no order at all. Order is intent, so it is stored whether or not the card is present now.")
+                .Produces(StatusCodes.Status204NoContent)
+                .ProducesProblem(StatusCodes.Status400BadRequest)
+                .WithDaemonProblem();
         }
     }
 }

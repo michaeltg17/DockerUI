@@ -1,4 +1,5 @@
 using Api.Features.Apps.Runtime;
+using Api.Setup;
 
 namespace Api.Features.Logging
 {
@@ -18,7 +19,15 @@ namespace Api.Features.Logging
                 // most likely to have logged a lot, and its log is read the same way (#241).
                 var (text, truncated) = LogTail.KeepLatest(logs ?? string.Empty);
                 return Results.Ok(new LogDto(logs is not null, text, truncated));
-            });
+            })
+                .WithSummary("A bounded read of the dashboard's own log")
+                .WithDescription("""
+                    The same byte bound as a card's log, for the same reason: a line has no size. 'available' is
+                    false when this process is not running in a container or pod - that is not an error, there is
+                    simply no log of its own to read. 'truncated' says older output was dropped.
+                    """)
+                .Produces<LogDto>(StatusCodes.Status200OK)
+                .WithDaemonProblem();
         }
     }
 

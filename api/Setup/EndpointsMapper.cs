@@ -69,6 +69,10 @@ internal static class EndpointsMapper
         RestartSelfEndpoint.Map(self);
         StopSelfEndpoint.Map(self);
 
+        //The document this app describes itself with, served under the API prefix like every route it
+        //describes: that is what puts it behind the same session rule and answers a wrong path as a problem.
+        app.MapOpenApi(OpenApiConfigurator.DocumentPath);
+
         app.MapHub<AppAppsHub>(AppsHubPath);
 
         return app;

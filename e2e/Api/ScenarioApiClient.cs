@@ -132,6 +132,16 @@ sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
     public Task<HttpResponseMessage> AddLanCardsAsync(string jsonBody, CancellationToken cancellationToken)
         => PostAsync("api/lan/scan/add", jsonBody, cancellationToken);
 
+    // ---------------------------------------------------------------- the API described for another client
+
+    /// <summary>
+    /// The OpenAPI document this dashboard describes itself with. Asked here for the same reason the routes are
+    /// named here: a client that is not this UI builds its calls from that document, so what it says about a
+    /// route is part of what that route does.
+    /// </summary>
+    public async Task<JsonElement> GetOpenApiDocumentAsync(CancellationToken cancellationToken)
+        => await GetJsonAsync("api/openapi.json", cancellationToken).ConfigureAwait(false);
+
     // ---------------------------------------------------------------- the routes that have no endpoint
 
     /// <summary>

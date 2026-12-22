@@ -3,6 +3,7 @@ using Api.Exceptions;
 using Api.Features.Apps.Background;
 using Api.Features.Apps.Hubs;
 using Api.Features.Settings;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -66,7 +67,16 @@ namespace Api.Features.Apps.Endpoints
                 settingsStore.SaveAppSplits(stackKey, split);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Give a stack's services cards of their own")
+                .WithDescription("""
+                    The body names the services to split out ({"services": ["api", "worker"]}); a body that
+                    names none takes the whole stack. The parts are then addressed as
+                    'Docker:<project>:<service>'. Splitting is a compose concept: a Kubernetes card has no
+                    project to split, and answers 409.
+                    """)
+                .Produces(StatusCodes.Status204NoContent)
+                .WithCardVerbProblems();
         }
     }
 }

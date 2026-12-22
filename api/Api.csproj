@@ -26,6 +26,7 @@
     <PackageReference Include="Haukcode.Mdns" />
     <PackageReference Include="Konscious.Security.Cryptography.Argon2" />
     <PackageReference Include="KubernetesClient" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Raffinert.FuzzySharp" />
     <PackageReference Include="Serilog.AspNetCore" />
     <PackageReference Include="Serilog.Expressions" />

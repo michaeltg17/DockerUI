@@ -17,7 +17,10 @@ namespace Api.Features.Settings
 
                 settingsStore.SaveName(name);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Choose the name the dashboard shows")
+                .Produces(StatusCodes.Status204NoContent)
+                .ProducesProblem(StatusCodes.Status400BadRequest);
         }
     }
 }

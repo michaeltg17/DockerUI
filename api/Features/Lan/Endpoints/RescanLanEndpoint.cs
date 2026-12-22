@@ -1,4 +1,5 @@
 using Api.Features.Apps.Endpoints;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Features.Lan.Endpoints
@@ -18,7 +19,13 @@ namespace Api.Features.Lan.Endpoints
                 AppKeyValidator.Validate(app);
                 await lanService.RescanCardAsync(app, cancellationToken).ConfigureAwait(false);
                 return Results.Ok();
-            });
+            })
+                .WithSummary("Ask one discovered card what it publishes now")
+                .WithDescription("Re-reads the page title and icon of one endpoint and records the new answer in " +
+                    "the state file. Only a card that came from a scan has such a record, so any other card key " +
+                    "is answered as a card this verb does not own.")
+                .Produces(StatusCodes.Status200OK)
+                .WithCardVerbProblems();
         }
     }
 }

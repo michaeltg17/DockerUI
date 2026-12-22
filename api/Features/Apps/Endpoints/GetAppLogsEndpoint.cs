@@ -1,6 +1,7 @@
 using System.Text;
 using Api.Features.Apps.Models;
 using Api.Features.Apps.Runtime;
+using Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Features.Apps.Endpoints
@@ -49,7 +50,14 @@ namespace Api.Features.Apps.Endpoints
                 // With no log content at all the dialog shows its empty state instead of
                 // bare (multi-unit) section headers.
                 return Results.Ok(new AppLogsDto(hasLogs ? logs.ToString().TrimEnd() : string.Empty, truncated));
-            });
+            })
+                .WithSummary("A bounded read of a card's own log text")
+                .WithDescription("The newest bytes of the output, not its last N lines: a line has no size, " +
+                    "and a container that redraws one status line would make 'the last 500 lines' one line of " +
+                    "megabytes. 'truncated' says whether older bytes were dropped. Search and filtering belong " +
+                    "to the reader, not to this read.")
+                .Produces<AppLogsDto>(StatusCodes.Status200OK)
+                .WithCardVerbProblems();
         }
     }
 }

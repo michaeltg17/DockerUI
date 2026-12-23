@@ -244,6 +244,81 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     }
 
     /// <summary>
+    /// A menu that shows no icon in front of its rows shows no column there either. The Split submenu
+    /// is the case a person sees: its rows are service names, and an empty icon-wide gap in front of
+    /// every one of them reads as a layout mistake. The column is a property of a list, not of a row,
+    /// which is why the test measures it in both of its states: with nothing drawn in it the labels
+    /// start at the menu's own padding, and once one service is split out - a row that draws a check
+    /// there - the column returns for every row of that submenu, exactly as wide as the column the
+    /// card menu itself uses, so the labels still line up.
+    /// </summary>
+    [Fact]
+    public async Task A_submenu_of_names_reserves_no_column_for_an_icon_it_does_not_show()
+    {
+        // The width app-menu.tsx gives an icon, and so the least a reserved column can add.
+        const double IconColumnWidthPx = 16;
+        // Two rows of one menu are laid out by the same box, so any real difference is a bug;
+        // sub-pixel rounding is not.
+        const double AlignmentTolerancePx = 1;
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+
+        try
+        {
+            await StartUnsplitAsync(apps, cancellationToken);
+            await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
+
+            // The card menu is the control: every one of its rows draws an icon, so all of its labels
+            // start after that column.
+            var menu = await apps.OpenCardMenuAsync("web-stack");
+            var stopInset = await AppsPage.LabelInsetAsync(menu, "Stop");
+            (await AppsPage.LabelInsetAsync(menu, AppsPage.SplitLabel))
+                .Should().BeApproximately(stopInset, AlignmentTolerancePx,
+                    "because the rows of one menu line their labels up");
+
+            // Nothing split out: the submenu draws no icon and no check, so it draws no column.
+            var splitSubmenu = await apps.OpenGroupSubmenuAsync(menu, AppsPage.SplitLabel);
+            await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "nginx", marked: false);
+            await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "redis", marked: false);
+
+            var nginxInset = await AppsPage.LabelInsetAsync(splitSubmenu, "nginx");
+            (await AppsPage.LabelInsetAsync(splitSubmenu, "redis"))
+                .Should().BeApproximately(nginxInset, AlignmentTolerancePx,
+                    "because the rows of the submenu line their labels up with each other");
+            (stopInset - nginxInset)
+                .Should().BeGreaterThanOrEqualTo(IconColumnWidthPx,
+                    "because a list that draws nothing in front of its rows draws no column there");
+
+            // One service split out through that same open submenu — it is already waiting with both
+            // entries unmarked, which is the precondition SplitServiceAsync would have re-established.
+            // A check now marks that row, so the column comes back: for every row of that list, at the
+            // same offset the card menu's own rows use.
+            await AppsPage.MenuItem(splitSubmenu, "nginx").ClickAsync();
+            await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
+            await WaitForSplitStoredAsync(OnlyNginx, cancellationToken);
+
+            var markedMenu = await apps.OpenCardMenuAsync("web-stack");
+            var markedSubmenu = await apps.OpenGroupSubmenuAsync(markedMenu, AppsPage.SplitLabel);
+            await AppsPage.WaitForSplitMarkAsync(markedSubmenu, "nginx", marked: true);
+
+            var markedInset = await AppsPage.LabelInsetAsync(markedSubmenu, "nginx");
+            (await AppsPage.LabelInsetAsync(markedSubmenu, "redis"))
+                .Should().BeApproximately(markedInset, AlignmentTolerancePx,
+                    "because a column drawn by one row is reserved by every row of that list");
+            markedInset
+                .Should().BeApproximately(stopInset, AlignmentTolerancePx,
+                    "because it is the same column the rows with icons already use, not a second one");
+        }
+        finally
+        {
+            await EnsureUnsplitAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// A split entry that names a service with no card is dropped out of the settings file rather than left
     /// there unread. Such an entry never drew a card and nothing acted on it, so the file was the only place
     /// the stale name still had any effect - and the file is the one place a person reads and diffs. Two

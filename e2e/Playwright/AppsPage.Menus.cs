@@ -51,4 +51,30 @@ public sealed partial class AppsPage
         await submenu.WaitForAsync(new LocatorWaitForOptions { Timeout = StateChangeTimeoutMs });
         return submenu;
     }
+
+    /// <summary>
+    /// How far an item's label text starts from its menu's left edge, in page pixels: what that menu
+    /// reserves in front of a label. Two items of the same list measure the same distance when their
+    /// labels line up, and a list that draws icons (or a check) in front of its rows measures an
+    /// icon's width more than one that draws nothing there.
+    /// </summary>
+    /// <remarks>
+    /// The label is the item's last <c>span</c>. A row's only other span is the leading column, and a
+    /// row that opens a submenu ends with an svg chevron, not a span - so the last span is the label
+    /// whether or not the column is drawn.
+    /// </remarks>
+    public static async Task<double> LabelInsetAsync(ILocator menu, string itemLabel)
+    {
+        ArgumentNullException.ThrowIfNull(menu);
+
+        var item = MenuItem(menu, itemLabel);
+        await item.WaitForAsync(new LocatorWaitForOptions { Timeout = StateChangeTimeoutMs });
+
+        var label = await item.Locator("span").Last.BoundingBoxAsync()
+            ?? throw new InvalidOperationException($"The menu item '{itemLabel}' has no label to measure.");
+        var box = await menu.BoundingBoxAsync()
+            ?? throw new InvalidOperationException("The menu has no bounding box to measure against.");
+
+        return label.X - box.X;
+    }
 }

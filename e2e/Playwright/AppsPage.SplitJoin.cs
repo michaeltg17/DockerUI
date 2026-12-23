@@ -15,11 +15,22 @@ public sealed partial class AppsPage
     /// Splits a service out of a stack via the card menu's Split submenu and waits for the
     /// part's card (titled with the service name) to appear.
     /// </summary>
+    /// <remarks>
+    /// The submenu is first waited out with this service <em>unmarked</em>, and that is not a detail: the
+    /// menu lists a service already split out as checked and not actionable (<c>app-card.tsx</c>), so a click
+    /// on such an entry asks for nothing. A page that still holds the app list from before a join therefore
+    /// looks like it split something and leaves the settings file with nothing - which is what the settings
+    /// read then refuses to agree to. Waiting for the mark the menu itself renders is the only precondition
+    /// that menu can contradict.
+    /// </remarks>
     public async Task SplitServiceAsync(string stack, string service, int timeoutMs = StateChangeTimeoutMs)
     {
         var menu = await OpenCardMenuAsync(stack);
         var submenu = await OpenGroupSubmenuAsync(menu, SplitLabel);
-        await MenuItem(submenu, service).ClickAsync();
+        var item = MenuItem(submenu, service);
+        await item.WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs });
+        await WaitForSplitMarkAsync(submenu, service, marked: false, timeoutMs);
+        await item.ClickAsync();
         await Card(service).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs, State = WaitForSelectorState.Visible });
     }
 

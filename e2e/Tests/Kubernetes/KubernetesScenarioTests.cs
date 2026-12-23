@@ -146,9 +146,10 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
             ordered.EnsureSuccessStatusCode();
 
             using var orderedSettings = await environment.ReadSettingsDocumentAsync(cancellationToken);
+            string[] expectedOrder = [otherKey, defaultKey];
             orderedSettings.RootElement.GetProperty("DockerUI").GetProperty("Order")
                 .EnumerateArray().Select(key => key.GetString())
-                .Should().Equal(otherKey, defaultKey, "because the order says which of the two comes first");
+                .Should().Equal(expectedOrder, "because the order says which of the two comes first");
         }
         finally
         {

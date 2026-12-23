@@ -1676,11 +1676,82 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         // The monitor can push the stopped state before the stop POST's response
         // settles, and the card keeps its menu items disabled while a start/stop
         // is in flight - so the card must go idle before its menu is read.
+        // A_card_keeps_its_menu_disabled_while_its_action_is_still_in_flight produces that window
+        // on purpose and asserts what is true inside it; this test only declines to read a menu
+        // during it.
         await apps.WaitForCardIdleAsync("solo-stack");
 
         menu = await apps.OpenCardMenuAsync("solo-stack");
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
         (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeTrue();
+        await AppsPage.MenuItem(menu, "Start").ClickAsync();
+        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
+    }
+
+    /// <summary>
+    /// The race that makes a menu read wrong: the monitor pushes the new state over the hub before the
+    /// browser's own start/stop call has settled, so the card shows the new state <em>and</em> keeps its
+    /// menu items disabled. That is the correct answer while a verb is in flight - a second one would act
+    /// on containers the first is still acting on - and it is why a test must not read a menu in that
+    /// window (<c>Stop_then_start_transitions_state</c>).
+    /// </summary>
+    /// <remarks>
+    /// The window is a few milliseconds wide on a healthy machine, so this one is produced rather than
+    /// hoped for: the stop happens from outside the browser, and the browser's copy of that request is
+    /// answered only after the push has arrived. Both halves are then asserted - the menu is disabled while
+    /// the call is open, and answers normally once it is not - and the progress bar is checked first so the
+    /// test cannot pass by having missed the window entirely.
+    /// </remarks>
+    [Fact]
+    public async Task A_card_keeps_its_menu_disabled_while_its_action_is_still_in_flight()
+    {
+        // How long the page's own stop request stays open after the dashboard has been told the app
+        // stopped. The assertions run inside it; a window this wide is not what the product asks of
+        // anyone, only the time this test needs to read a menu.
+        const int InFlightWindowMs = 4_000;
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
+
+        await apps.Page.RouteAsync("**/apps/stop**", async route =>
+        {
+            // The verb happens for real, from here; the page's own request is answered only after the
+            // hub push has had time to reach it.
+            using var client = new ScenarioApiClient(environment);
+            using var response = await client.StopAppAsync("Docker:solo-stack", cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            await Task.Delay(InFlightWindowMs, cancellationToken);
+            await route.FulfillAsync(new RouteFulfillOptions
+            {
+                Status = 200,
+                Body = "{}",
+                Headers = new Dictionary<string, string> { ["content-type"] = "application/json" },
+            });
+        });
+
+        var menu = await apps.OpenCardMenuAsync("solo-stack");
+        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
+
+        // The push, not the response: the card shows the app stopped while the page's call is still open.
+        await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
+
+        (await apps.CardProgressBar("solo-stack").CountAsync())
+            .Should().BeGreaterThan(0, "because the page's own stop request is still open");
+
+        var busyMenu = await apps.OpenCardMenuAsync("solo-stack");
+        (await AppsPage.MenuItem(busyMenu, "Start").IsDisabledAsync())
+            .Should().BeTrue("because a second verb would act on containers this one is still acting on");
+        await apps.CloseMenuAsync(busyMenu);
+
+        // A window, not a state: once the call settles the same menu answers normally.
+        await apps.WaitForCardIdleAsync("solo-stack");
+        menu = await apps.OpenCardMenuAsync("solo-stack");
+        (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync())
+            .Should().BeFalse("because the card is idle again once the request has settled");
         await AppsPage.MenuItem(menu, "Start").ClickAsync();
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
     }

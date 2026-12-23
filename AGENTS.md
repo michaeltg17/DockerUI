@@ -569,6 +569,15 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    and the terminal shows `tick-19999` alone. The escape comes *before* the frame on purpose: a program
    that erased after each frame would leave its line blank on screen, which is what a TTY really shows
    (measured) and would make the fixture assert nothing.
+ - E2E: a card's menu is not readable straight after an action that card started. The monitor broadcasts
+   the new state over the hub **before the browser's own start/stop call has answered**, so for a moment the
+   card shows the new state *and* keeps its items disabled (`isBusy`) - correct for a person, who must not
+   start what is already being started, a timeout for a test, because a click on a disabled item waits and a
+   right-click while a menu is open is answered by that menu. Go idle first
+   (`AppsPage.WaitForCardIdleAsync`) and close a menu you opened (`AppsPage.CloseMenuAsync`) before touching
+   the card again. `A_card_keeps_its_menu_disabled_while_its_action_is_still_in_flight` is that window made
+   on purpose - it stops the card from outside the browser and answers the page's own request only after the
+   push has arrived - so the guard has a test, and every idle wait in the suite has a reason to point at.
  - E2E: a test never spells out a scenario's file path. The settings file is read and written
    through `ScenarioEnvironment.ReadSettingsAsync` / `ReadSettingsDocumentAsync` /
    `WriteSettingsAsync`, the state file through `ReadAppStateAsync` / `AppStateFilePath` — both

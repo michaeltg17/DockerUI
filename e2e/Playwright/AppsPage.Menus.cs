@@ -53,6 +53,20 @@ public sealed partial class AppsPage
     }
 
     /// <summary>
+    /// Closes an open context menu the way Escape does. A menu left open is not only untidy: it is
+    /// positioned over the card it was opened from, so the next right-click is answered by the menu and
+    /// never reaches that card.
+    /// </summary>
+    public async Task CloseMenuAsync(ILocator menu)
+    {
+        ArgumentNullException.ThrowIfNull(menu);
+
+        await Page.Keyboard.PressAsync("Escape");
+        await menu.WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Detached, Timeout = StateChangeTimeoutMs });
+    }
+
+    /// <summary>
     /// How far an item's label text starts from its menu's left edge, in page pixels: what that menu
     /// reserves in front of a label. Two items of the same list measure the same distance when their
     /// labels line up, and a list that draws icons (or a check) in front of its rows measures an

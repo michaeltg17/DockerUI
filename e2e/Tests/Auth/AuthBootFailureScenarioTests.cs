@@ -47,7 +47,11 @@ public sealed class AuthBootFailureScenarioTests(
 
         logs.Should().Contain("but no credential is supplied",
                 "because a missing or half-written Auth section is not an open door")
-            .And.Contain("'Auth:PasswordFile'", "because the message names the setting to set");
+            .And.Contain("'Auth:PasswordFile'", "because the message names the setting to set")
+            .And.Contain("'Auth:PasswordHashFile'", "because a deployment that can only carry an inert verifier is " +
+                "told about that form too - and because a settings file that still names a key this build stopped " +
+                "reading is refused by a message that says what to write instead")
+            .And.Contain("--hash-password", "because the message names the verb that produces the hash it asks for");
     }
 
     [Fact]

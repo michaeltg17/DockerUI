@@ -10,7 +10,7 @@ namespace Api.Features.Auth
         /// <summary>A file holding the dashboard password itself ('Auth:PasswordFile').</summary>
         PasswordFile,
 
-        /// <summary>A file holding the password's Argon2id hash ('Auth:AdminPasswordHashFile').</summary>
+        /// <summary>A file holding the password's Argon2id hash ('Auth:PasswordHashFile').</summary>
         HashFile,
     }
 
@@ -115,13 +115,13 @@ namespace Api.Features.Auth
 
             var key = LoadFingerprintKey(Path.Combine(stateDirectory, FingerprintKeyFile), logger);
 
-            if (auth.AdminPasswordHashFile is { Length: > 0 } hashPath)
+            if (auth.PasswordHashFile is { Length: > 0 } hashPath)
             {
-                var contents = ReadCredentialFile(AuthSetting(nameof(AuthSettings.AdminPasswordHashFile)), hashPath);
+                var contents = ReadCredentialFile(AuthSetting(nameof(AuthSettings.PasswordHashFile)), hashPath);
 
                 if (!PasswordHash.TryParse(contents, out var verifier, out var reason))
                     throw new InvalidOperationException(
-                        $"The '{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}' file '{hashPath}' does not hold a " +
+                        $"The '{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' file '{hashPath}' does not hold a " +
                         $"password hash this build can verify: {reason}.");
 
                 // What the boot log records about a credential: the algorithm and work factor, never
@@ -161,7 +161,7 @@ namespace Api.Features.Auth
             throw new InvalidOperationException(
                 $"The '{AuthSetting(nameof(AuthSettings.Mode))}' is '{nameof(AuthMode.Password)}' but no credential is supplied: " +
                 $"set '{AuthSetting(nameof(AuthSettings.PasswordFile))}' to a file holding the dashboard password, or " +
-                $"set '{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}' to a file holding its Argon2id hash.");
+                $"set '{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' to a file holding its Argon2id hash.");
         }
 
         /// <summary>Whether the password matches the credential; false when there is none or it differs.</summary>

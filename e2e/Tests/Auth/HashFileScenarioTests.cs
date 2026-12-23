@@ -9,7 +9,7 @@ using Xunit;
 namespace E2E.Tests.Auth;
 
 /// <summary>
-/// End-to-end tests for a credential supplied as a hash file (<c>DockerUI:Auth.AdminPasswordHashFile</c>):
+/// End-to-end tests for a credential supplied as a hash file (<c>DockerUI:Auth.PasswordHashFile</c>):
 /// the deployment holds no password at all, only a PHC string, and a sign-in is checked against
 /// it exactly as written.
 /// <para>

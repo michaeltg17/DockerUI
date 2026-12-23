@@ -279,7 +279,7 @@ namespace Api.Settings
             ArgumentNullException.ThrowIfNull(auth);
 
             var hasCredential = !string.IsNullOrWhiteSpace(auth.PasswordFile) ||
-                !string.IsNullOrWhiteSpace(auth.AdminPasswordHashFile);
+                !string.IsNullOrWhiteSpace(auth.PasswordHashFile);
 
             if (auth.Mode == AuthMode.Open && hasCredential)
             {
@@ -288,16 +288,16 @@ namespace Api.Settings
                 yield return $"The '{AuthSetting(nameof(AuthSettings.Mode))}' setting is " +
                     $"'{nameof(AuthMode.Open)}' but a credential is supplied" +
                     (string.IsNullOrWhiteSpace(auth.PasswordFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.PasswordFile))}')") +
-                    (string.IsNullOrWhiteSpace(auth.AdminPasswordHashFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}')") +
+                    (string.IsNullOrWhiteSpace(auth.PasswordHashFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.PasswordHashFile))}')") +
                     $". Set the mode to '{nameof(AuthMode.Password)}' or remove the credential.";
             }
 
             if (auth.Mode != AuthMode.Open &&
                 !string.IsNullOrWhiteSpace(auth.PasswordFile) &&
-                !string.IsNullOrWhiteSpace(auth.AdminPasswordHashFile))
+                !string.IsNullOrWhiteSpace(auth.PasswordHashFile))
             {
                 yield return $"The '{AuthSetting(nameof(AuthSettings.PasswordFile))}' and " +
-                    $"'{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}' settings are mutually " +
+                    $"'{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' settings are mutually " +
                     "exclusive: the first holds the password, the second its hash; supply one.";
             }
 
@@ -308,7 +308,7 @@ namespace Api.Settings
                 yield return $"The '{AuthSetting(nameof(AuthSettings.Mode))}' setting is " +
                     $"'{nameof(AuthMode.Password)}' (the default) but no credential is supplied: set " +
                     $"'{AuthSetting(nameof(AuthSettings.PasswordFile))}' to a file holding the dashboard " +
-                    $"password, or '{AuthSetting(nameof(AuthSettings.AdminPasswordHashFile))}' to a file " +
+                    $"password, or '{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' to a file " +
                     $"holding its Argon2id hash (generate one with '--hash-password'). To run without a password, set the " +
                     $"mode to '{nameof(AuthMode.Open)}'.";
             }

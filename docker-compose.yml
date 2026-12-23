@@ -31,7 +31,7 @@ services:
       #   docker run --rm -i ghcr.io/michaeltg17/docker-ui --hash-password \
       #     > dashboard-hash.txt
       # - ./dashboard-hash.txt:/run/secrets/dashboard-hash:ro
-      # ... with 'DockerUI:Auth:AdminPasswordHashFile': '/run/secrets/dashboard-hash'.
+      # ... with 'DockerUI:Auth:PasswordHashFile': '/run/secrets/dashboard-hash'.
       # Either mount is read-only on purpose: changing the password is editing
       # that file and restarting the container. See the wiki, Configuration →
       # Authentication.

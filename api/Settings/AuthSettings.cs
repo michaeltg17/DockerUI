@@ -31,7 +31,7 @@ namespace Api.Settings
         /// Path of a file holding the dashboard password (the form this lab already uses for every
         /// other secret: a bind-mounted or compose-secret file, 0600, never in git). Read once at
         /// boot, verified through a hash derived in memory, and never logged or returned anywhere.
-        /// Mutually exclusive with <see cref="AdminPasswordHashFile"/>.
+        /// Mutually exclusive with <see cref="PasswordHashFile"/>.
         /// </summary>
         public string? PasswordFile { get; set; }
 
@@ -41,7 +41,7 @@ namespace Api.Settings
         /// ConfigMap can carry without a secret store, since a verifier reveals nothing on its own).
         /// Read once at boot. Mutually exclusive with <see cref="PasswordFile"/>.
         /// </summary>
-        public string? AdminPasswordHashFile { get; set; }
+        public string? PasswordHashFile { get; set; }
 
         /// <summary>
         /// How many days a session issued at sign-in stays valid. Sliding: activity past

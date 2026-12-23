@@ -44,8 +44,8 @@ export const AuthStatusDialog = ({ open, onClose }: AuthStatusDialogProps) => {
               <li>
                 Point <code className={codeClass}>PasswordFile</code> at a file
                 holding the password, or{' '}
-                <code className={codeClass}>AdminPasswordHashFile</code> at a
-                file holding its hash.
+                <code className={codeClass}>PasswordHashFile</code> at a file
+                holding its hash.
               </li>
               <li>Restart the container.</li>
             </ol>

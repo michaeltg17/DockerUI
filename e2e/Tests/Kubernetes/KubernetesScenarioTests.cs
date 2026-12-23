@@ -132,7 +132,7 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
             // other - a name-keyed file could not hold two entries for one workload name.
             using var settings = await environment.ReadSettingsDocumentAsync(cancellationToken);
             var entry = ScenarioSettingsJson.EntryFor(settings.RootElement, "Apps", otherKey);
-            entry.GetProperty("DisplayName").GetString().Should().Be("second namespace",
+            entry.GetProperty("Name").GetString().Should().Be("second namespace",
                 "because a card's title is a setting of its key");
             entry.GetProperty("Hidden").GetBoolean().Should().BeTrue("because hiding that card is its own setting");
             ScenarioSettingsJson.Records(settings.RootElement, "Apps")

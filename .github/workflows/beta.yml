@@ -55,7 +55,7 @@ permissions:
 jobs:
   beta-meta:
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'beta' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write   # reserves the tag by creating it
     outputs:
@@ -153,7 +153,9 @@ jobs:
 
   beta-image:
     needs: beta-meta
-    runs-on: ubuntu-latest
+    # Pinned, for the reason stated in ci.yml: 'ubuntu-latest' moves between Ubuntu releases
+    # (it became 26.04 on 2026-10-19) and the Docker Engine on this runner builds the image.
+    runs-on: ubuntu-26.04
     permissions:
       # A job's `permissions` block REPLACES the workflow-level one, so the checkout's
       # contents:read has to be repeated here — the same pair the release job carries for
@@ -207,7 +209,7 @@ jobs:
 
   beta-publish:
     needs: [beta-meta, beta-image]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

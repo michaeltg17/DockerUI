@@ -18,8 +18,20 @@ namespace E2E.Tests.Basic;
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
-public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, BrowserFixture browser) : IClassFixture<BasicEnvironment>
+public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, BrowserFixture browser) : IAsyncLifetime
 {
+    /// <summary>
+    /// Starts and ends each test from the settings the environment was brought up with. That
+    /// environment is a collection fixture - one dashboard and nine demo stacks for the whole run -
+    /// and its settings file is a fixture tracked in git, so a test that changed one and never put it
+    /// back would change it for every test that follows. See <see cref="ScenarioStateGuard"/>.
+    /// </summary>
+    public ValueTask InitializeAsync() =>
+        ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
+
+    public ValueTask DisposeAsync() =>
+        ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
+
     /// <summary>The stack the basic scenario always runs, used here as the other half of the duplicate.</summary>
     const string StackName = "web-stack";
 

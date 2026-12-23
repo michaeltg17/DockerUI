@@ -77,6 +77,15 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
     public Task WriteSettingsAsync(string content, CancellationToken cancellationToken = default) =>
         File.WriteAllTextAsync(SettingsFilePath, content, cancellationToken);
 
+    /// <summary>
+    /// The settings text this scenario's dashboard was brought up with, recorded after bring-up. A
+    /// scenario's settings file is a fixture tracked in git, and an environment shared by a whole run
+    /// must not carry one test's leftovers into the next - so this is what
+    /// <see cref="E2E.Tests.Basic.ScenarioStateGuard"/> returns it to. Recorded rather than re-read from
+    /// git, because the text the dashboard started with is the state its answers match.
+    /// </summary>
+    public string BaselineSettingsText { get; private set; } = string.Empty;
+
     /// <summary>The dashboard service's container logs since the given instant (per-test diagnostics).</summary>
     public Task<DockerResult> GetDashboardLogsSinceAsync(
         DateTimeOffset sinceUtc,
@@ -97,7 +106,20 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         await using var _ = await AcquireScenarioLockAsync(Scenario.Name);
         await EnsureDashboardImageAsync();
         await BringUpAsync(Scenario, CoverageOutput);
+
+        // Recorded after bring-up and before any test runs: this is the state the dashboard's own
+        // answers match, and the state a shared environment is expected to keep.
+        BaselineSettingsText = await File.ReadAllTextAsync(SettingsFilePath, CancellationToken.None).ConfigureAwait(false);
+
+        if (Scenario.ExpectReady)
+            await RecordAnsweredBaselineAsync(CancellationToken.None).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// A hook for a scenario whose tests need to know what its dashboard answered before any of them
+    /// ran, as opposed to what its settings file says. Called once, after the dashboard is ready.
+    /// </summary>
+    protected virtual Task RecordAnsweredBaselineAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
     /// Restarts the scenario's dashboard in place ('compose restart'): the same container, so its

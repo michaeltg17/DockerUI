@@ -26,8 +26,20 @@ namespace E2E.Tests.Basic;
 /// </remarks>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
-public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IClassFixture<BasicEnvironment>
+public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncLifetime
 {
+    /// <summary>
+    /// Starts and ends each test from the settings the environment was brought up with. That
+    /// environment is a collection fixture - one dashboard and nine demo stacks for the whole run -
+    /// and its settings file is a fixture tracked in git, so a test that changed one and never put it
+    /// back would change it for every test that follows. See <see cref="ScenarioStateGuard"/>.
+    /// </summary>
+    public ValueTask InitializeAsync() =>
+        ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
+
+    public ValueTask DisposeAsync() =>
+        ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
+
     /// <summary>
     /// The surface a client builds the document from: the card verbs, the operator's settings, the shortcuts a
     /// person types, the scan, the icon catalog, the dashboard's own two verbs. Listed because what is asserted

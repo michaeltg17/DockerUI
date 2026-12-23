@@ -40,9 +40,14 @@ through its socket.
   never copied to the test output).
   Each scenario under `e2e/scenarios` is its own DockerUI instance (own port,
   own `appsettings.json`) plus demo stacks; `Environments/` orchestrates the
-  compose environments, `Playwright/` holds the browser fixture and the
-  `AppsPage` locators (partials split by feature, one file per area), `Api/` holds
+  compose environments, `Playwright/` holds the browser fixture, the
+  `AppsPage` locators (partials split by feature, one file per area) and the
+  `RequestRecorder` a page test watches urls with, `Api/` holds
   `ScenarioApiClient`, the one place the suite's HTTP routes live.
+  `Tests/Basic/` is one test class per feature area of the basic scenario
+  (logs, card actions, shortcuts, …); the basic environment is a collection
+  fixture, so those classes share one dashboard and each restores its settings
+  file through `ScenarioStateGuard` (#255).
 
 ## Conventions
 
@@ -414,8 +419,9 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   the C# hits through the lcov sensor instead: `sonar.javascript.lcov.reportPaths`
   only resolves JS/TS files, so the `.cs` `SF:` paths sit in its
   "Could not resolve N file paths" warning. The fixture recycles
-  each scenario's dashboard per test class (compose down after every class
-  flushes that collector session), so a shared Cobertura sink would keep only
+  each scenario's dashboard per test class — except the basic scenario's, which is a collection fixture
+  and stays up for the whole run — either way it is the compose down that
+  flushes that collector session, so a shared Cobertura sink would keep only
   the last session's hits: the collector entrypoint (`e2e/coverage/
   collect.entrypoint.sh`, set as ENTRYPOINT in `Dockerfile.e2e`) stamps every
   collector run with its own file under the scenario's `coverage/` mount
@@ -550,6 +556,20 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    tests passed. A committed fixture therefore holds no derived state: the first
    observation is the baseline, so a scenario that wants no `New` badges needs no
    `KnownApps` in its file either.
+ - E2E: the basic scenario's environment is a **collection** fixture, not a class one:
+   one dashboard and nine demo stacks for the whole run, because a dozen test classes
+   talk to that same card list, and bringing the environment up per class is the slowest
+   thing in the suite (#255). Sharing it is only safe while no test leaves the dashboard
+   changed for the next one, so every basic-scenario class implements `IAsyncLifetime`
+   and returns the settings file to the text the environment was brought up with
+   (`ScenarioStateGuard.ResetAsync`) — a restored file is not yet a restored dashboard,
+   so it waits until `GET api/settings` answers with the baseline document again. Keep a
+   test's own inline restore when the test is *about* persistence: the guard is the net for
+   the test that never reached its cleanup, not a replacement for that assertion. Two
+   consequences of a longer-lived container: `appstate.json` now accumulates across
+   classes, so a test that wants an empty `KnownApps` baseline still calls
+   `DeleteAppStateAsync`; and a stack one test leaves stopped is still stopped for the
+   classes that follow, so a card-state test restarts what it stopped.
  - E2E: a scenario's named volumes (`state-path-data`, `state-path-no-tmp`) are **not** removed by the
    fixture's teardown — `compose down` without `-v` leaves them, by design, because the point of the
    state-directory scenarios is a volume that survives a container. So a file inside one is a fixture no

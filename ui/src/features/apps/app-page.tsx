@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Logo } from '@/components/ui/logo';
 import { SearchBar } from '@/components/ui/search-bar';
 import { Spinner } from '@/components/ui/spinner';
-import { AuthStatusDialog } from '@/features/auth';
+import { AuthStatusDialog, useAuth } from '@/features/auth';
 import { cn } from '@/utils/cn';
 
 import { getLogs } from './api/get-logs';
@@ -24,6 +24,7 @@ export const AppsPage = () => {
   const markAppSeen = useMarkAppSeen();
   const setOrder = useSetAppOrder();
   const { data: settings } = useSettings();
+  const sessionIsBeingChecked = useAuth((auth) => auth.state) === 'checking';
   const [query, setQuery] = useState('');
   const [logsOpen, setLogsOpen] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
@@ -42,6 +43,12 @@ export const AppsPage = () => {
 
   const apps = useMemo(() => filterApps(data ?? [], query), [data, query]);
   const hasQuery = query.trim().length > 0;
+
+  // The panel's loading state, which the top bar does not wait for. A failed apps request while the
+  // session check is still open says nothing about the daemon - what is unknown is the sign-in, not
+  // Docker - so the panel keeps its spinner until the check answers, and that answer either fills
+  // this panel with cards or replaces the page with the login form.
+  const isBooting = isPending || (sessionIsBeingChecked && isError);
 
   // The colors the cards on the grid are wearing, whether the search hides them or not: a shortcut
   // being added starts in the color furthest from all of these.
@@ -126,11 +133,11 @@ export const AppsPage = () => {
             'h-full overflow-y-auto',
             // The content fades in once the apps finish loading, so the page
             // settles gently instead of popping in.
-            !isPending && 'animate-fade-in',
+            !isBooting && 'animate-fade-in',
           )}
         >
           <div className="mx-auto mb-8 max-w-7xl px-6 pt-8">
-            {isPending ? (
+            {isBooting ? (
               <div className="flex justify-center py-24">
                 <Spinner size="xl" />
               </div>

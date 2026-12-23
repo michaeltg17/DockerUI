@@ -1756,6 +1756,7 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
     }
 
+
     [Fact]
     public async Task Restart_restarts_the_app_containers()
     {
@@ -2823,6 +2824,126 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         opacities.Should().OnlyContain(
             opacity => opacity == "1",
             "because reshowing a hidden app must not dim the cards while the request is in flight");
+    }
+
+    /// <summary>
+    /// A refresh keeps the top bar. The session check used to stand between the old page and the whole
+    /// dashboard: while it was open the page rendered nothing, so a refresh took the search bar away for
+    /// the length of that round-trip and then put everything back at once - the reported blink. What the
+    /// check decides is who owns the panel below the bar, the app list or the login page; it does not
+    /// decide whether the bar exists.
+    /// </summary>
+    /// <remarks>
+    /// The window is one local round-trip on a healthy machine, so it is produced rather than hoped for:
+    /// the check is answered three seconds after the page asked for it. That is also what makes this test
+    /// fail for the right reason on a build that gates the shell - the samples below go false for as long
+    /// as that build renders nothing.
+    /// </remarks>
+    [Fact]
+    public async Task Reloading_the_page_keeps_the_top_bar_while_the_session_is_being_checked()
+    {
+        // How long the session check stays open. The assertions run inside it; the product asks nothing
+        // of anyone, this is only the time the test needs to read the page.
+        const int SessionCheckDelayMs = 3_000;
+
+        // How often the page is asked whether it has a top bar. A three second window is wide enough
+        // that this cannot miss it; the document swap is the one gap the test does not count against
+        // the page.
+        const int SampleIntervalMs = 50;
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        var sessionCheckAnswered = false;
+        await apps.Page.RouteAsync("**/api/auth/me**", async route =>
+        {
+            await Task.Delay(SessionCheckDelayMs, cancellationToken);
+            await route.ContinueAsync();
+            sessionCheckAnswered = true;
+        });
+
+        await apps.ReloadCommitAsync();
+
+        // Sampled, not waited for: a page that renders nothing until the check answers would satisfy a
+        // wait a few seconds later and still have blinked.
+        var sampleStartedAt = DateTime.UtcNow;
+        var sightings = new List<(int AtMs, bool Seen)>();
+        var deadline = sampleStartedAt.AddMilliseconds(SessionCheckDelayMs + AppsPage.StateChangeTimeoutMs);
+        while (!sessionCheckAnswered && DateTime.UtcNow < deadline)
+        {
+            var at = (int)(DateTime.UtcNow - sampleStartedAt).TotalMilliseconds;
+            sightings.Add((at, await apps.SearchBox.CountAsync() > 0));
+            await Task.Delay(SampleIntervalMs, cancellationToken);
+        }
+
+        sessionCheckAnswered.Should().BeTrue("because the session check really was held open");
+        sightings.Should().NotBeEmpty("because the page was read while the check was open");
+
+        // The document swap itself is a moment with no top bar on it, so the claim is the two things
+        // a person can see: how long the bar takes to come back, and that it does not go away again.
+        var firstSeenIndex = sightings.FindIndex(sighting => sighting.Seen);
+        firstSeenIndex.Should().BeGreaterThanOrEqualTo(0, "because the top bar comes back after a refresh");
+        sightings[firstSeenIndex].AtMs
+            .Should().BeLessThan(SessionCheckDelayMs / 4,
+                "because the top bar does not wait for the session check - a build that gates the page " +
+                "on that request can only show the bar once the check answers");
+        sightings.Skip(firstSeenIndex).Should().OnlyContain(
+            sighting => sighting.Seen,
+            "because the top bar does not disappear again once the page has it");
+
+        // The check's answer is still what owns the panel: the cards arrive when it does.
+        await apps.WaitForAppAsync("web-stack");
+        (await apps.SearchBox.CountAsync())
+            .Should().BeGreaterThan(0, "because the page that finishes loading keeps the top bar it showed");
+    }
+
+    /// <summary>
+    /// The other half of that window: while the session is still being checked, a failed apps request
+    /// says nothing about the Docker daemon - what is unknown is the sign-in - so the panel keeps its
+    /// loading state instead of claiming the daemon is unreachable. The check's answer is what turns
+    /// that panel into the app list, the login page, or an honest error.
+    /// </summary>
+    [Fact]
+    public async Task While_the_session_is_being_checked_the_panel_does_not_blame_the_daemon()
+    {
+        // Long enough to read the page inside: the check is one local round-trip, and nothing in the
+        // product is asked to be slow.
+        const int SessionCheckDelayMs = 2_000;
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+
+        await apps.Page.RouteAsync("**/api/auth/me**", async route =>
+        {
+            await Task.Delay(SessionCheckDelayMs, cancellationToken);
+            await route.ContinueAsync();
+        });
+
+        // An apps answer that is an error and not a 401: a refused session would end the check itself,
+        // and this case is the one where the sign-in is simply not known yet.
+        await apps.Page.RouteAsync("**/api/apps", async route =>
+            await route.FulfillAsync(new RouteFulfillOptions
+            {
+                Status = 503,
+                Body = """{"detail":"the daemon is not reachable"}""",
+                Headers = new Dictionary<string, string> { ["content-type"] = "application/problem+json" },
+            }));
+
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.SearchBox.WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+
+        (await apps.LoadError.CountAsync())
+            .Should().Be(0,
+                "because the apps request failed while the session was unknown, and that is not an answer about the daemon");
+
+        // Once the session is known, the same failure is reported as what it is.
+        await apps.LoadError.WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
     }
 
     [Fact]

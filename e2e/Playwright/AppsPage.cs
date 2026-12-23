@@ -53,6 +53,14 @@ public sealed partial class AppsPage(IPage page)
         await Page.GotoAsync(baseUrl.ToString());
     }
 
+    /// <summary>
+    /// Reloads the page and returns once the navigation is committed, without waiting for the document
+    /// to finish loading. A test that reads the page while its boot is still in flight needs the
+    /// commit: the load event waits for the very requests such a test holds open.
+    /// </summary>
+    public async Task ReloadCommitAsync() =>
+        await Page.ReloadAsync(new PageReloadOptions { WaitUntil = WaitUntilState.Commit });
+
     /// <summary>Waits until the document title equals the given dashboard name.</summary>
     public async Task WaitForTitleAsync(string title, CancellationToken cancellationToken, int timeoutMs = StateChangeTimeoutMs)
     {

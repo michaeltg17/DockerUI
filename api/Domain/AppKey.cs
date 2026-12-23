@@ -16,12 +16,13 @@ namespace Api.Domain
     /// ones:
     /// </para>
     /// <list type="table">
-    /// <item><code>Docker:web-stack</code><text> a compose stack</text></item>
-    /// <item><code>Docker:web-stack:nginx</code><text> one service split out of that stack</text></item>
-    /// <item><code>Docker:Container:e2e-standalone</code><text> a container with no project</text></item>
-    /// <item><code>Kubernetes:default:Deployment:redis</code><text> a workload (a standalone pod uses the <c>Pod</c> kind)</text></item>
-    /// <item><code>Shortcut:obs</code><text> a manual shortcut, name taken verbatim</text></item>
-    /// <item><code>Lan:192.168.1.5:8080</code><text> a discovered service, by its endpoint</text></item>
+    /// <listheader><term>key</term><description>what it names</description></listheader>
+    /// <item><term><c>Docker:web-stack</c></term><description>a compose stack</description></item>
+    /// <item><term><c>Docker:web-stack:nginx</c></term><description>one service split out of that stack</description></item>
+    /// <item><term><c>Docker:Container:e2e-standalone</c></term><description>a container with no project</description></item>
+    /// <item><term><c>Kubernetes:default:Deployment:redis</c></term><description>a workload (a standalone pod uses the <c>Pod</c> kind)</description></item>
+    /// <item><term><c>Shortcut:obs</c></term><description>a manual shortcut, name taken verbatim</description></item>
+    /// <item><term><c>Lan:192.168.1.5:8080</c></term><description>a discovered service, by its endpoint</description></item>
     /// </list>
     /// <para>
     /// A readable key rather than an id on purpose: it is re-derivable from the runtime (the

@@ -29,6 +29,17 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
     /// <summary>Where the state files were before this setting existed.</summary>
     const string ApplicationDirectory = "/app";
 
+    /// <summary>The key ring, under the state directory this scenario's settings name.</summary>
+    const string KeyRingDirectory = "/var/lib/dockerui/data-protection";
+
+    /// <summary>
+    /// The name a stored key is written under, and the suffix a key carries while it is still
+    /// being written. The e2e project does not reference the api assembly, so these names are
+    /// repeated here rather than imported - the same reason <c>AppStateFileName</c> is.
+    /// </summary>
+    const string KeyNamePrefix = "key-";
+    const string PartialKeySuffix = ".partial";
+
     [Fact]
     public async Task The_state_files_are_written_in_the_directory_the_settings_name()
     {
@@ -48,6 +59,29 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
 
         application.Should().NotBeNull().And.NotContain("data-protection",
             "because the state no longer lives beside the application, where a recreate would drop it");
+    }
+
+    [Fact]
+    public async Task The_key_ring_holds_a_key_and_nothing_half_written()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        // The directory exists because the boot creates it, which is the first test's question. This
+        // one asks the next: can this deployment keep a key at all. Data protection's own repository
+        // writes each key through the system temporary directory and only copies it here, so the
+        // directory it was pointed at does not decide where that write happens - and a key it could
+        // not store is a log line, not an error. A key in this directory is the only observable
+        // answer, and it is the write that lets a person stay signed in across a restart.
+        var ring = await environment.ListDashboardDirectoryAsync(KeyRingDirectory, cancellationToken);
+
+        ring.Should().NotBeNull($"because '{KeyRingDirectory}' is where the boot puts the ring");
+
+        ring!.Should().Contain(name => name.StartsWith(KeyNamePrefix, StringComparison.Ordinal),
+                "because a ring that stays empty signs every session with a new key, and nothing " +
+                "in the dashboard would say so")
+            .And.NotContain(name => name.EndsWith(PartialKeySuffix, StringComparison.Ordinal),
+                "because a key is renamed onto its final name inside this directory, so a name is " +
+                "never seen half-written");
     }
 
     [Fact]

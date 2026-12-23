@@ -362,9 +362,10 @@ internal static class Program
             .UseUnauthorizedProblem();
 
         //Built before anything can ask for a session cookie: the data-protection key ring is created
-        //on the first sign-in, and a state directory that will not take it should fail the boot with
-        //the path named, like the settings file and the credential file do.
-        DataProtectionConfigurator.EnsureKeyRingDirectory(app.Services.GetRequiredService<AppStateLocation>().DirectoryName);
+        //on the first sign-in, and a state directory that will not take a key should fail the boot
+        //with the path named, like the settings file and the credential file do. The repository
+        //only logs a key it could not store, so this is the one place that can refuse it.
+        DataProtectionConfigurator.EnsureKeyRingWritable(app.Services.GetRequiredService<AppStateLocation>().DirectoryName);
 
         //Built here, eagerly, like the Docker client is built in AddRuntimeDependencies: a dashboard
         //that asks for a password but cannot read the credential file is a deployment error, and it

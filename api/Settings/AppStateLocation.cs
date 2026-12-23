@@ -14,6 +14,12 @@ namespace Api.Settings;
 internal sealed class AppStateLocation
 {
     /// <summary>
+    /// The name <see cref="TryWriteProbe"/> writes and removes while it is deciding. A dot-prefixed
+    /// name so it is not mistaken for one of the files that live here.
+    /// </summary>
+    const string WriteProbeFileName = ".write-probe";
+
+    /// <summary>
     /// The state directory, always absolute. Blank is impossible: <see cref="Resolve"/> falls
     /// back to the application's own directory, which is never blank.
     /// </summary>
@@ -61,18 +67,25 @@ internal sealed class AppStateLocation
     }
 
     /// <summary>
-    /// Creates the directory when it is missing and proves a file can be written into it.
-    /// Creating it is not enough on its own: an empty named volume mounted over a path the
-    /// image never created is root-owned, so the directory exists and uid 1000 still cannot
-    /// write anything into it.
+    /// Creates the directory when it is missing and tries to write a file in it. Returns null when
+    /// the directory took it, otherwise the exception that says why it did not. The state directory
+    /// and the key ring inside it are both checked this way; each caller words its own refusal,
+    /// because only it knows what lives in that directory and what would make it writable.
+    ///
+    /// Creating a directory is not enough on its own: an empty named volume mounted over a path the
+    /// image never created is root-owned, so the directory exists and uid 1000 still cannot write
+    /// anything into it. An unwritable path surfaces as either of these (the settings store's probe
+    /// sees the same pair); both mean 'this deployment cannot keep its files here'.
     /// </summary>
-    void EnsureWritable()
+    public static Exception? TryWriteProbe(string directory)
     {
-        var probe = FilePath(".write-probe");
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        var probe = Path.Combine(directory, WriteProbeFileName);
 
         try
         {
-            Directory.CreateDirectory(DirectoryName);
+            Directory.CreateDirectory(directory);
             File.WriteAllText(probe, string.Empty);
 
             try
@@ -83,16 +96,25 @@ internal sealed class AppStateLocation
             {
                 // A leftover probe file is harmless; what matters is that the write worked.
             }
+
+            return null;
         }
-        // An unwritable path surfaces as either of these (the settings store's probe sees the
-        // same pair); both mean 'this deployment cannot keep its state here'.
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return exception;
+        }
+    }
+
+    void EnsureWritable()
+    {
+        var failure = TryWriteProbe(DirectoryName);
+        if (failure is not null)
         {
             throw new InvalidOperationException(
                 $"The state directory '{DirectoryName}' ('{DockerUISettings.Section}:{nameof(DockerUISettings.DataPath)}') " +
                 "is not writable, and the session keys and the app state are written there: mount it " +
                 "read-write for uid 1000, or remove the setting to keep the state next to the application.",
-                exception);
+                failure);
         }
     }
 

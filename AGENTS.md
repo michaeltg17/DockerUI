@@ -216,7 +216,10 @@ through its socket.
   credential lives);
   **the state directory** (`DockerUI:DataPath`, default the application directory — one
   path, created and proven writable at boot, named in every error about it) holds what the
-  app owns and regenerates when missing: `auth.key`, the session signing key, and
+  app owns and regenerates when missing: `auth.key`, the session signing key, the
+  `data-protection/` key ring that signs a session cookie (every key is written inside that
+  directory, never staged through the system temporary directory, because a read-only root
+  would then store nothing and say so only in the log (#306), and
   `appstate.json`, what the app *observed* — the baseline of cards it has seen (which is
   what makes a later one look new), a kubernetes workload's replica count from before its
   last stop, a standalone pod's spec snapshot, and one `LanCards` record for each
@@ -310,7 +313,8 @@ dotnet e2e/bin/Debug/net11.0/E2E.dll
 # (auth-hash-file/-open-with-credential/-without-credential/-weak-hash/-rate-limited),
 # the settings-file-refusal scenarios (legacy-card-names, broken-card-settings) and
 # the state-directory scenarios (state-path, state-path-unwritable,
-# state-path-conflict), ports 5010-5027, and tears them all down afterwards (the
+# state-path-conflict, state-path-ring-unwritable), ports 5010-5028, and tears
+# them all down afterwards (the
 # three indexers add 9117/8191/8192). The kubernetes scenario needs kind + kubectl
 # in PATH, and creates a kind cluster on the daemon (see the k8s gotcha below). The
 # scenarios whose name says 'unwritable', 'conflict', 'broken' or 'legacy' never

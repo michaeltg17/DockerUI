@@ -80,6 +80,14 @@ public sealed class StatePathConflictEnvironment : ScenarioEnvironment
     }
 }
 
+/// <summary>The <see cref="ScenarioEnvironment"/> for a key ring directory that cannot hold a key (boot failure).</summary>
+public sealed class StatePathRingUnwritableEnvironment : ScenarioEnvironment
+{
+    public StatePathRingUnwritableEnvironment() : base(Scenarios.StatePathRingUnwritable)
+    {
+    }
+}
+
 /// <summary>The <see cref="ScenarioEnvironment"/> for the kubernetes scenario (kind cluster backend).</summary>
 public sealed class KubernetesEnvironment : ScenarioEnvironment
 {

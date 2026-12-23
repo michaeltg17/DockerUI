@@ -249,6 +249,21 @@ public static class Scenarios
     };
 
     /// <summary>
+    /// The key ring's own directory inside a writable state directory, mounted read-only. The
+    /// state directory's own guard passes, the settings file is writable, and the one write that
+    /// keeps a person signed in across a restart cannot happen. A key data protection cannot
+    /// store is a log line, not an error, so this build answers it at the boot with the directory
+    /// named.
+    /// </summary>
+    public static readonly Scenario StatePathRingUnwritable = new()
+    {
+        Name = "state-path-ring-unwritable",
+        BaseUrl = new Uri("http://localhost:5028"),
+        Dashboard = "scenarios/state-path-ring-unwritable",
+        ExpectReady = false,
+    };
+
+    /// <summary>
     /// The Kubernetes runtime: a kind cluster with demo workloads (deployment with a
     /// NodePort service, stateful set, daemon set, an unstartable deployment and a
     /// standalone pod), watched through the kubeconfig exported by the fixture.
@@ -265,7 +280,7 @@ public static class Scenarios
     public static IReadOnlyList<Scenario> All { get; } =
         [
             Basic, Settings, Error, Lan, ReadOnlySettings, LegacyCardNames, BrokenCardSettings,
-            StatePath, StatePathUnwritable, StatePathConflict,
+            StatePath, StatePathUnwritable, StatePathConflict, StatePathRingUnwritable,
             AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential,
             AuthWeakHash, AuthRateLimited, Kubernetes,
         ];

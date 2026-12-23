@@ -162,6 +162,13 @@ public sealed partial class AppsPage
     public async Task WaitForAppAsync(string appName, int timeoutMs = 60_000)
         => await Card(appName).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs, State = WaitForSelectorState.Visible });
 
+    /// <summary>
+    /// Waits until the given app's card is off the page - the form to use when a test needs the grid to have
+    /// caught up with a removal (a joined part, a hidden card) before it reads what the grid says.
+    /// </summary>
+    public async Task WaitForCardGoneAsync(string appName, int timeoutMs = StateChangeTimeoutMs)
+        => await Card(appName).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs, State = WaitForSelectorState.Detached });
+
     /// <summary>Waits until the given app's card is in the given state.</summary>
     public async Task WaitForStateAsync(string appName, string state, int timeoutMs = StateChangeTimeoutMs)
         => await CardInState(appName, state).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs, State = WaitForSelectorState.Visible });

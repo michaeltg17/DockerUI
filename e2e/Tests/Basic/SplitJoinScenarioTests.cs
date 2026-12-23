@@ -38,6 +38,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
             await apps.SplitServiceAsync("web-stack", "nginx");
@@ -79,6 +80,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
@@ -157,6 +159,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
@@ -198,6 +201,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
@@ -431,6 +435,21 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
             await Task.Delay(200, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// The baseline the split tests describe: this stack has nothing split, in its settings file and on the
+    /// page. Their own cleanups join the parts back, and a join reaches the grid a moment later - a page
+    /// loaded in that moment still shows the part card, and the stack's Split submenu already marks that
+    /// service, which is an entry a click does nothing to. Reading the file is not enough on its own: the
+    /// menu renders the app list the page holds, so the grid is asked as well.
+    /// </summary>
+    async Task StartUnsplitAsync(AppsPage apps, CancellationToken cancellationToken)
+    {
+        await WaitForSplitRemovedAsync(cancellationToken);
+
+        foreach (var service in NginxAndRedis)
+            await apps.WaitForCardGoneAsync(service);
     }
 
     /// <summary>Waits until the scenario's appsettings carry no split of the web stack anymore.</summary>

@@ -266,6 +266,23 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
             cancellationToken);
     }
 
+    /// <summary>
+    /// Removes everything in a directory the dashboard writes inside its own container and recreates
+    /// the (now empty) directory. A scenario's named volume outlives <c>compose down</c>, so an
+    /// assertion that only reads such a directory can be satisfied by a file an earlier run left
+    /// there; a test that asks whether this boot writes something has to start from nothing. The
+    /// <c>rm -rf</c> then <c>mkdir -p</c> pair rather than a glob: an unmatched glob is an error from
+    /// <c>rm</c>, and the directory being empty is a normal case here.
+    /// </summary>
+    public async Task ClearDashboardDirectoryAsync(string containerPath, CancellationToken cancellationToken = default)
+    {
+        await DockerCli.EnsureSucceededAsync(
+            Scenario.DashboardDirectory,
+            ["compose", "exec", "-T", DashboardService, "sh", "-c",
+                $"rm -rf '{containerPath}' && mkdir -p '{containerPath}'"],
+            cancellationToken);
+    }
+
     /// <summary>The Cobertura sink this instance's dashboard container writes on stop.</summary>
     string CoverageOutput { get; } = $"session-{CoverageSessions.AddOrUpdate(Scenario.Name, 1, static (_, n) => n + 1)}.cobertura.xml";
 

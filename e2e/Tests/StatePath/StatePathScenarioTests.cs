@@ -17,7 +17,9 @@ namespace E2E.Tests.StatePath;
 /// volume is usable by the dashboard's user (the image creates and owns the directory, and
 /// without that an empty volume comes up root-owned and nothing is ever written), and a settings
 /// save still works when its temporary file is written in the state directory rather than beside
-/// the read-write settings mount.
+/// the read-write settings mount. The dashboard also runs here with an unwritable scratch
+/// directory (<c>$TMPDIR</c>): nothing it writes goes through it, which is the only way this suite
+/// can tell a key ring that holds keys from one that never holds any.
 /// </summary>
 [Trait("Scenario", "state-path")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -62,16 +64,36 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
     }
 
     [Fact]
-    public async Task The_key_ring_holds_a_key_and_nothing_half_written()
+    public async Task The_key_ring_holds_a_key_this_boot_wrote_and_nothing_half_written()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
-        // The directory exists because the boot creates it, which is the first test's question. This
-        // one asks the next: can this deployment keep a key at all. Data protection's own repository
-        // writes each key through the system temporary directory and only copies it here, so the
-        // directory it was pointed at does not decide where that write happens - and a key it could
-        // not store is a log line, not an error. A key in this directory is the only observable
-        // answer, and it is the write that lets a person stay signed in across a restart.
+        // The directory exists because the boot creates it - that is the first test's question. This one
+        // asks the next: can a boot put a key in it. Data protection's own repository writes each key
+        // through the system temporary directory and only copies it here, so naming a writable directory
+        // did not decide where that write happened, and a key it could not store is a log line rather
+        // than an error. A key in this directory is the only observable answer, and it is the write that
+        // lets a person stay signed in across a restart.
+        //
+        // Two things keep this from reading whatever happens to be lying around:
+        // - The scenario hands the app an unwritable scratch directory (its compose file's APP_TMPDIR),
+        //   which is exactly where the older code's write failed. Against an image built before that
+        //   change this directory answers 'total 0' and the log answers "Read-only file system :
+        //   '/opt/no-tmp/'"; against this tree it holds a key.
+        // - The ring is cleared and the dashboard restarted, because this scenario's state volume
+        //   outlives 'compose down'. A key an earlier run left there satisfies the assertion with
+        //   nothing written by this boot - the first version of this test passed that way on a tree
+        //   that stored no key at all, which is how it was found to be asserting nothing.
+        await environment.ClearDashboardDirectoryAsync(KeyRingDirectory, cancellationToken);
+        await environment.RestartDashboardAsync(cancellationToken);
+
+        using var client = new HttpClient { BaseAddress = environment.BaseUrl };
+        using (var response = await client.GetAsync(new Uri("api/apps", UriKind.Relative), cancellationToken))
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK,
+                "because a dashboard whose scratch directory cannot be written still serves the grid");
+        }
+
         var ring = await environment.ListDashboardDirectoryAsync(KeyRingDirectory, cancellationToken);
 
         ring.Should().NotBeNull($"because '{KeyRingDirectory}' is where the boot puts the ring");

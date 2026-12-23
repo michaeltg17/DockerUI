@@ -319,6 +319,11 @@ dotnet e2e/bin/Debug/net11.0/E2E.dll
 # in PATH, and creates a kind cluster on the daemon (see the k8s gotcha below). The
 # scenarios whose name says 'unwritable', 'conflict', 'broken' or 'legacy' never
 # become ready - their fixtures assert the dashboard refuses to start and say why.
+# The state-path dashboard also runs with an unwritable $TMPDIR (APP_TMPDIR in its
+# compose file, honoured by e2e/coverage/collect.entrypoint.sh for the app process
+# only - the collector needs a writable /tmp for itself). Nothing the app writes may
+# go through the system temporary directory, and without that mount the suite cannot
+# tell a key ring that holds keys from one that never holds any.
 
 # Local CI (same checks as GitHub CI: Dockerfile.ci runs ci.sh, which also
 # audits the dashboard with Lighthouse CI after the e2e scenarios)
@@ -545,6 +550,15 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    tests passed. A committed fixture therefore holds no derived state: the first
    observation is the baseline, so a scenario that wants no `New` badges needs no
    `KnownApps` in its file either.
+ - E2E: a scenario's named volumes (`state-path-data`, `state-path-no-tmp`) are **not** removed by the
+   fixture's teardown — `compose down` without `-v` leaves them, by design, because the point of the
+   state-directory scenarios is a volume that survives a container. So a file inside one is a fixture no
+   one wrote: a key ring from a run four days earlier satisfies "the ring holds a key" while this boot
+   stored nothing, and that is exactly how the first version of that assertion passed on a tree that never
+   wrote a key at all (measured). A test that asks whether *this* boot wrote something clears the
+   directory first (`ScenarioEnvironment.ClearDashboardDirectoryAsync`) and restarts the dashboard;
+   `docker volume rm <project>_<volume>` is the bigger hammer, and it hides which of the two facts the
+   test needs.
  - E2E: a logs dialog renders through a terminal, and xterm's DOM renderer puts only the rows of its
    **viewport** in the DOM. A test that asserts an older line of a long log is then asserting what a
    viewport shows, not what the read returned: read the view's text (`AppsPage.WaitForLogViewTextAsync`

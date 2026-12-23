@@ -38,14 +38,14 @@ export const cancelLanScan = () =>
 /**
  * Turns the selected rows of a scan's list into cards - hidden when that is what was asked, which is
  * how a service that answers on the network and is not wanted on the dashboard stays out of the grid.
- * Rows are addressed by the key of the card each one becomes ('Lan:&lt;host&gt;:&lt;port&gt;').
+ * Rows are addressed by the key of the card each one becomes ('Lan:<host>:<port>').
  */
 export const writeLanCards = (keys: string[], hidden: boolean) =>
   http.post<LanCardsResult>('/lan/scan/add', { keys, hidden });
 
 /**
  * Re-fetches what one discovered service's page shows (its title and favicon) and records the new
- * answer. A discovered card is addressed by its card key - 'Lan:&lt;host&gt;:&lt;port&gt;', the endpoint
+ * answer. A discovered card is addressed by its card key - 'Lan:<host>:<port>', the endpoint
  * it opens - because that is what identifies one and what its record in the state file is keyed by.
  */
 export const rescanLan = (appKey: string) =>

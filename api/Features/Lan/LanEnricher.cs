@@ -23,9 +23,10 @@ namespace Api.Features.Lan
     /// Best-effort enrichment of a discovered service: fetches the page to read its name
     /// and fetches its favicon as a data URI, so the card shows a real name and icon
     /// instead of the bare address. The name comes from the first source the page offers:
-    /// its &lt;title&gt;, then the social meta titles (og:title, twitter:title), the
-    /// application-name meta, the first heading, and finally the site name — so services
-    /// without a plain title still get a meaningful card instead of an ip-named one.
+    /// its title element, then the social meta titles ('og:title', 'twitter:title'), the
+    /// 'application-name' meta, the text of the first level-one heading, and finally the
+    /// 'og:site_name' meta — so a service whose page has no plain title still gets a
+    /// meaningful card instead of one named by an ip.
     /// </summary>
     internal sealed partial class LanEnricher(HttpClient http)
     {

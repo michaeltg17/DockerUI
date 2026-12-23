@@ -2901,10 +2901,10 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
     }
 
     /// <summary>
-    /// The other half of that window: while the session is still being checked, a failed apps request
-    /// says nothing about the Docker daemon - what is unknown is the sign-in - so the panel keeps its
-    /// loading state instead of claiming the daemon is unreachable. The check's answer is what turns
-    /// that panel into the app list, the login page, or an honest error.
+    /// The other half of that window: while the session is still being checked, a failed apps request says
+    /// nothing about the Docker daemon - what is unknown is the sign-in - so the panel keeps its loading
+    /// state instead of claiming the daemon is unreachable. And that holding is not a permanent state: once
+    /// the session has answered, the panel answers too.
     /// </summary>
     [Fact]
     public async Task While_the_session_is_being_checked_the_panel_does_not_blame_the_daemon()
@@ -2912,6 +2912,9 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
         // Long enough to read the page inside: the check is one local round-trip, and nothing in the
         // product is asked to be slow.
         const int SessionCheckDelayMs = 2_000;
+
+        // How often the panel is asked whether it has answered yet.
+        const int SampleIntervalMs = 100;
 
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
@@ -2941,9 +2944,23 @@ public sealed partial class BasicScenarioTests(BasicEnvironment environment, Bro
             .Should().Be(0,
                 "because the apps request failed while the session was unknown, and that is not an answer about the daemon");
 
-        // Once the session is known, the same failure is reported as what it is.
-        await apps.LoadError.WaitForAsync(
-            new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+        // The other half of the guard: it must not become a permanent loading state. Once the session has
+        // answered, the panel answers too - and either answer is honest. The failed read is one of them; the
+        // other is a list the hub pushed while we were asking, which is a real read of a live daemon (the
+        // monitor broadcasts on change, and on a machine running several scenarios things do change). What
+        // this refuses is a panel that is still spinning after the thing it waited for has arrived.
+        var sampleStartedAt = DateTime.UtcNow;
+        var answered = false;
+        var deadline = sampleStartedAt.AddMilliseconds(AppsPage.StateChangeTimeoutMs);
+        while (!answered && DateTime.UtcNow < deadline)
+        {
+            answered = await apps.LoadError.CountAsync() > 0 || (await apps.CardNamesAsync()).Count > 0;
+            if (!answered)
+                await Task.Delay(SampleIntervalMs, cancellationToken);
+        }
+
+        answered.Should().BeTrue(
+            "because the panel does not keep its loading state once the session it was waiting for has answered");
     }
 
     [Fact]

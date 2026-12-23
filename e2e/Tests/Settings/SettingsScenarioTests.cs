@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
@@ -13,7 +14,8 @@ namespace E2E.Tests.Settings;
 /// <summary>
 /// End-to-end tests against a DockerUI instance configured with per-app settings:
 /// hidden apps, custom order, the Icons image mapping, the dockerui.icon label,
-/// per-app Url/Icon/Color overrides, and the icon hues the app derives instead.
+/// per-app Url/Icon/Color overrides, the icon hues the app derives instead, and a 'Name' key
+/// left from an older deployment, which this build reads nothing from.
 /// </summary>
 [Trait("Scenario", "settings")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -85,16 +87,28 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
         await apps.Card("beta").GetByText("B", new LocatorGetByTextOptions { Exact = true }).WaitForAsync();
     }
 
+    /// <summary>
+    /// A settings file written by an older deployment still carries 'Name'. This build reads nothing from
+    /// it, so the scenario boots with it, the served document keeps the product name, and the settings
+    /// response does not echo it. That is the whole migration this release chose not to write: the key is
+    /// inert, and a fixture that keeps it is what proves no validator was added for it.
+    /// </summary>
     [Fact]
-    public async Task Custom_name_is_used_as_page_title()
+    public async Task A_name_left_in_the_settings_file_does_nothing()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
-        // The API injects the configured name into the served document, so the
-        // title is correct from the first byte, without waiting for the SPA.
-        (await apps.Page.TitleAsync()).Should().Be("Settings Dashboard", "because the scenario configures a custom name");
+        // The title comes from the served document, not from the settings file: the API no longer
+        // rewrites it, so a name nobody can set cannot change it.
+        (await apps.Page.TitleAsync()).Should().Be("Docker UI",
+            "because the product name is what the built document carries, and no setting reaches it");
+
+        using var client = new ScenarioApiClient(environment);
+        var settings = await client.GetSettingsAsync(TestContext.Current.CancellationToken);
+        settings.TryGetProperty("name", out _).Should().BeFalse(
+            "because a value no client may write or read has no place on the wire");
     }
 
     [Fact]

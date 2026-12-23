@@ -66,7 +66,6 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
         "PUT /api/shortcuts",
         "DELETE /api/shortcuts",
         "GET /api/settings",
-        "PUT /api/settings/name",
         "GET /api/logs",
         "GET /api/lan/scan",
         "POST /api/lan/scan",

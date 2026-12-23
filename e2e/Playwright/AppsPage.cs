@@ -34,9 +34,6 @@ public sealed partial class AppsPage(IPage page)
     /// <summary>The page's main content area, which carries the dashboard-wide context menu.</summary>
     public ILocator Main => Page.GetByRole(AriaRole.Main);
 
-    /// <summary>The dashboard rename dialog, addressed by its accessible name.</summary>
-    public ILocator RenameDialog => Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Rename dashboard", Exact = true });
-
     public ILocator RetryButton => Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Retry", Exact = true });
 
     // 'paragraph' is not a name-from-content role, so this is addressed by text, not by role + name.
@@ -60,25 +57,6 @@ public sealed partial class AppsPage(IPage page)
     /// </summary>
     public async Task ReloadCommitAsync() =>
         await Page.ReloadAsync(new PageReloadOptions { WaitUntil = WaitUntilState.Commit });
-
-    /// <summary>Waits until the document title equals the given dashboard name.</summary>
-    public async Task WaitForTitleAsync(string title, CancellationToken cancellationToken, int timeoutMs = StateChangeTimeoutMs)
-    {
-        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-
-        while (true)
-        {
-            var actual = await Page.TitleAsync();
-
-            if (string.Equals(actual, title, StringComparison.Ordinal))
-                return;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"The page title is '{actual}', not '{title}'.");
-
-            await Task.Delay(200, cancellationToken);
-        }
-    }
 
     public static ILocator MenuItem(ILocator menu, string label)
     {

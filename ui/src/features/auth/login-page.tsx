@@ -48,7 +48,8 @@ export const LoginPage = () => {
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center gap-3">
           <Logo className="size-12 text-muted-foreground" />
-          <h1 className="text-lg font-semibold">{document.title}</h1>
+          {/* The product name, the same one index.html puts in the document title. */}
+          <h1 className="text-lg font-semibold">Docker UI</h1>
           <p className="text-center text-sm text-muted-foreground">
             Enter the dashboard password to continue.
           </p>

@@ -31,7 +31,6 @@ namespace Api.Features.Settings
                     Self = self,
                     DockerSocketPath = current.DockerSocketPath,
                     PollIntervalSeconds = current.PollIntervalSeconds,
-                    Name = current.Name,
                     BaseUrl = current.BaseUrl,
                     Icons = current.Icons,
                     Apps = current.Apps,

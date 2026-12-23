@@ -3,7 +3,6 @@ import {
   Info,
   KeyRound,
   Palette,
-  Pencil,
   Plus,
   Radar,
   RefreshCw,
@@ -41,7 +40,6 @@ type DashboardMenuProps = {
   onAddShortcut: () => void;
   onOpenLanScanner: () => void;
   onViewLogs: () => void;
-  onRename: () => void;
   onViewHiddenApps: () => void;
   /** Opens the read-only card describing how this dashboard authenticates. */
   onAuthentication: () => void;
@@ -54,7 +52,6 @@ export const DashboardMenu = ({
   onAddShortcut,
   onOpenLanScanner,
   onViewLogs,
-  onRename,
   onViewHiddenApps,
   onAuthentication,
   className,
@@ -152,12 +149,6 @@ export const DashboardMenu = ({
       label: 'View logs',
       icon: <ScrollText className="size-4" aria-hidden="true" />,
       onSelect: onViewLogs,
-    },
-    {
-      id: 'rename',
-      label: 'Rename',
-      icon: <Pencil className="size-4" aria-hidden="true" />,
-      onSelect: onRename,
     },
     {
       id: 'hidden-apps',

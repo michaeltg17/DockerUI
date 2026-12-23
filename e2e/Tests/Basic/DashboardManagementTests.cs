@@ -12,9 +12,8 @@ namespace E2E.Tests.Basic;
 
 /// <summary>
 /// The dashboard as one of its own cards: its stack is hidden by default, its menu holds its own actions,
-/// it can be renamed, it can restart its own container, and it reloads the settings file it is given -
-/// including one that was cut off mid-write. These are the verbs that act on the dashboard rather than on
-/// a stack it is watching.
+/// it can restart its own container, and it reloads the settings file it is given - including one that was
+/// cut off mid-write. These are the verbs that act on the dashboard rather than on a stack it is watching.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -59,7 +58,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         var menu = await apps.OpenDashboardMenuAsync();
 
         string[] expectedItems =
-            ["Add shortcut", "LAN Scanner", "View logs", "Rename", "Theme", "Restart"];
+            ["Add shortcut", "LAN Scanner", "View logs", "Theme", "Restart"];
 
         foreach (var label in expectedItems)
         {
@@ -112,100 +111,50 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     }
 
     [Fact]
-    public async Task Dashboard_menu_renames_the_dashboard()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var dialog = apps.RenameDialog;
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Rename").ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("E2E Dashboard");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The page title switches to the new name, and the settings API confirms it.
-        await apps.WaitForTitleAsync("E2E Dashboard", cancellationToken);
-        (await GetDashboardNameAsync(cancellationToken))
-            .Should().Be("E2E Dashboard", "because the rename is stored in the settings");
-
-        // Restoring the default name clears the setting from the scenario's appsettings.
-        menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Rename").ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("Docker UI");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await apps.WaitForTitleAsync("Docker UI", cancellationToken);
-
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-
-        while (true)
-        {
-            using var document = JsonDocument.Parse(
-                await environment.ReadSettingsAsync(cancellationToken));
-
-            if (!document.RootElement.GetProperty("DockerUI").TryGetProperty("Name", out _))
-                break;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException("The default dashboard name was not removed from appsettings.");
-
-            await Task.Delay(200, cancellationToken);
-        }
-    }
-
-    [Fact]
     public async Task Settings_reload_survives_a_truncated_settings_file()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var original = await environment.ReadSettingsAsync(cancellationToken);
 
-        const string ReloadedName = "E2E Reloaded";
+        // The observable is the subnet the scanner's dialog would be prefilled with: a settings response
+        // has to echo a scalar a person can see, and nothing in this scenario writes one, so the baseline
+        // answer is 'nothing' and a value that appears can only have come from the file.
+        const string FirstSubnet = "10.44.0.0/24";
+        const string RetrySubnet = "10.99.0.0/24";
+
+        async Task WriteWithSubnetAsync(string subnet)
+        {
+            var settings = JsonNode.Parse(original)!.AsObject();
+            settings["DockerUI"]!["Lan"] = new JsonObject { ["Subnet"] = subnet };
+            await environment.WriteSettingsAsync(settings.ToJsonString() + Environment.NewLine, cancellationToken);
+        }
 
         try
         {
+            await WriteWithSubnetAsync(FirstSubnet);
+            await WaitForConfiguredSubnetAsync(FirstSubnet, "The first settings write was never applied", cancellationToken);
+
             // A truncated file is what a reload racing an in-place save hits: the document
             // is unparsable (InvalidDataException), not only locked. The monitor must
             // swallow that, keep the last good settings, and leave the new write time
             // unrecorded so the next cycle retries the reload.
             await environment.WriteSettingsAsync(original[..(original.Length / 2)], cancellationToken);
 
-            // More than one monitor cycle (the default PollIntervalSeconds is 5), so the
+            // More than one monitor cycle (the scenario's PollIntervalSeconds is 2), so the
             // failed reload above has certainly been attempted before the retry is written.
             await Task.Delay(TimeSpan.FromSeconds(12), cancellationToken);
 
-            (await GetDashboardNameAsync(cancellationToken))
-                .Should().Be("Docker UI", "because a failed reload leaves the last good settings in place");
+            await WaitForConfiguredSubnetAsync(FirstSubnet, "A failed reload did not leave the last good settings in place", cancellationToken);
 
-            var settings = JsonNode.Parse(original)!.AsObject();
-            settings["DockerUI"]!["Name"] = ReloadedName;
-            await environment.WriteSettingsAsync(settings.ToJsonString() + Environment.NewLine, cancellationToken);
-
-            await WaitForDashboardNameAsync(ReloadedName, "The settings written after the truncated file were never applied", cancellationToken);
+            await WriteWithSubnetAsync(RetrySubnet);
+            await WaitForConfiguredSubnetAsync(RetrySubnet, "The settings written after the truncated file were never applied", cancellationToken);
         }
         finally
         {
             // Restore the scenario's settings and wait for that reload too, so no later
-            // test runs against a renamed dashboard.
+            // test runs against a subnet nobody configured - the LAN tests read that field.
             await environment.WriteSettingsAsync(original, cancellationToken);
-            await WaitForDashboardNameAsync("Docker UI", "The restored appsettings were never reloaded", cancellationToken);
+            await WaitForConfiguredSubnetAsync(null, "The restored appsettings were never reloaded", cancellationToken);
         }
     }
 
@@ -241,30 +190,40 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
             .Should().NotBe(startedAtBefore, "because the restart action restarts the dashboard's own container");
     }
 
-    async Task<string> GetDashboardNameAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The subnet the running configuration offers the scanner's dialog, or null when it offers none.
+    /// Read from the settings api rather than the file because the claim is about what the running
+    /// dashboard applies, which is what the dialog would show.
+    /// </summary>
+    async Task<string?> GetConfiguredSubnetAsync(CancellationToken cancellationToken)
     {
         using var client = new ScenarioApiClient(environment);
         var settings = await client.GetSettingsAsync(cancellationToken);
 
-        return settings.GetProperty("name").GetString() ?? string.Empty;
+        return settings.TryGetProperty("lan", out var lan)
+                && lan.ValueKind == JsonValueKind.Object
+                && lan.TryGetProperty("subnet", out var subnet)
+                && subnet.ValueKind == JsonValueKind.String
+            ? subnet.GetString()
+            : null;
     }
 
     /// <summary>
-    /// Waits for the settings api to report <paramref name="name"/>: a settings-file edit
+    /// Waits for the settings api to report <paramref name="subnet"/>: a settings-file edit
     /// only takes effect once the app-state monitor reloads it, one poll cycle later.
     /// </summary>
-    async Task WaitForDashboardNameAsync(string name, string waitedFor, CancellationToken cancellationToken)
+    async Task WaitForConfiguredSubnetAsync(string? subnet, string waitedFor, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
 
         while (true)
         {
-            var current = await GetDashboardNameAsync(cancellationToken);
-            if (current == name)
+            var current = await GetConfiguredSubnetAsync(cancellationToken);
+            if (string.Equals(current, subnet, StringComparison.Ordinal))
                 return;
 
             if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"{waitedFor}; the name is still '{current}'.");
+                throw new TimeoutException($"{waitedFor}; the subnet is still '{current ?? "none"}'.");
 
             await Task.Delay(500, cancellationToken);
         }

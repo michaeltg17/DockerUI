@@ -110,9 +110,6 @@ sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
     public Task<JsonElement> GetIconsAsync(CancellationToken cancellationToken)
         => GetJsonAsync("api/icons", cancellationToken);
 
-    public Task<HttpResponseMessage> SetDashboardNameAsync(string jsonBody, CancellationToken cancellationToken)
-        => PutAsync("api/settings/name", jsonBody, cancellationToken);
-
     // ---------------------------------------------------------------- the one LAN scan
 
     public async Task<JsonElement> GetLanScanAsync(CancellationToken cancellationToken)

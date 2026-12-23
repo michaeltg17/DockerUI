@@ -81,23 +81,6 @@ internal sealed class SettingsStore(AppSettingsStore store)
             return changed && PruneAppEntry(section, appKey);
         });
 
-    /// <summary>Saves the dashboard name in the 'DockerUI:Name' setting of the settings file.</summary>
-    public void SaveName(string name)
-        => store.UpdateSection(section =>
-        {
-            var target = string.Equals(name, DockerUISettings.DefaultName, StringComparison.Ordinal) ? null : name;
-
-            if (section[nameof(DockerUISettings.Name)]?.GetValue<string>() == target)
-                return false;
-
-            if (target is null)
-                section.Remove(nameof(DockerUISettings.Name));
-            else
-                section[nameof(DockerUISettings.Name)] = target;
-
-            return true;
-        });
-
     /// <summary>
     /// Renames a card's whole settings entry so a card that changes its key (a renamed manual
     /// shortcut) keeps what its operator chose about it: the display name, icon, url, color and

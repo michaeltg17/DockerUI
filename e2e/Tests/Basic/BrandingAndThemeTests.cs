@@ -7,9 +7,9 @@ using Xunit;
 namespace E2E.Tests.Basic;
 
 /// <summary>
-/// The page's own identity: the favicon in the light or dark variant the browser asked for, the default
-/// page title when nobody named the dashboard, and the theme a person chose - applied, kept across a
-/// reload, and resolved against the browser's colour scheme when it is set to System.
+/// The page's own identity: the favicon in the light or dark variant the browser asked for, the product
+/// name in the document title, and the theme a person chose - applied, kept across a reload, and
+/// resolved against the browser's colour scheme when it is set to System.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -110,15 +110,21 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
             "because only the matching color scheme's favicon is used");
     }
 
+    /// <summary>
+    /// The product name is the document title: the served file carries it and nothing replaces it. This is
+    /// the guard for the name feature being gone - had only the dialog and the verb been removed, a title
+    /// still injected from a settings key nobody can write would have stayed, and no other test reads a title.
+    /// </summary>
     [Fact]
-    public async Task Default_page_title_is_used_when_no_name_is_configured()
+    public async Task Page_title_is_the_product_name()
     {
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        (await apps.Page.TitleAsync()).Should().Be("Docker UI", "because the scenario configures no custom name");
+        (await apps.Page.TitleAsync()).Should().Be("Docker UI",
+            "because the document the dashboard serves carries the product name and no setting rewrites it");
     }
 
     [Fact]

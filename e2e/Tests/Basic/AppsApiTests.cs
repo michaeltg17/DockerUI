@@ -216,38 +216,6 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     }
 
     /// <summary>
-    /// The dashboard's own name, on the verb that patches it. A name of only spaces is the case the header
-    /// input can send and the UI's own validation is not there to stop - and the answer is the same one the
-    /// UI would show, in the shape any client reads.
-    /// </summary>
-    [Theory]
-    [InlineData("""{ "name": "" }""")]
-    [InlineData("""{ "name": "   " }""")]
-    [InlineData("{}")]
-    public async Task A_dashboard_name_that_is_empty_is_refused_and_the_name_is_untouched(string body)
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new ScenarioApiClient(environment);
-
-        var nameBefore = await DashboardNameAsync(client, cancellationToken);
-
-        using var response = await client.SetDashboardNameAsync(body, cancellationToken);
-        var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
-
-        problem.Status.Should().Be(400);
-        problem.ContentType.Should().Be("application/problem+json");
-        problem.Detail.Should().Be("The dashboard name is required.");
-        problem.Instance.Should().Be("/api/settings/name");
-
-        (await DashboardNameAsync(client, cancellationToken)).Should().Be(nameBefore,
-            "because a name that was refused did not replace the one that was there");
-
-        using var settings = await environment.ReadSettingsDocumentAsync(cancellationToken);
-        settings.RootElement.GetProperty("DockerUI").TryGetProperty("Name", out _).Should().BeFalse(
-            "because a request that was refused never reached the settings file");
-    }
-
-    /// <summary>
     /// A body that is not JSON never reaches a guard of the app's own: the reader refuses it, and the answer
     /// carries both what the endpoint expected and what the JSON reader made of it. This is the answer a
     /// hand-written script gets most often, so it is worth pinning exactly.
@@ -402,12 +370,6 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     static async Task ClearUrlOverrideQuietlyAsync(ScenarioApiClient client, CancellationToken cancellationToken)
     {
         using var response = await client.SetAppSettingsAsync(StackKey, """{ "url": null }""", cancellationToken);
-    }
-
-    static async Task<string?> DashboardNameAsync(ScenarioApiClient client, CancellationToken cancellationToken)
-    {
-        var settings = await client.GetSettingsAsync(cancellationToken);
-        return settings.TryGetProperty("name", out var name) ? name.GetString() : null;
     }
 
     static string[] CardKeys(JsonElement apps) =>

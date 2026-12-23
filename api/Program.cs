@@ -375,9 +375,7 @@ internal static class Program
 
         app.MapEndpoints();
 
-
-        //SPA fallback: any route no endpoint matches serves the React app, with the
-        //configured dashboard name already in the page title
+        //SPA fallback: any route no endpoint matches serves the React app's own document
         app.UseSpaFallback();
 
         return app;

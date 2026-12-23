@@ -30,7 +30,6 @@ internal static class EndpointsMapper
     {
         HealthEndpoints.Map(app);
         GetSettingsEndpoint.Map(app);
-        SetNameEndpoint.Map(app);
         GetLogsEndpoint.Map(app);
 
         var apps = app.MapGroup(AppsPath);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { Logo } from '@/components/ui/logo';
 import { SearchBar } from '@/components/ui/search-bar';
@@ -12,34 +12,24 @@ import { DashboardMenu } from './components/dashboard-menu';
 import { HiddenAppsDialog } from './components/hidden-apps-dialog';
 import { LanScanDialog } from './components/lan-scan-dialog';
 import { LogsDialog } from './components/logs-dialog';
-import { RenameDialog } from './components/rename-dialog';
 import { ShortcutDialog } from './components/shortcut-dialog';
 import { filterApps } from './filter-apps';
 import { useApps, useMarkAppSeen, useSetAppOrder } from './hooks/use-apps';
 import { useAppsHub } from './hooks/use-apps-hub';
-import { useSettings } from './hooks/use-settings';
 
 export const AppsPage = () => {
   const { data, isPending, isError, refetch } = useApps();
   const markAppSeen = useMarkAppSeen();
   const setOrder = useSetAppOrder();
-  const { data: settings } = useSettings();
   const sessionIsBeingChecked = useAuth((auth) => auth.state) === 'checking';
   const [query, setQuery] = useState('');
   const [logsOpen, setLogsOpen] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
   const [hiddenAppsOpen, setHiddenAppsOpen] = useState(false);
   const [lanScanOpen, setLanScanOpen] = useState(false);
   const [authStatusOpen, setAuthStatusOpen] = useState(false);
 
   useAppsHub();
-
-  // The document title follows the dashboard name from settings (static meta
-  // lives in index.html; react-helmet-async was dropped as React 19 dead code).
-  useEffect(() => {
-    if (settings?.name) document.title = settings.name;
-  }, [settings?.name]);
 
   const apps = useMemo(() => filterApps(data ?? [], query), [data, query]);
   const hasQuery = query.trim().length > 0;
@@ -92,12 +82,6 @@ export const AppsPage = () => {
         onClose={() => setShortcutOpen(false)}
       />
 
-      <RenameDialog
-        open={renameOpen}
-        currentName={settings?.name ?? 'Docker UI'}
-        onClose={() => setRenameOpen(false)}
-      />
-
       <HiddenAppsDialog
         open={hiddenAppsOpen}
         onClose={() => setHiddenAppsOpen(false)}
@@ -118,7 +102,6 @@ export const AppsPage = () => {
         onAddShortcut={() => setShortcutOpen(true)}
         onOpenLanScanner={() => setLanScanOpen(true)}
         onViewLogs={() => setLogsOpen(true)}
-        onRename={() => setRenameOpen(true)}
         onViewHiddenApps={() => setHiddenAppsOpen(true)}
         onAuthentication={() => setAuthStatusOpen(true)}
       >

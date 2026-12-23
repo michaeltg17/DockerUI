@@ -10,7 +10,6 @@ namespace Api.Settings
     internal record DockerUISettings
     {
         public const string Section = "DockerUI";
-        public const string DefaultName = "Docker UI";
 
         /// <summary>The container runtime backends the dashboard can be bound to.</summary>
         public const string BackendDocker = "docker";
@@ -33,12 +32,6 @@ namespace Api.Settings
 
         /// <summary>Kubernetes backend settings; ignored in docker mode.</summary>
         public KubernetesSettings? Kubernetes { get; set; }
-
-        /// <summary>
-        /// Custom dashboard name shown as the page title, e.g. 'Home Server'.
-        /// When unset, <see cref="DefaultName"/> is used.
-        /// </summary>
-        public string Name { get; set; } = DefaultName;
 
         /// <summary>
         /// Base URL (scheme + host) used to resolve app URLs, e.g.

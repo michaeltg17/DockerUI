@@ -9,8 +9,9 @@ services:
       - ./appsettings.json:/app/appsettings.json
       # Mounted only so the settings' contradiction is a real one: 'Mode: "Open"' with a
       # credential named next to it. The boot must refuse the pair rather than pick a
-      # side; the file contents are a fixed test value (see auth-password-file).
-      - ./secrets/dashboard-password:/run/secrets/dashboard-password:ro
+      # side; the file is a verifier written by the image's own '--hash-password' verb,
+      # though it is never read - the contradiction is caught before any file is opened.
+      - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
       # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector). A boot this
       # build refuses still ran under the collector, and the code that refused it is exactly what
       # this scenario exercises - without the mount that report dies with the container.

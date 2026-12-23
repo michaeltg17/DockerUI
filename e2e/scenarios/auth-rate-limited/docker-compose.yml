@@ -10,8 +10,11 @@ services:
       - ./appsettings.json:/app/appsettings.json
       # The credential: a read-only file the deployment supplies, exactly as a real
       # deployment mounts one. The dashboard reads it at boot and never writes it.
-      # A fixed test value, committed with the fixture (see auth-password-file).
-      - ./secrets/dashboard-password:/run/secrets/dashboard-password:ro
+      # A verifier written by the image's own '--hash-password' verb, so its work factor is
+      # the accepted floor (m=19456,t=2,p=1) - the same cost the default would give. Here the
+      # work factor is a fixture choice, not a build default: what this scenario measures is
+      # the cost of the attempts the settings allow, and that stays comparable across builds.
+      - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
       # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector).
       - ./coverage:/app/coverage
     environment:

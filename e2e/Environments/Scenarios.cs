@@ -123,22 +123,13 @@ public static class Scenarios
     };
 
     /// <summary>
-    /// A password the deployment supplies as a read-only file: the dashboard asks for it, verifies
-    /// it through a hash derived in memory, and offers no way to change it. The sign-in budget is
-    /// raised here because several tests in this scenario sign in, and a rate limit is not what
-    /// they are testing (the auth-rate-limited scenario covers that).
-    /// </summary>
-    public static readonly Scenario AuthPasswordFile = new()
-    {
-        Name = "auth-password-file",
-        BaseUrl = new Uri("http://localhost:5017"),
-        Dashboard = "scenarios/auth-password-file",
-    };
-
-    /// <summary>
     /// A credential supplied as a hash file: the deployment holds no password, only a PHC string,
     /// and sign-ins are checked against it exactly as written - which is what lets a ConfigMap or
-    /// a gitops value carry one.
+    /// a gitops value carry one. This scenario carries the whole signed-in contract (the closed
+    /// surface, the login page, the status endpoint, rotation), because it is the only dashboard
+    /// with a credential this build can start. The sign-in budget is raised here because several
+    /// tests in it sign in, and a rate limit is not what they are testing (the auth-rate-limited
+    /// scenario covers that).
     /// </summary>
     public static readonly Scenario AuthHashFile = new()
     {
@@ -178,7 +169,7 @@ public static class Scenarios
     /// The sign-in route's attempt limit ('MaxLoginAttemptsPerWindow: 2'): a password is a
     /// brute-force target, so the route stops answering after a bounded number of attempts per
     /// client. The limit is low here because it is what this scenario tests; the scenarios that
-    /// sign in repeatedly either raise it (auth-password-file) or stay far under the default.
+    /// sign in repeatedly either raise it (auth-hash-file) or stay far under the default.
     /// </summary>
     public static readonly Scenario AuthRateLimited = new()
     {
@@ -275,7 +266,7 @@ public static class Scenarios
         [
             Basic, Settings, Error, Lan, ReadOnlySettings, LegacyCardNames, BrokenCardSettings,
             StatePath, StatePathUnwritable, StatePathConflict,
-            AuthPasswordFile, AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential,
+            AuthHashFile, AuthOpenWithCredential, AuthWithoutCredential,
             AuthWeakHash, AuthRateLimited, Kubernetes,
         ];
 }

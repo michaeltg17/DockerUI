@@ -21,18 +21,15 @@ services:
       # The packaged settings are 'DockerUI:Auth:Mode: "Open"', so out of the
       # box the dashboard asks for no password. It keeps no password of its own
       # and never writes one: to put a password in front of it, set 'Mode' to
-      # 'Password' in appsettings.json and mount a credential here — one of the
-      # two, never both. Either a file holding the password, owned by whatever
-      # holds your secrets (Keepass, a secrets engine, a swarm secret):
-      # - ./dashboard-password:/run/secrets/dashboard-password:ro
-      # ... with 'DockerUI:Auth:PasswordFile': '/run/secrets/dashboard-password';
-      # or a file holding its Argon2id hash, generated once and stored as a
-      # normal file (the image hashes for you, reading the password from stdin):
+      # 'Password' in appsettings.json and mount the credential here. That file
+      # holds the Argon2id hash, never the password, and the image writes one for
+      # you - it reads the password from stdin, so it stays out of your shell
+      # history, and what you store can then live in any secret store:
       #   docker run --rm -i ghcr.io/michaeltg17/docker-ui --hash-password \
       #     > dashboard-hash.txt
       # - ./dashboard-hash.txt:/run/secrets/dashboard-hash:ro
       # ... with 'DockerUI:Auth:PasswordHashFile': '/run/secrets/dashboard-hash'.
-      # Either mount is read-only on purpose: changing the password is editing
+      # The mount is read-only on purpose: changing the password is editing
       # that file and restarting the container. See the wiki, Configuration →
       # Authentication.
       # - ./appsettings.json:/app/appsettings.json

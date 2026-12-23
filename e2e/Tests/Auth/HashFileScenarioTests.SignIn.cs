@@ -1,38 +1,29 @@
 using AwesomeAssertions;
-using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using Xunit;
 
 namespace E2E.Tests.Auth;
 
 /// <summary>
-/// End-to-end tests for a dashboard whose credential is a file the deployment supplies
-/// (<c>DockerUI:Auth.PasswordFile</c>): the API is closed until someone signs in, the
-/// dashboard reports where the credential came from without ever revealing it, it offers no
-/// way to change it, and rotating the file ends the sessions the old one created.
+/// The other half of <see cref="HashFileScenarioTests"/>: what a locked dashboard owes the caller who has
+/// not signed in, and what it owes the one who has. None of this is about hashing - a credential is a
+/// credential - so these are the claims that lived with the removed password-file scenario and had to keep
+/// a home: the 401 surface before a session exists, the browser's sign-in path, the login page's answer to
+/// a person who cannot get in, the fact that no verb changes the credential, and what rotating it does to
+/// the sessions the old one issued. The status endpoint's contract is in the other part of this class,
+/// beside the test that already read the same response.
 /// </summary>
-[Trait("Scenario", "auth-password-file")]
-[Collection(nameof(E2eCollectionFixture))]
-public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment environment, BrowserFixture browser) : IClassFixture<AuthPasswordFileEnvironment>
+public sealed partial class HashFileScenarioTests
 {
-    /// <summary>The password the scenario's credential file holds.</summary>
-    const string Password = "e2e-dashboard-password";
-
-    /// <summary>A second password, written to the same file by the rotation test.</summary>
-    const string RotatedPassword = "e2e-dashboard-password-rotated";
-
-    /// <summary>A password that is not the credential.</summary>
-    const string WrongPassword = "wrong-password-4321";
-
-    /// <summary>The path the credential file has inside the dashboard container.</summary>
-    const string CredentialPathInContainer = "/run/secrets/dashboard-password";
-
-    /// <summary>The scenario's credential file on the host (bind-mounted into the dashboard).</summary>
-    static string CredentialFilePath => Paths.CombineE2e("scenarios/auth-password-file/secrets/dashboard-password");
+    /// <summary>
+    /// A second password, whose verifier this scenario also keeps (<c>secrets/dashboard-hash-rotated</c>).
+    /// The rotation test puts that file's contents in the place the dashboard reads, which is what a real
+    /// rotation looks like from here: a different credential for a different password.
+    /// </summary>
+    const string RotatedPassword = "hunter2-rotated";
 
     [Fact]
     public async Task A_locked_dashboard_answers_api_calls_with_a_401_problem()
@@ -68,29 +59,12 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
     }
 
     [Fact]
-    public async Task Signing_in_with_the_password_from_the_file_opens_the_dashboard()
+    public async Task Signing_in_through_the_login_page_opens_the_dashboard()
     {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var handler = new SocketsHttpHandler();
-        using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
-
-        using (var anonymous = await api.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken))
-            anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "because no session has been issued yet");
-
-        using (var login = await PostJsonAsync(api, new Uri(environment.BaseUrl, "api/auth/login"), new { password = Password }, cancellationToken))
-        {
-            login.StatusCode.Should().Be(HttpStatusCode.OK, "because the password matches the credential file");
-
-            // The response describes how it authenticates without naming the credential.
-            using var status = JsonDocument.Parse(await login.Content.ReadAsStringAsync(cancellationToken));
-            status.RootElement.GetProperty("mode").GetString().Should().Be("password");
-            status.RootElement.GetProperty("source").GetString().Should().Be("passwordFile");
-        }
-
-        using (var signedIn = await api.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken))
-            signedIn.StatusCode.Should().Be(HttpStatusCode.OK, "because the session the sign-in issued is accepted");
-
-        // The same flow through the browser: the login form, then the dashboard.
+        // The API round trip - 401, sign-in, a session that counts - is the other part of this class's
+        // first test. What is claimed here is the path a person takes instead: the dashboard a browser
+        // reaches through the login form. A deployment that holds only a verifier still has to be usable
+        // by someone typing a password.
         await using var context = await browser.NewContextAsync(environment);
         var page = new AppsPage(await context.NewPageAsync());
         await page.LoadAsync(environment.BaseUrl);
@@ -106,7 +80,7 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
 
-        using (var login = await PostJsonAsync(api, new Uri(environment.BaseUrl, "api/auth/login"), new { password = WrongPassword }, cancellationToken))
+        using (var login = await PostLoginAsync(api, WrongPassword, cancellationToken))
         {
             login.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "because the password does not match the credential");
             (await ReadDetailAsync(login, cancellationToken)).Should().Be("Incorrect password.");
@@ -133,33 +107,6 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
     }
 
     [Fact]
-    public async Task The_status_endpoint_describes_the_credential_without_revealing_it()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var handler = new SocketsHttpHandler();
-        using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
-        await SignInAsync(api, cancellationToken);
-
-        using var response = await api.GetAsync(new Uri(environment.BaseUrl, "api/auth/me"), cancellationToken);
-        response.StatusCode.Should().Be(HttpStatusCode.OK, "because a signed-in caller may ask how it is authenticated");
-
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-
-        using var document = JsonDocument.Parse(body);
-        var root = document.RootElement;
-        root.GetProperty("mode").GetString().Should().Be("password");
-        root.GetProperty("source").GetString().Should().Be("passwordFile", "because the password file supplied the credential");
-
-        var credential = root.GetProperty("credential");
-        credential.GetProperty("path").GetString().Should().Be(CredentialPathInContainer, "because naming the file is how an operator checks the wiring");
-        credential.GetProperty("algorithm").GetString().Should().Be("argon2id");
-        credential.GetProperty("memorySizeKiB").GetInt32().Should().BeGreaterThanOrEqualTo(19_456, "because a password file is verified through a memory-hard hash");
-        credential.GetProperty("parallelism").GetInt32().Should().Be(1);
-
-        body.Should().NotContain(Password, "because the credential itself is never sent to a client");
-    }
-
-    [Fact]
     public async Task The_dashboard_offers_no_way_to_change_its_own_password()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -180,7 +127,7 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
             var mediaType = removed.Content.Headers.ContentType?.MediaType ?? string.Empty;
 
             removed.StatusCode.Should().Be(HttpStatusCode.NotFound, "because 'api/auth/change-password' is no longer an endpoint of this API");
-            mediaType.Should().Be("application/problem+json",
+            mediaType.Should().Be(ProblemMediaType,
                 "because a signed-in client asking for a route that is gone gets the same answer an anonymous one does");
 
             var body = await removed.Content.ReadAsStringAsync(cancellationToken);
@@ -205,11 +152,13 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
                 .Should().Be(0, $"'{label}' would edit a credential the deployment owns");
         }
 
-        // The card names the file and the restart instead of offering a field.
+        // The card names the file and the restart instead of offering a field, and names the command that
+        // makes a new credential - the one thing an operator who holds only this image can do next.
         var dialog = await page.OpenAuthenticationDialogAsync();
         (await dialog.InnerTextAsync())
-            .Should().Contain(CredentialPathInContainer, "because the card names the file the credential came from")
-            .And.Contain("Restart the container", "because changing the credential is a deployment action, not an in-dashboard one");
+            .Should().Contain(HashPathInContainer, "because the card names the file the credential came from")
+            .And.Contain("Restart the container", "because changing the credential is a deployment action, not an in-dashboard one")
+            .And.Contain("--hash-password", "because a new credential is made by the image, and the card is where that is said");
     }
 
     [Fact]
@@ -217,13 +166,19 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // Both files are read before anything is overwritten: the first is what the test puts back
+        // afterwards, the second is the credential it rotates to. A verifier for the rotated password is a
+        // fixture rather than a '--hash-password' run at this moment because the rotation is what is under
+        // test - a fresh hash would only add a second thing that could fail.
+        var currentHash = (await File.ReadAllTextAsync(CredentialFilePath, cancellationToken)).Trim();
+        var rotatedHash = (await File.ReadAllTextAsync(RotatedCredentialPath, cancellationToken)).Trim();
+
         try
         {
             using var handler = new SocketsHttpHandler();
             using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
             await SignInAsync(api, cancellationToken);
             var appsUrl = new Uri(environment.BaseUrl, "api/apps");
-            var loginUrl = new Uri(environment.BaseUrl, "api/auth/login");
 
             using var before = await api.GetAsync(appsUrl, cancellationToken);
             before.StatusCode.Should().Be(HttpStatusCode.OK, "because the session was issued for the current credential");
@@ -237,7 +192,7 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
             afterRestart.StatusCode.Should()
                 .Be(HttpStatusCode.OK, "because a session outlives a restart: its keys are persisted, not per-process");
 
-            WriteCredentialFile(RotatedPassword);
+            WriteCredentialHash(rotatedHash);
             await environment.RestartDashboardAsync(cancellationToken);
 
             // A second client proves the rotation itself first: if the file had not been picked up,
@@ -247,7 +202,7 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
             using var rotatedHandler = new SocketsHttpHandler();
             using var rotated = new HttpClient(rotatedHandler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
 
-            using var newPassword = await PostJsonAsync(rotated, loginUrl, new { password = RotatedPassword }, cancellationToken);
+            using var newPassword = await PostLoginAsync(rotated, RotatedPassword, cancellationToken);
             newPassword.StatusCode.Should().Be(HttpStatusCode.OK, "because the rotated file is the credential now");
 
             using var stale = await api.GetAsync(appsUrl, cancellationToken);
@@ -260,26 +215,34 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
             stale.Content.Headers.ContentType?.MediaType
                 .Should().Be(ProblemMediaType, "because a refused session is answered as a problem, not as a redirect to a document");
 
-            using var oldPassword = await PostJsonAsync(rotated, loginUrl, new { password = Password }, cancellationToken);
+            using var oldPassword = await PostLoginAsync(rotated, Password, cancellationToken);
             oldPassword.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "because the old password is no longer the credential");
         }
         finally
         {
-            WriteCredentialFile(Password);
+            WriteCredentialHash(currentHash);
             await environment.RestartDashboardAsync(CancellationToken.None);
         }
     }
 
-    /// <summary>How long one API call in this scenario may take.</summary>
-    static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>The scenario's credential file on the host (bind-mounted into the dashboard).</summary>
+    string CredentialFilePath => FixtureHashPath(environment.DashboardDirectory);
 
-    /// <summary>The media type the API's problem documents are served as.</summary>
-    const string ProblemMediaType = "application/problem+json";
+    /// <summary>The second verifier this scenario keeps, read by the rotation test and never mounted.</summary>
+    string RotatedCredentialPath => SecretPath(environment.DashboardDirectory, "dashboard-hash-rotated");
+
+    /// <summary>
+    /// Replaces the scenario's credential file. Truncating the existing file rather than
+    /// replacing it keeps the inode the dashboard's bind mount points at. The line ending is
+    /// written as LF rather than the host's: the file is a committed fixture, and a test run
+    /// on Windows should not leave it differing by a byte nobody chose.
+    /// </summary>
+    void WriteCredentialHash(string hash) => File.WriteAllText(CredentialFilePath, hash + "\n");
 
     /// <summary>Posts a JSON body with the session cookie kept; the sign-in body is a small JSON object.</summary>
     static async Task<HttpResponseMessage> PostJsonAsync(HttpClient client, Uri uri, object body, CancellationToken cancellationToken)
     {
-        using var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        using var content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");
         return await client.PostAsync(uri, content, cancellationToken);
     }
 
@@ -287,13 +250,9 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
     /// Signs the given client in with the scenario's password. A credential the tests cannot sign in
     /// with makes every later assertion meaningless, so this says so by name.
     /// </summary>
-    async Task SignInAsync(HttpClient client, CancellationToken cancellationToken)
+    static async Task SignInAsync(HttpClient client, CancellationToken cancellationToken)
     {
-        using var login = await PostJsonAsync(
-            client,
-            new Uri(environment.BaseUrl, "api/auth/login"),
-            new { password = Password },
-            cancellationToken);
+        using var login = await PostLoginAsync(client, Password, cancellationToken);
 
         if (!login.IsSuccessStatusCode)
             throw new InvalidOperationException($"Could not sign in with the scenario's password: {(int)login.StatusCode} {login.ReasonPhrase}.");
@@ -304,10 +263,4 @@ public sealed class PasswordFileScenarioTests(AuthPasswordFileEnvironment enviro
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         return document.RootElement.GetProperty("detail").GetString() ?? string.Empty;
     }
-
-    /// <summary>
-    /// Replaces the scenario's credential file. Truncating the existing file rather than
-    /// replacing it keeps the inode the dashboard's bind mount points at.
-    /// </summary>
-    static void WriteCredentialFile(string password) => File.WriteAllText(CredentialFilePath, password + Environment.NewLine);
 }

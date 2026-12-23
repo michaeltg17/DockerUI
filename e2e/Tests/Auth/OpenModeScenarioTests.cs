@@ -38,7 +38,6 @@ public sealed class OpenModeScenarioTests(BasicEnvironment environment, BrowserF
         document.RootElement.GetProperty("mode").GetString().Should().Be("open");
 
         // There is no credential, so there is nothing to describe and nothing to leak.
-        document.RootElement.GetProperty("source").ValueKind.Should().Be(JsonValueKind.Null);
         document.RootElement.GetProperty("credential").ValueKind.Should().Be(JsonValueKind.Null);
         body.Should().NotContain("appsettings", "because the status endpoint describes the mode, not the settings file");
     }

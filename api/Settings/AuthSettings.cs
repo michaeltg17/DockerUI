@@ -6,8 +6,8 @@ namespace Api.Settings
     /// The credential is input the deployment supplies through a read-mounted file, because the
     /// only settings file the dashboard has is git-tracked: an inline hash would be a permanent
     /// copy of the credential in git history, and the app must be able to run with a settings
-    /// file it never writes. The app never writes either of the two paths either; rotating the
-    /// credential means editing that file and restarting.
+    /// file it never writes. It never writes that path either; rotating the credential means
+    /// editing that file and restarting.
     /// </summary>
     internal sealed record AuthSettings
     {
@@ -28,18 +28,11 @@ namespace Api.Settings
         public AuthMode Mode { get; set; } = AuthMode.Password;
 
         /// <summary>
-        /// Path of a file holding the dashboard password (the form this lab already uses for every
-        /// other secret: a bind-mounted or compose-secret file, 0600, never in git). Read once at
-        /// boot, verified through a hash derived in memory, and never logged or returned anywhere.
-        /// Mutually exclusive with <see cref="PasswordHashFile"/>.
-        /// </summary>
-        public string? PasswordFile { get; set; }
-
-        /// <summary>
         /// Path of a file holding the password as a PHC string, e.g.
         /// '$argon2id$v=19$m=19456,t=2,p=1$&lt;saltB64&gt;$&lt;hashB64&gt;' (the form a gitops value or a
-        /// ConfigMap can carry without a secret store, since a verifier reveals nothing on its own).
-        /// Read once at boot. Mutually exclusive with <see cref="PasswordFile"/>.
+        /// ConfigMap can carry without a secret store, since a verifier reveals nothing on its own,
+        /// and the form the image's own <c>--hash-password</c> verb writes). Read once at boot,
+        /// verified as it stands, and never logged or returned anywhere.
         /// </summary>
         public string? PasswordHashFile { get; set; }
 

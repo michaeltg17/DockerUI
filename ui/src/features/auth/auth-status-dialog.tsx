@@ -42,13 +42,17 @@ export const AuthStatusDialog = ({ open, onClose }: AuthStatusDialogProps) => {
                 file.
               </li>
               <li>
-                Point <code className={codeClass}>PasswordFile</code> at a file
-                holding the password, or{' '}
-                <code className={codeClass}>PasswordHashFile</code> at a file
-                holding its hash.
+                Point <code className={codeClass}>PasswordHashFile</code> at a
+                file holding the hash of the password.
               </li>
               <li>Restart the container.</li>
             </ol>
+
+            <p>
+              That hash comes from the dashboard image itself: the{' '}
+              <code className={codeClass}>--hash-password</code> command prints
+              one for the password it reads on stdin.
+            </p>
           </>
         ) : (
           <>
@@ -59,19 +63,8 @@ export const AuthStatusDialog = ({ open, onClose }: AuthStatusDialogProps) => {
 
             <ul className="list-disc space-y-1 pl-5">
               <li>
-                {status.source === 'hashFile' ? (
-                  <>
-                    Sign-ins are checked against the hash in{' '}
-                    <code className={codeClass}>{status.credential?.path}</code>
-                    .
-                  </>
-                ) : (
-                  <>
-                    The password is read from{' '}
-                    <code className={codeClass}>{status.credential?.path}</code>
-                    .
-                  </>
-                )}
+                Sign-ins are checked against the hash in{' '}
+                <code className={codeClass}>{status.credential?.path}</code>.
               </li>
               {status.credential !== null && (
                 <li>
@@ -93,13 +86,11 @@ export const AuthStatusDialog = ({ open, onClose }: AuthStatusDialogProps) => {
               </li>
             </ol>
 
-            {status.source === 'hashFile' && (
-              <p>
-                A hash for a new password comes from the dashboard image itself:
-                the <code className={codeClass}>--hash-password</code> command
-                prints one for the password it reads on stdin.
-              </p>
-            )}
+            <p>
+              A hash for a new password comes from the dashboard image itself:
+              the <code className={codeClass}>--hash-password</code> command
+              prints one for the password it reads on stdin.
+            </p>
           </>
         )}
 

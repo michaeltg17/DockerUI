@@ -270,47 +270,38 @@ namespace Api.Settings
 
         /// <summary>
         /// The rules that decide whether the 'Auth' section is self-consistent: the mode is a setting
-        /// and never a consequence of a credential being present, and the two credential inputs are
-        /// mutually exclusive. Shared with <see cref="Api.Features.Auth.CredentialProvider"/>'s load
-        /// step so a boot failure and a validation failure say the same thing.
+        /// and never a consequence of a credential being present. Shared with
+        /// <see cref="Api.Features.Auth.CredentialProvider"/>'s load step so a boot failure and a
+        /// validation failure say the same thing.
         /// </summary>
         public static IEnumerable<string> ValidateAuth(AuthSettings auth)
         {
             ArgumentNullException.ThrowIfNull(auth);
 
-            var hasCredential = !string.IsNullOrWhiteSpace(auth.PasswordFile) ||
-                !string.IsNullOrWhiteSpace(auth.PasswordHashFile);
+            var hasCredential = !string.IsNullOrWhiteSpace(auth.PasswordHashFile);
 
             if (auth.Mode == AuthMode.Open && hasCredential)
             {
                 // Two knobs that disagree must not resolve silently: an 'Open' mode with a credential
                 // named next to it is almost certainly a half-finished edit.
                 yield return $"The '{AuthSetting(nameof(AuthSettings.Mode))}' setting is " +
-                    $"'{nameof(AuthMode.Open)}' but a credential is supplied" +
-                    (string.IsNullOrWhiteSpace(auth.PasswordFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.PasswordFile))}')") +
-                    (string.IsNullOrWhiteSpace(auth.PasswordHashFile) ? string.Empty : $" ('{AuthSetting(nameof(AuthSettings.PasswordHashFile))}')") +
-                    $". Set the mode to '{nameof(AuthMode.Password)}' or remove the credential.";
-            }
-
-            if (auth.Mode != AuthMode.Open &&
-                !string.IsNullOrWhiteSpace(auth.PasswordFile) &&
-                !string.IsNullOrWhiteSpace(auth.PasswordHashFile))
-            {
-                yield return $"The '{AuthSetting(nameof(AuthSettings.PasswordFile))}' and " +
-                    $"'{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' settings are mutually " +
-                    "exclusive: the first holds the password, the second its hash; supply one.";
+                    $"'{nameof(AuthMode.Open)}' but a credential is supplied " +
+                    $"('{AuthSetting(nameof(AuthSettings.PasswordHashFile))}'). " +
+                    $"Set the mode to '{nameof(AuthMode.Password)}' or remove the credential.";
             }
 
             if (auth.Mode == AuthMode.Password && !hasCredential)
             {
                 // The default is deliberately the closed one: a missing or half-written Auth section
-                // must not be an open door.
+                // must not be an open door. A section that still names the credential setting this
+                // build removed reaches this rule - the key is not read, so no credential was
+                // supplied - and the answer says what to write instead, because there is no
+                // migration and no back-compat layer to fall back to.
                 yield return $"The '{AuthSetting(nameof(AuthSettings.Mode))}' setting is " +
                     $"'{nameof(AuthMode.Password)}' (the default) but no credential is supplied: set " +
-                    $"'{AuthSetting(nameof(AuthSettings.PasswordFile))}' to a file holding the dashboard " +
-                    $"password, or '{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' to a file " +
-                    $"holding its Argon2id hash (generate one with '--hash-password'). To run without a password, set the " +
-                    $"mode to '{nameof(AuthMode.Open)}'.";
+                    $"'{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' to a file holding the " +
+                    "Argon2id hash of the dashboard password (generate one with '--hash-password'). " +
+                    $"To run without a password, set the mode to '{nameof(AuthMode.Open)}'.";
             }
         }
 

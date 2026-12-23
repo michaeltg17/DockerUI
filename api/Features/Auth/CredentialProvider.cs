@@ -4,27 +4,18 @@ using System.Text;
 
 namespace Api.Features.Auth
 {
-    /// <summary>Where the credential came from, as the status endpoint reports it.</summary>
-    internal enum CredentialSource
-    {
-        /// <summary>A file holding the dashboard password itself ('Auth:PasswordFile').</summary>
-        PasswordFile,
-
-        /// <summary>A file holding the password's Argon2id hash ('Auth:PasswordHashFile').</summary>
-        HashFile,
-    }
-
     /// <summary>
     /// The dashboard's credential: read once at boot from the file the deployment supplies, held in
     /// memory from then on, and never written, returned or logged. It is input, not state - the only
     /// settings file the dashboard has is git-tracked, so a credential that lived in it would be a
     /// permanent copy in git history (see the plan card this class belongs to).
     ///
-    /// Two input shapes, one verification path. A password file is hashed once per boot into an
-    /// in-memory verifier and every attempt is checked through that same verifier, so the per-attempt
-    /// memory-hard cost - the brake the login rate limiter relies on - is unchanged by the split.
-    /// A hash file is verified as it stands, which is what lets a ConfigMap or a gitops value carry
-    /// a verifier without the deployment holding the password itself.
+    /// The file holds a verifier, never a password, and it is verified exactly as written. That is
+    /// what lets a ConfigMap or a gitops value carry a credential without the deployment ever
+    /// holding the password, and it makes the per-attempt memory-hard cost - the brake the login
+    /// rate limiter relies on - whatever the file's own work factor says it is. A deployment that
+    /// holds the password in a secret store mints the verifier once with the image's own
+    /// <c>--hash-password</c> verb and keeps that: the hash becomes the credential.
     ///
     /// Changing the mode, the path or the file's contents takes a restart, and a restart is also what
     /// rotates the credential. <see cref="Fingerprint"/> changes with the file and every session
@@ -48,15 +39,12 @@ namespace Api.Features.Auth
         /// <summary>Whether the dashboard asks for a password at all.</summary>
         public AuthMode Mode { get; }
 
-        /// <summary>Which input supplied the credential, null in open mode.</summary>
-        public CredentialSource? Source { get; }
-
         /// <summary>The file the credential was read from, for the status endpoint - never its contents.</summary>
         public string? CredentialPath { get; }
 
         /// <summary>
-        /// The verifier attempts are checked against: the parsed hash file, or the verifier derived
-        /// in memory from the password file. Its parameters are what the status endpoint reports.
+        /// The verifier attempts are checked against: the parsed hash file. Its parameters are what
+        /// the status endpoint reports.
         /// </summary>
         public Argon2Hash? Verifier { get; }
 
@@ -74,10 +62,9 @@ namespace Api.Features.Auth
         /// </summary>
         readonly SemaphoreSlim verificationGate = new(1, 1);
 
-        CredentialProvider(AuthMode mode, CredentialSource? source, string? credentialPath, Argon2Hash? verifier, string? fingerprint)
+        CredentialProvider(AuthMode mode, string? credentialPath, Argon2Hash? verifier, string? fingerprint)
         {
             Mode = mode;
-            Source = source;
             CredentialPath = credentialPath;
             Verifier = verifier;
             Fingerprint = fingerprint;
@@ -110,7 +97,7 @@ namespace Api.Features.Auth
             if (auth.Mode == AuthMode.Open)
             {
                 LogAuthenticationOpen(logger);
-                return new CredentialProvider(AuthMode.Open, null, null, null, null);
+                return new CredentialProvider(AuthMode.Open, null, null, null);
             }
 
             var key = LoadFingerprintKey(Path.Combine(stateDirectory, FingerprintKeyFile), logger);
@@ -131,37 +118,19 @@ namespace Api.Features.Auth
 
                 return new CredentialProvider(
                     AuthMode.Password,
-                    CredentialSource.HashFile,
                     hashPath,
                     verifier,
                     FingerprintOf(key, contents));
             }
 
-            if (auth.PasswordFile is { Length: > 0 } passwordPath)
-            {
-                var contents = ReadCredentialFile(AuthSetting(nameof(AuthSettings.PasswordFile)), passwordPath);
-
-                // A verifier derived per boot and never written anywhere: it exists so a password file
-                // is checked through the same memory-hard path as a hash file, not stored as a hash.
-                var verifier = ParseOrThrow(PasswordHash.Create(contents), passwordPath);
-
-                var parameters = Describe(verifier);
-                LogAuthenticationFromPasswordFile(logger, passwordPath, parameters);
-
-                return new CredentialProvider(
-                    AuthMode.Password,
-                    CredentialSource.PasswordFile,
-                    passwordPath,
-                    verifier,
-                    FingerprintOf(key, contents));
-            }
-
             // Unreachable in practice: ValidateAuth above rejects a password mode with no credential.
-            // The compiler cannot see that, and a named failure beats a null dereference.
+            // The compiler cannot see that, and a named failure beats a null dereference. A settings
+            // file that still names the credential setting this build removed lands here too - it is
+            // not read, so no credential was supplied - and the message says what to write instead.
             throw new InvalidOperationException(
                 $"The '{AuthSetting(nameof(AuthSettings.Mode))}' is '{nameof(AuthMode.Password)}' but no credential is supplied: " +
-                $"set '{AuthSetting(nameof(AuthSettings.PasswordFile))}' to a file holding the dashboard password, or " +
-                $"set '{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' to a file holding its Argon2id hash.");
+                $"set '{AuthSetting(nameof(AuthSettings.PasswordHashFile))}' to a file holding the Argon2id hash of the " +
+                "dashboard password (the image writes one with '--hash-password').");
         }
 
         /// <summary>Whether the password matches the credential; false when there is none or it differs.</summary>
@@ -195,16 +164,16 @@ namespace Api.Features.Auth
         public void Dispose() => verificationGate.Dispose();
 
         /// <summary>
-        /// Names an auth setting the way the settings file nests it ('Auth:PasswordFile'), so a boot
-        /// failure and the validator's messages name the same key.
+        /// Names an auth setting the way the settings file nests it ('Auth:PasswordHashFile'), so a
+        /// boot failure and the validator's messages name the same key.
         /// </summary>
         static string AuthSetting(string setting) =>
             string.Join(':', nameof(DockerUISettings.Auth), setting);
 
         /// <summary>
         /// Reads a credential file: the bytes as UTF-8 with the byte-order mark and the trailing
-        /// newline that a text editor or 'echo' adds removed. A trailing newline is not part of the
-        /// password, otherwise the ordinary 'echo secret > file' would sign nobody in.
+        /// newline that a text editor or 'echo' adds removed. Neither is part of the credential, and
+        /// a verifier with a newline appended is one this build would refuse to read.
         /// </summary>
         static string ReadCredentialFile(string settingName, string path)
         {
@@ -279,11 +248,6 @@ namespace Api.Features.Auth
                     $"The session signing key '{path}' is {key.Length} bytes; it must be at least {MinimumFingerprintKeyBytes}.");
         }
 
-        static Argon2Hash ParseOrThrow(string phcString, string path) =>
-            PasswordHash.TryParse(phcString, out var verifier, out var reason)
-                ? verifier
-                : throw new InvalidOperationException($"The verifier derived for the credential file '{path}' is not usable: {reason}.");
-
         static string Describe(Argon2Hash verifier) =>
             $"{PasswordHash.Algorithm} m={verifier.MemorySizeKiB},t={verifier.Iterations},p={verifier.Parallelism}";
 
@@ -307,11 +271,6 @@ namespace Api.Features.Auth
             Level = LogLevel.Information,
             Message = "Authentication: a password is required, verified against the hash in '{Path}' ({Parameters}); changing it needs a restart.")]
         static partial void LogAuthenticationFromHashFile(ILogger logger, string path, string parameters);
-
-        [LoggerMessage(
-            Level = LogLevel.Information,
-            Message = "Authentication: a password is required, read from '{Path}' ({Parameters}); changing it needs a restart.")]
-        static partial void LogAuthenticationFromPasswordFile(ILogger logger, string path, string parameters);
 
         [LoggerMessage(
             Level = LogLevel.Information,

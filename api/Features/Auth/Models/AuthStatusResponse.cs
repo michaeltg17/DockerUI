@@ -5,13 +5,12 @@ namespace Api.Features.Auth.Models
     /// <summary>
     /// What the auth endpoints report about the dashboard's authentication: the mode and, for a
     /// signed-in caller, where the credential comes from and what verifying a password costs. Never
-    /// the credential itself - the password and its hash are input the deployment supplies, so the
-    /// most a client can be told is that they exist and how they are checked.
+    /// the credential itself - the hash is input the deployment supplies, so the most a client can
+    /// be told is that it exists and how a password is checked against it.
     /// </summary>
     /// <param name="Mode">Whether the dashboard asks for a password.</param>
-    /// <param name="Source">Which input supplied the credential; null in open mode.</param>
     /// <param name="Credential">The credential's non-secret description; null in open mode.</param>
-    internal sealed record AuthStatusResponse(AuthMode Mode, CredentialSource? Source, AuthCredentialInfo? Credential)
+    internal sealed record AuthStatusResponse(AuthMode Mode, AuthCredentialInfo? Credential)
     {
         /// <summary>Describes the loaded credential. A caller that is not signed in is not shown the path.</summary>
         public static AuthStatusResponse From(CredentialProvider credentials, bool showCredential = false)
@@ -19,7 +18,7 @@ namespace Api.Features.Auth.Models
             ArgumentNullException.ThrowIfNull(credentials);
 
             if (credentials.Verifier is not { } verifier)
-                return new AuthStatusResponse(credentials.Mode, null, null);
+                return new AuthStatusResponse(credentials.Mode, null);
 
             var credential = showCredential
                 ? new AuthCredentialInfo(
@@ -30,7 +29,7 @@ namespace Api.Features.Auth.Models
                     verifier.Parallelism)
                 : null;
 
-            return new AuthStatusResponse(credentials.Mode, credentials.Source, credential);
+            return new AuthStatusResponse(credentials.Mode, credential);
         }
     }
 

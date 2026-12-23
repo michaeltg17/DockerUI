@@ -18,10 +18,18 @@ namespace E2E.Tests.Auth;
 /// dashboard in this scenario verifies against. A hash the app accepts and a hash the CLI prints have
 /// to be the same bytes, and on a Windows host that command is the only way to make one.
 /// </para>
+/// <para>
+/// This is the only dashboard in the suite with a credential this build can start, so it is also where
+/// the signed-in contract is asserted - the surface that answers 401 before anyone signs in, the login
+/// page, what the status endpoint reveals, the absence of a change-password verb, and what a rotated
+/// credential does to the sessions an old one created. Those are in <c>HashFileScenarioTests.SignIn.cs</c>,
+/// the other half of this partial class: one scenario, one compose cycle, and no suggestion that hashing
+/// rather than verifying is what makes a session work.
+/// </para>
 /// </summary>
 [Trait("Scenario", "auth-hash-file")]
 [Collection(nameof(E2eCollectionFixture))]
-public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment environment) : IClassFixture<AuthHashFileEnvironment>
+public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment environment, BrowserFixture browser) : IClassFixture<AuthHashFileEnvironment>
 {
     /// <summary>The password the scenario's checked-in verifier was made for.</summary>
     const string Password = "hunter2";
@@ -41,6 +49,9 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
     /// <summary>How long one API call in this scenario may take.</summary>
     static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>The media type the API's problem documents are served as.</summary>
+    const string ProblemMediaType = "application/problem+json";
+
     [Fact]
     public async Task A_deployment_that_holds_only_a_hash_still_signs_the_right_password_in()
     {
@@ -55,13 +66,7 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
             refused.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "because the verifier does not match that password");
 
         using (var login = await PostLoginAsync(api, Password, cancellationToken))
-        {
             login.StatusCode.Should().Be(HttpStatusCode.OK, "because the password hashes to the verifier the file holds");
-
-            using var status = JsonDocument.Parse(await login.Content.ReadAsStringAsync(cancellationToken));
-            status.RootElement.GetProperty("source").GetString()
-                .Should().Be("hashFile", "because the credential is the hash, not a password read from a file");
-        }
 
         using var apps = await api.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
         apps.StatusCode.Should().Be(HttpStatusCode.OK, "because the session the accepted password issued is valid");
@@ -83,10 +88,13 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
 
         using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("mode").GetString().Should().Be("password", "because a credential was supplied");
+
         var credential = document.RootElement.GetProperty("credential");
         credential.GetProperty("path").GetString().Should().Be(HashPathInContainer, "because naming the file is how an operator checks a gitops credential");
         credential.GetProperty("algorithm").GetString().Should().Be("argon2id");
         credential.GetProperty("memorySizeKiB").GetInt32().Should().Be(65_536, "because a hash file reports the work factor it was written with, not this build's default");
+        credential.GetProperty("parallelism").GetInt32().Should().Be(1, "because the file's own parameters are what a sign-in is priced with");
 
         body.Should().NotContain(HashDigestInFixture, "because the verifier is a credential: naming the file is enough, echoing its contents is not")
             .And.NotContain(Password, "because this deployment never held the password to begin with");
@@ -101,8 +109,11 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
 
     const string VerifyVerb = "--verify-password";
 
+    /// <summary>A file this scenario keeps under its <c>secrets/</c> directory.</summary>
+    static string SecretPath(string scenarioDirectory, string name) => Path.Combine(scenarioDirectory, "secrets", name);
+
     /// <summary>Where the scenario's credential file lives on the host, as the compose file mounts it.</summary>
-    static string FixtureHashPath(string scenarioDirectory) => Path.Combine(scenarioDirectory, "secrets", "dashboard-hash");
+    static string FixtureHashPath(string scenarioDirectory) => SecretPath(scenarioDirectory, "dashboard-hash");
 
     /// <summary>
     /// Runs one of the image's password verbs the way a deployment runs it: <c>compose run</c> makes a

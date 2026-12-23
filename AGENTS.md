@@ -229,7 +229,11 @@ through its socket.
   so a card key can never be a JSON property name; `SettingsStore` and `AppStateStore`
   share that traversal (`CardEntries`).
   The dashboard's **credential** is the third home: a read-only file the *deployment*
-  supplies (`Auth:PasswordFile`) and that the app **never writes**.
+  supplies (`Auth:PasswordHashFile`) and that the app **never writes**. One shape,
+  one setting: the file holds an Argon2id verifier, never a password, and the image's own
+  `--hash-password` verb is how a deployment makes one. That trade belongs on the record: a
+  deployment whose secret store holds a password used to mount it and name the path, and now it
+  stores the hash instead, so the password stops being what it keeps (#303).
   There is deliberately no in-app change-password flow: writing the credential means taking
   responsibility for the secret store, which is the deployment's (Keepass, a secrets engine,
   a swarm secret), not this app's. Nothing may hold the credential itself — the settings
@@ -243,6 +247,11 @@ through its socket.
   build simply stopped reading: there is no migration and no back-compat layer, so an old key is
   inert. A rule that rejected one would be a rule about a file nobody wrote. The scenarios named
   `legacy-card-names` and `broken-card-settings` are where the refusals that *do* exist stay honest.
+  The credential setting a dashboard used to have (`Auth:PasswordFile`) is the case where inertness
+  and a refusal meet: the key is not read, so the file has no credential, and the boot refuses it as
+  *password mode with no credential* — naming `Auth:PasswordHashFile` as the thing to write. That is
+  the whole of the migration #303 chose not to write, and `auth-without-credential` is where that
+  message stays true.
 - Hash format is split the same way: `PhcString` knows only the PHC grammar (and its base64
   padding convention), `PasswordHash` owns the policy — argon2id, the accepted parameter
   floor, the legacy `PBKDF2-SHA256` format. A future algorithm change edits `PasswordHash`
@@ -298,7 +307,7 @@ dotnet build e2e/DockerUIE2E.slnx
 dotnet e2e/bin/Debug/net11.0/E2E.dll
 # Builds the DockerUI image once, then brings up the basic/settings/error/
 # lan/readonly-settings/kubernetes scenarios, the auth scenarios
-# (auth-password-file/-hash-file/-open-with-credential/-without-credential/-weak-hash/-rate-limited),
+# (auth-hash-file/-open-with-credential/-without-credential/-weak-hash/-rate-limited),
 # the settings-file-refusal scenarios (legacy-card-names, broken-card-settings) and
 # the state-directory scenarios (state-path, state-path-unwritable,
 # state-path-conflict), ports 5010-5027, and tears them all down afterwards (the

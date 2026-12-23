@@ -11,6 +11,10 @@ services:
       # A verifier, not a password: the file carries a PHC string, so a deployment that
       # cannot keep a secret (a ConfigMap, a gitops value) still supplies its own credential.
       - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
+      # 'secrets/dashboard-hash-rotated' is the second verifier the rotation test copies over
+      # this one. It is not mounted: what is under test is changing the credential the
+      # dashboard reads, not adding a second file. Both were written by the image's own
+      # '--hash-password' verb, which is how a deployment makes one.
       - ./coverage:/app/coverage
     environment:
       COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"

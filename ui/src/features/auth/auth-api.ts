@@ -3,9 +3,6 @@ import { http } from '@/lib/api-client';
 /** How the dashboard authenticates: a password is required, or it is open. */
 export type AuthMode = 'password' | 'open';
 
-/** Which file supplied the credential. Never the credential itself. */
-export type CredentialSource = 'passwordFile' | 'hashFile';
-
 /**
  * What the dashboard will say about its own credential: the file it was read
  * from and the work factor a sign-in is checked with. Enough to confirm a
@@ -20,12 +17,11 @@ export type AuthCredential = {
 };
 
 /**
- * The auth endpoints' answer: the mode, and in password mode which input the
- * credential came from.
+ * The auth endpoints' answer: the mode, and in password mode the file the
+ * credential was read from.
  */
 export type AuthStatus = {
   mode: AuthMode;
-  source: CredentialSource | null;
   credential: AuthCredential | null;
 };
 

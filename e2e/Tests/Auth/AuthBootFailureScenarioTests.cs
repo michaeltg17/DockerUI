@@ -32,7 +32,7 @@ public sealed class AuthBootFailureScenarioTests(
 
         logs.Should().Contain("The 'Auth:Mode' setting is 'Open' but a credential is supplied",
                 "because a half-finished edit must not resolve into an open dashboard")
-            .And.Contain("'Auth:PasswordFile'", "because the message names the setting to remove")
+            .And.Contain("'Auth:PasswordHashFile'", "because the message names the setting to remove")
             .And.Contain("Set the mode to 'Password' or remove the credential", "because the message says how to fix it");
     }
 
@@ -47,10 +47,10 @@ public sealed class AuthBootFailureScenarioTests(
 
         logs.Should().Contain("but no credential is supplied",
                 "because a missing or half-written Auth section is not an open door")
-            .And.Contain("'Auth:PasswordFile'", "because the message names the setting to set")
-            .And.Contain("'Auth:PasswordHashFile'", "because a deployment that can only carry an inert verifier is " +
-                "told about that form too - and because a settings file that still names a key this build stopped " +
-                "reading is refused by a message that says what to write instead")
+            .And.Contain("'Auth:PasswordHashFile'", "because a message that names one setting cannot be ambiguous " +
+                "about what to write - and because a settings file left with the credential setting this build " +
+                "stopped reading reaches this same refusal: the old key is not read, and the message says what to " +
+                "write instead rather than pretending it still means something")
             .And.Contain("--hash-password", "because the message names the verb that produces the hash it asks for");
     }
 

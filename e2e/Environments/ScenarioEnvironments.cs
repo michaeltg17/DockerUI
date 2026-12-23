@@ -88,15 +88,7 @@ public sealed class KubernetesEnvironment : ScenarioEnvironment
     }
 }
 
-/// <summary>The <see cref="ScenarioEnvironment"/> for the password-file scenario (a credential the deployment supplies).</summary>
-public sealed class AuthPasswordFileEnvironment : ScenarioEnvironment
-{
-    public AuthPasswordFileEnvironment() : base(Scenarios.AuthPasswordFile)
-    {
-    }
-}
-
-/// <summary>The <see cref="ScenarioEnvironment"/> for the hash-file scenario (a verifier instead of a password).</summary>
+/// <summary>The <see cref="ScenarioEnvironment"/> for the hash-file scenario (the only credential this build reads).</summary>
 public sealed class AuthHashFileEnvironment : ScenarioEnvironment
 {
     public AuthHashFileEnvironment() : base(Scenarios.AuthHashFile)

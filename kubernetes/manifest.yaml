@@ -83,6 +83,9 @@ spec:
         # The state volume is mounted over the directory the image created and chowned, so the
         # volume itself has to be given to the container's user (uid 1000 = dockerui) — an
         # otherwise root-owned mount is what the boot error about the state directory means.
+        # fsGroup is the line that does it, and it is not applied to every volume type: hostPath
+        # and local are the documented exceptions, so checking this on a cluster whose storage
+        # class provisions those (kind's local-path helper does) proves nothing about a real PVC.
         fsGroup: 1000
       containers:
         - name: docker-ui
@@ -117,7 +120,14 @@ spec:
               port: http
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false # the dashboard persists settings to /app
+            # The one file that decides this is the settings file: the dashboard rewrites it in place,
+            # so with a read-only root the pod needs /app/appsettings.json on a writable volume — a
+            # ConfigMap mount is read-only and the boot refuses it by name ("The settings file
+            # '/app/appsettings.json' is not writable", exit 139) rather than losing the save later.
+            # Nothing else needs preparing for a read-only root: the session key ring lives inside the
+            # state volume below and is never staged through the system temporary directory, so this
+            # needs no emptyDir at /tmp.
+            readOnlyRootFilesystem: false # the settings file at /app has to stay writable
           volumeMounts:
             - name: state
               mountPath: /var/lib/dockerui

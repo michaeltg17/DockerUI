@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Playwright;
 using Microsoft.Playwright;
 using System.Net;
@@ -71,6 +72,14 @@ public sealed partial class HashFileScenarioTests
         await page.WaitForLoginPageAsync();
         await page.SubmitLoginAsync(Password);
         await page.WaitForSignedInAsync();
+
+        // The wait above only says the form is gone. What a person's next click needs is the session that
+        // form created, so the claim here is the browser's own next request: same-origin, carrying the cookie
+        // the login set, answered as the dashboard rather than with the 401 the form replaced.
+        var ownRequest = await page.Page.EvaluateAsync<int>(
+            "([route]) => fetch(route, { credentials: 'same-origin' }).then((response) => response.status)",
+            ScenarioApiClient.SettingsRoute);
+        ownRequest.Should().Be(200, "because the page a person lands on holds the session that made it");
     }
 
     [Fact]

@@ -488,6 +488,11 @@ namespace Api.Features.Apps
             var port = preferred != 0 ? preferred : publishedPorts.Min();
             var host = baseUrl?.Host ?? "localhost";
 
+            // The scheme follows the port the container published, because that is what answers on it: only
+            // 443 and 8443 are called tls here, and that is a convention, not a fact about the workload. A
+            // published 80 or a high port has no certificate anything verifies, and a guessed https would make
+            // the card's url a page that does not open.
+#pragma warning disable S5332 // The scheme is derived from the published port that answers, not from a default: an unencrypted link is what a published 80 or a high port is.
             return port switch
             {
                 80 => new Uri($"http://{host}"),
@@ -495,6 +500,7 @@ namespace Api.Features.Apps
                 8443 => new Uri($"https://{host}:8443"),
                 _ => new Uri($"http://{host}:{port}"),
             };
+#pragma warning restore S5332
         }
 
         /// <summary>

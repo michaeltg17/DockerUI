@@ -982,7 +982,14 @@ namespace Api.Features.Apps.Runtime
             if (nodePorts.Count > 0)
             {
                 var host = baseUrl?.Host ?? "localhost";
+                // A NodePort is a plain port on the node: nothing in a Service spec says what protocol the
+                // workload behind it speaks, and a Service with no TLS in its `appProtocol` or its ingress
+                // serves what the container serves. https would be a guess, and a wrong guess makes the card's
+                // url a page that does not open, so the plain url is the default and the card's own url
+                // setting is where a person who knows better replaces it.
+#pragma warning disable S5332 // The scheme is what an unencrypted NodePort is; an https workload is pinned by its operator, not guessed from its port.
                 return new Uri($"http://{host}:{nodePorts.Min()}");
+#pragma warning restore S5332
             }
 
             var ingress = services

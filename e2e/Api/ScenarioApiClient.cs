@@ -103,8 +103,14 @@ sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
 
     // ---------------------------------------------------------------- the dashboard's own settings
 
+    /// <summary>
+    /// The settings route, spelled once. A page test that needs the same-origin url a browser would use
+    /// takes it from here rather than writing the route a second time.
+    /// </summary>
+    public const string SettingsRoute = "api/settings";
+
     public async Task<JsonElement> GetSettingsAsync(CancellationToken cancellationToken)
-        => await GetJsonAsync("api/settings", cancellationToken).ConfigureAwait(false);
+        => await GetJsonAsync(SettingsRoute, cancellationToken).ConfigureAwait(false);
 
     /// <summary>The icon catalog the card dialogs offer from.</summary>
     public Task<JsonElement> GetIconsAsync(CancellationToken cancellationToken)

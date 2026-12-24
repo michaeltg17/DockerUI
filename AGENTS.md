@@ -64,6 +64,14 @@ through its socket.
   `localhost` excepted) and normalizes before sending — it is for the client that has no dialog. One
   difference is a setting, not a validation: a blank url on the card-settings verb is the operator
   clearing the override, the third case of the merge patch, so it is never refused.
+- **A scheme that comes from a port number is a decision, not an oversight.** The three places that build a
+  card's url from what the runtime publishes (`AppCatalog.ResolveUrl`, `KubernetesAppRuntime.ResolveKubeUrl`,
+  `LanScanner.BuildUrl`) use plain http for every port that is not 443/8443, because that is what answers
+  there: nothing in a published port, a NodePort or a scanned endpoint says the workload behind it speaks TLS,
+  and a guessed https makes the card's url a page that does not open — a worse answer than the plain one that
+  does. Each carries a documented `S5332` suppression for exactly that reason, so the finding stays closed
+  rather than suppressed by habit, and an operator who knows better pins an https url in the card's own
+  settings, which is what the override above is for.
 - **The API describes itself, and that description is part of the boundary.** `Setup/OpenApiConfigurator`
   turns the mapped endpoints into `GET /api/openapi.json`; it is generated from the routes, so it cannot name
   one this build does not have, and it is served under `EndpointsMapper.BasePathPrefix`, which is what puts it
@@ -618,6 +626,12 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    UI can produce (an empty list, a name that is only spaces, a body that is not JSON). The auth and
    health endpoints are the client's known gap: they need a cookie container, which is a decision about the
    auth scenarios, not a route to paste in.
+ - E2E: a Playwright wait is not an assertion, and Sonar's `S2699` ("add at least one assertion to this test
+   case") says so. Answer that rule by asserting the claim the waits only imply, never by restating a wait as
+   a `Should()`: what a poll observed *while* it waited — `WaitForConfiguredSubnetAsync` returns the values it
+   saw, which is how a settings file this build cannot read is shown never to have been answered rather than
+   merely to have recovered — or the status the page's own next same-origin request gets over the session a
+   login form just created (`ScenarioApiClient.SettingsRoute` spells that route once, for both callers).
  - E2E kubernetes scenario: the fixture creates a kind cluster
    (`e2e/Environments/KubernetesCluster.cs`, cluster `dockerui-e2e-k8s`) before
    the dashboard boots, applies `e2e/scenarios/kubernetes/workloads.yaml`

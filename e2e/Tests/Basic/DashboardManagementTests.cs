@@ -161,7 +161,14 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
             // failed reload above has certainly been attempted before the retry is written.
             await Task.Delay(TimeSpan.FromSeconds(12), cancellationToken);
 
-            await WaitForConfiguredSubnetAsync(FirstSubnet, "A failed reload did not leave the last good settings in place", cancellationToken);
+            var answered = await WaitForConfiguredSubnetAsync(
+                FirstSubnet, "A failed reload did not leave the last good settings in place", cancellationToken);
+
+            // The wait above only says the good value came back. This is the other half of what a failed
+            // reload must do: the half-written document is never answered, not even for one poll cycle, so a
+            // person editing settings by hand cannot be shown a settings state that was never in any file.
+            answered.Should().OnlyContain(value => value == FirstSubnet,
+                "because a file this build cannot read is not a settings change: the monitor keeps the last good settings rather than answering a fragment");
 
             await WriteWithSubnetAsync(RetrySubnet);
             await WaitForConfiguredSubnetAsync(RetrySubnet, "The settings written after the truncated file were never applied", cancellationToken);
@@ -236,18 +243,21 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     }
 
     /// <summary>
-    /// Waits for the settings api to report <paramref name="subnet"/>: a settings-file edit
-    /// only takes effect once the app-state monitor reloads it, one poll cycle later.
+    /// Waits for the settings api to report <paramref name="subnet"/> and returns every value it saw while
+    /// waiting: a settings-file edit only takes effect once the app-state monitor reloads it, one poll cycle
+    /// later, and what was answered in between is part of what a reload must get right.
     /// </summary>
-    async Task WaitForConfiguredSubnetAsync(string? subnet, string waitedFor, CancellationToken cancellationToken)
+    async Task<IReadOnlyList<string?>> WaitForConfiguredSubnetAsync(string? subnet, string waitedFor, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
+        var observed = new List<string?>();
 
         while (true)
         {
             var current = await GetConfiguredSubnetAsync(cancellationToken);
+            observed.Add(current);
             if (string.Equals(current, subnet, StringComparison.Ordinal))
-                return;
+                return observed;
 
             if (DateTime.UtcNow >= deadline)
                 throw new TimeoutException($"{waitedFor}; the subnet is still '{current ?? "none"}'.");

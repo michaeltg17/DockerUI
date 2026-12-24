@@ -187,8 +187,11 @@ through its socket.
   state file under `LanCards`, one record per endpoint keyed `Lan:<host>:<port>` (its url, its
   page title, its favicon). `AppService.BuildShortcutApps` merges both into the grid: a
   discovered card's name comes from its own endpoint (`AppKey.DefaultNameOf`) and its display
-  name prefers the observed title. Nothing a scan saw may go into the settings file, and no
-  discovered service becomes a shortcut. Every choice about a card - hidden, name, icon, url,
+  name prefers the observed title - but only a title that names the service: `LanEnricher` takes
+  nothing from a page whose words are the status it answered with, a web server's own default page,
+  or the address itself, because for such an endpoint the address is not a last resort but the
+  better name. Nothing a scan saw may go into the settings file, and no discovered service becomes
+  a shortcut. Every choice about a card - hidden, name, icon, url,
   place in the order - is the same `DockerUI:Apps[key]` + `DockerUI:Order` setting whether the
   card came from a container, a shortcut or a scan (`AppService.TryResolveCardAsync`,
   `SettingsStore.SaveAppHidden`).

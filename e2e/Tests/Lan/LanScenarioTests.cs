@@ -74,6 +74,12 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
 
     const string BadCharsetTitle = "E2E Sloppy Charset";
 
+    /// <summary>
+    /// A service whose page offers nothing but a status, a web server's default-page text and its own address:
+    /// three strings, none of which names the service, so its card can only be named by that address.
+    /// </summary>
+    const string PlaceholderIp = "10.140.0.9";
+
     const string MultiIp = "10.140.0.10";
 
     const int MultiPort = 8090;
@@ -502,6 +508,45 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
     }
 
     [Fact]
+    public async Task A_page_that_names_itself_only_by_status_and_address_names_no_card_at_all()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        // This page's only words are a status ('404 Not Found'), a web server's own default page
+        // ('Welcome to nginx!') and an og:site_name that repeats the address. Taken as a name, each of
+        // them says less than the address the card is keyed by, so the scan takes none of them: the row
+        // carries no page name, and the card it becomes is named by that address - the last resort, and
+        // the only one that is always true.
+        var scan = await ScanToEndAsync(Subnet, WebPort, WebPort);
+
+        Rows(scan).Single(row => row.GetProperty("key").GetString() == $"Lan:{PlaceholderIp}:{WebPort}")
+            .GetProperty("title").ValueKind.Should().Be(JsonValueKind.Null,
+                "because a page that speaks only its status, its server and its address has named nothing");
+
+        // The other pages on this same scan do name themselves, and the rule must not touch them: a
+        // heading and a meta title are names, which is the difference this fixture draws.
+        Rows(scan).Single(row => row.GetProperty("key").GetString() == $"Lan:{TitlelessIp}:{WebPort}")
+            .GetProperty("title").GetString().Should().Be(TitlelessTitle,
+                "because a real name on a page is still taken; only a server's own words are not");
+
+        await WriteRowsAsync(UncoveredKeys(scan), hidden: false);
+        var card = await WaitForCardAsync($"Lan:{PlaceholderIp}:{WebPort}");
+
+        card.GetProperty("name").GetString().Should().Be(PlaceholderIp,
+            "because a service on the scheme's own port is named by the bare address");
+        card.GetProperty("displayName").GetString().Should().Be(PlaceholderIp,
+            "because nothing on that page says more than the address does");
+
+        using var state = JsonDocument.Parse(await ReadAppStateAsync());
+        FindMember(state.RootElement, "LanCards", $"Lan:{PlaceholderIp}:{WebPort}")
+            .TryGetProperty("Title", out _).Should().BeFalse(
+                "because the scan read that page and found no name in it, and a record keeps only what it found");
+    }
+
+    [Fact]
     public async Task A_scan_adds_a_card_for_every_service_on_one_host()
     {
         await using var context = await browser.NewContextAsync(environment);
@@ -597,7 +642,11 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.WaitForScanToFinishAsync();
 
         await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.LanScanStatus.GetByText("6 endpoints in the list").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        // Seven rows: every demo in the /28 that answers HTTP on port 80 - the plain one, the one a
+        // shortcut already opens, the titleless and meta ones, the bad-charset one, the multi-port one and
+        // the placeholder whose page names itself by a status. No other address in the subnet answers there:
+        // lan-dedup is on 8090, lan-unlisted on 3000, lan-raw speaks no HTTP on 445.
+        await apps.LanScanStatus.GetByText("7 endpoints in the list").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // The endpoints a card already opens are in a section of their own, closed until opened, and they
         // are not choices: selecting one would add a second card for an address the dashboard opens.

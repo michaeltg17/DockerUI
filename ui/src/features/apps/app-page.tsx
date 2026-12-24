@@ -48,24 +48,11 @@ export const AppsPage = () => {
   );
 
   return (
-    // The shell is exactly viewport-height: the header stays pinned and the
-    // apps panel below it scrolls, so the page itself never gets a scrollbar.
+    // The shell is exactly viewport-height: the apps panel scrolls and the header stays pinned at the
+    // top of that scroll, so the page itself never gets a scrollbar. The bar is inside the panel it
+    // sits over rather than beside it, so a row of cards travels *behind* it instead of being cut off
+    // at its edge.
     <div className="flex h-screen flex-col bg-background">
-      <header className="border-b border-border bg-header text-header-foreground">
-        <div className="mx-auto grid max-w-7xl grid-cols-[1fr_auto_1fr] items-center gap-3 px-6 py-4">
-          <div aria-hidden="true" />
-          <SearchBar
-            variant="header"
-            value={query}
-            onChange={setQuery}
-            label="Search apps"
-            placeholder="Search apps…"
-            className="w-56 sm:w-64"
-          />
-          <div aria-hidden="true" />
-        </div>
-      </header>
-
       <LogsDialog
         open={logsOpen}
         title="Docker UI logs"
@@ -95,9 +82,12 @@ export const AppsPage = () => {
       />
 
       <DashboardMenu
-        // The whole area below the header (cards, gaps, and empty space)
-        // is the dashboard menu's trigger zone. min-h-0 lets it shrink to the
-        // remaining viewport height so the panel inside can scroll on its own.
+        // The cards, the gaps between them and the empty space are what answer a right-click with
+        // the dashboard menu. The bar at the top of this area is its own surface and stops that
+        // event (below), so what a person opens the menu on is the area under the bar - exactly the
+        // surface that was left when the bar stood outside this scroll container.
+        // min-h-0 lets it shrink to the remaining viewport height so the panel inside can scroll
+        // on its own.
         className="min-h-0 flex-1"
         onAddShortcut={() => setShortcutOpen(true)}
         onOpenLanScanner={() => setLanScanOpen(true)}
@@ -112,14 +102,47 @@ export const AppsPage = () => {
           // margin, which browsers leave out of a scroll container's overflow:
           // the scrollbar appears only when a row of apps doesn't fully fit,
           // not when the padding below the last row would.
-          className={cn(
-            'h-full overflow-y-auto',
-            // The content fades in once the apps finish loading, so the page
-            // settles gently instead of popping in.
-            !isBooting && 'animate-fade-in',
-          )}
+          //
+          // The bar pinned at its top is inside this scroll container, so anything the browser
+          // scrolls into view - keyboard focus, in-page find, scrollIntoView - is asked to stop
+          // below that bar rather than under it. This is the one place that length is stated, and it
+          // is the first step above the bar's own height (py-4 around a 36px field): a taller bar
+          // means a taller padding here, or a card lands behind the bar.
+          className="h-full scroll-pt-20 overflow-y-auto"
         >
-          <div className="mx-auto mb-8 max-w-7xl px-6 pt-8">
+          <header
+            // Pinned at the top of the panel it belongs to, and see-through: what a person has
+            // scrolled past stays visible under the bar instead of ending at a hard edge. The theme's
+            // own header color at 85% over a 4px backdrop blur is what keeps the field readable on
+            // top of it - a fully clear bar would put text under text.
+            // A right-click on the bar stays the browser's (copy and paste in the field): the
+            // dashboard menu answers only for the area under the bar.
+            onContextMenu={(event) => event.stopPropagation()}
+            className="sticky top-0 z-10 border-b border-border bg-header/85 text-header-foreground backdrop-blur-sm"
+          >
+            <div className="mx-auto grid max-w-7xl grid-cols-[1fr_auto_1fr] items-center gap-3 px-6 py-4">
+              <div aria-hidden="true" />
+              <SearchBar
+                variant="header"
+                value={query}
+                onChange={setQuery}
+                label="Search apps"
+                placeholder="Search apps…"
+                className="w-56 sm:w-64"
+              />
+              <div aria-hidden="true" />
+            </div>
+          </header>
+
+          <div
+            className={cn(
+              'mx-auto mb-8 max-w-7xl px-6 pt-8',
+              // The content fades in once the apps finish loading, so the page settles gently instead
+              // of popping in. The bar above it is not part of that: it is there from the first
+              // paint, whatever the session check and the app list answer.
+              !isBooting && 'animate-fade-in',
+            )}
+          >
             {isBooting ? (
               <div className="flex justify-center py-24">
                 <Spinner size="xl" />

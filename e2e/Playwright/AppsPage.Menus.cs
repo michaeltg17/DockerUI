@@ -27,15 +27,19 @@ public sealed partial class AppsPage
     }
 
     /// <summary>
-    /// Right-clicks an empty spot in the page's main area (its top padding, never a card) and
-    /// returns the dashboard-wide context menu.
+    /// Right-clicks an empty spot in the page's main area (its padding, never a card) and returns the
+    /// dashboard-wide context menu. The spot is below the pinned top bar: the bar is inside that area
+    /// and answers a right-click for itself (#285), so the point a person means for the dashboard is
+    /// the panel under it.
     /// </summary>
     public async Task<ILocator> OpenDashboardMenuAsync()
     {
         var box = await Main.BoundingBoxAsync()
             ?? throw new InvalidOperationException("The dashboard's main area has no bounding box.");
+        var bar = await Header.BoundingBoxAsync()
+            ?? throw new InvalidOperationException("The dashboard's top bar has no bounding box.");
 
-        await Page.Mouse.ClickAsync(box.X + 8, box.Y + 8, new MouseClickOptions { Button = MouseButton.Right });
+        await Page.Mouse.ClickAsync(box.X + 8, bar.Y + bar.Height + 8, new MouseClickOptions { Button = MouseButton.Right });
         return DashboardMenu;
     }
 

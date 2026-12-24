@@ -96,6 +96,17 @@ through its socket.
   component tree, so a dialog opened from a card would otherwise answer a right-click that
   belongs to the page behind it; `AppMenu.handleContextMenu` returns when the event's target
   is outside `currentTarget`, which leaves the browser's own menu to that surface.
+- TypeScript: the top bar is **inside the panel it stays at the top of**. `app-page.tsx` puts
+  `<header>` first in the scroll container it pins (`sticky top-0`, the theme's header colour at
+  85%, `backdrop-blur-sm`), so a row of cards travels *behind* the bar instead of ending at its
+  edge (#285) — a clipped row reads as a broken layout, and a bar outside the scroller can never
+  blur what passes under it because it never passes under anything. Two things follow from that
+  nesting and are each stated once: `scroll-pt-20` on the panel is what makes the browser's own
+  scroll (a tabbed-to card, in-page find) stop below the bar rather than behind it, and the bar
+  answers a `contextmenu` over itself (`stopPropagation`) because the dashboard menu's trigger zone
+  is the area below it, as it was while the bar stood outside the scroller. That nesting is also why
+  `AppsPage.OpenDashboardMenuAsync` right-clicks below the bar's box rather than at the area's
+  top-left corner, and why a test that wants the panel's own space measures `AppsPage.Header` first.
 - TypeScript: a logs search is a view over a read, never a query parameter:
   `ui/src/features/apps/log-lines.ts` filters the text `GET /apps/logs` already
   returned (the term never leaves the browser, so typing costs nothing and the read

@@ -157,6 +157,52 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .BeLessThanOrEqualTo(0, "because every row fits at this height, so the bottom margin alone must not raise a scrollbar");
     }
 
+    /// <summary>
+    /// The bar is a sticky overlay inside the panel it sits over, so a card travels *behind* it and the
+    /// browser's own scroll (keyboard focus, in-page find) has to stop below it. Before this, the bar
+    /// stood outside the scroll container and a card simply ended at its edge - which is the report: a
+    /// row of cards looked cut off rather than passed under.
+    /// </summary>
+    [Fact]
+    public async Task A_card_scrolled_to_the_top_stops_below_the_bar_rather_than_behind_it()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var page = await context.NewPageAsync();
+
+        // Wide enough for several columns, short enough that the last row starts below the fold.
+        const int windowHeight = 320;
+        await page.SetViewportSizeAsync(1400, windowHeight);
+        var apps = new AppsPage(page);
+        await apps.LoadAsync(environment.BaseUrl);
+        await apps.WaitForAppAsync("web-stack");
+
+        var bar = apps.Header;
+        var barBox = await bar.BoundingBoxAsync();
+        barBox.Should().NotBeNull();
+
+        // The bar belongs to the panel it is pinned to: that is what puts a scrolled card behind it.
+        (await bar.EvaluateAsync<string>("element => getComputedStyle(element).position")).Should()
+            .Be("sticky", "because the bar stays at the top of the panel it scrolls with");
+
+        var names = await apps.CardNamesAsync();
+        names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
+        var lastCard = apps.Card(names[^1]);
+        var beforeBox = await lastCard.BoundingBoxAsync();
+        beforeBox.Should().NotBeNull();
+        beforeBox.Y.Should().BeGreaterThan(windowHeight, "because this test needs a card that starts below the fold");
+
+        // The same scroll the browser makes itself when that card is tabbed to or found in-page.
+        await lastCard.EvaluateAsync("element => element.scrollIntoView({ block: 'start' });");
+        (await apps.Main.EvaluateAsync<long>("element => element.scrollTop")).Should()
+            .BeGreaterThan(0, "because that card was below the fold, so the panel had to scroll for it");
+
+        var afterBox = await lastCard.BoundingBoxAsync();
+        afterBox.Should().NotBeNull();
+        afterBox.Y.Should()
+            .BeGreaterThanOrEqualTo(barBox.Y + barBox.Height,
+                "because the bar covers the top of the panel, so a card brought to its top must stop below the bar, not behind it");
+    }
+
     [Fact]
     public async Task Search_filters_cards_by_name()
     {

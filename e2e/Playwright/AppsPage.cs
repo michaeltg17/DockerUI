@@ -34,6 +34,13 @@ public sealed partial class AppsPage(IPage page)
     /// <summary>The page's main content area, which carries the dashboard-wide context menu.</summary>
     public ILocator Main => Page.GetByRole(AriaRole.Main);
 
+    /// <summary>
+    /// The top bar - the search field is what is in it - pinned at the top of that area. It is inside
+    /// the area it is pinned to, which is what lets a card scroll behind it (#285), so a test that
+    /// wants the panel's own space has to measure the bar and stay below it.
+    /// </summary>
+    public ILocator Header => Main.Locator("header");
+
     public ILocator RetryButton => Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Retry", Exact = true });
 
     // 'paragraph' is not a name-from-content role, so this is addressed by text, not by role + name.

@@ -341,8 +341,10 @@ dotnet e2e/bin/Debug/net11.0/E2E.dll
 # go through the system temporary directory, and without that mount the suite cannot
 # tell a key ring that holds keys from one that never holds any.
 
-# Local CI (same checks as GitHub CI: Dockerfile.ci runs ci.sh, which also
-# audits the dashboard with Lighthouse CI after the e2e scenarios)
+# Local CI (the build/test checks GitHub CI runs: Dockerfile.ci runs ci.sh,
+# which also audits the dashboard with Lighthouse CI after the e2e scenarios.
+# The one check that lives on GitHub is the workflow lint in ci.yml - its
+# answer is a code-scanning annotation, see the Gotchas bullet on it.)
 docker build -t docker-ui-ci:latest -f Dockerfile.ci .
 # <ws> is the checkout as a POSIX path (E:\1\Repos\docker-ui ->
 # /e/1/Repos/docker-ui on Docker Desktop); client and daemon must see
@@ -486,6 +488,31 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   `ci/selftest-sonar-upload.sh` (run from `ci.sh`) stubs the scanner and runs the
   block taken out of `ci.sh` - a refused upload fails, the refusal names the
   setting, an accepted upload carries on to the gate.
+- **The workflows are source, and CI lints them.** `ci.yml`'s `workflows-lint` job runs
+  `zizmorcore/zizmor-action` over `.github/` — both workflows, `.github/actions/release-notes/action.yml`
+  and `.github/dependabot.yml` are collected — and uploads its SARIF to code scanning, so a wrong
+  step is an annotation on the pull request instead of a red release job that only ever runs after
+  the decision is made. `security-events: write` is what carries that SARIF (a job's `permissions`
+  replaces the workflow's, so `contents: read` is repeated, the trap beta.yml documents). It is a
+  job in `ci.yml`, not a new workflow file: the triggers are the same and one file says what CI
+  checks about this repository. Its own pin is also
+  what pins the linter — the action's default `latest` resolves to a zizmor version baked into its
+  own release, which zizmor counts as interior pinning (`unpinned-tools` stays quiet), so the linter
+  moves exactly when dependabot moves that line and never underneath a build. Do not pass an offline
+  mode: `ref-version-mismatch`, `known-vulnerable-actions`, `stale-action-refs`, `impostor-commit`
+  and `ref-confusion` only run with the job's token, and those are the audits that keep the
+  `@<sha> # vN` convention honest. What the tree looked like when the job was added is the record of
+  what it is for: `artipacked` (every read-only checkout now sets `persist-credentials: false` —
+  `ci.sh` touches no git remote, only `safe.directory`; the tag and release verbs are `gh api` calls,
+  never pushes), `template-injection` (the notes path reaches `gh release create` as an env var, not
+  expanded into a `run:` block), `self-repository` (`uses: $/.github/actions/release-notes`: GitHub's
+  self-repository reference resolves at the running commit and needs no checkout. `actionlint` 1.7.12
+  still rejects that syntax, zizmor asks for it — the runner is what decides, and a beta run of the
+  same `$` reference is the check). Keeping the pins moving is `.github/dependabot.yml`'s job:
+  `github-actions` plus the ecosystems that actually exist here (docker from the root, both npm
+  manifests, both solutions' CPM files), weekly, with the 7-day `cooldown` zizmor's
+  `dependabot-cooldown` asks for. Measured before committing: offline and online (with a token), that
+  tree reports no findings — and nothing in an e2e scenario can, because no scenario runs a workflow.
 - The published image runs as a non-root `dockerui` user (uid/gid 1000,
   created explicitly in the Dockerfile's runtime stage). `/app`, the packaged
   `appsettings.json` and `/var/lib/dockerui` (the default `DataPath` - the session

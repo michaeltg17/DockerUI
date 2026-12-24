@@ -64,6 +64,8 @@ internal static class EndpointsMapper
         LanScanEndpoint.Map(lan);
         RescanLanEndpoint.Map(lan);
 
+        // The only verbs that act on the dashboard itself: no app list names that card, so the card verbs
+        // cannot answer for it, and these two resolve its own key rather than being given one.
         var self = app.MapGroup(SelfPath);
         RestartSelfEndpoint.Map(self);
         StopSelfEndpoint.Map(self);

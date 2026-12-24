@@ -21,9 +21,9 @@ namespace E2E.Api;
 /// shortest honest way to send one is to write it.
 /// </para>
 /// <para>
-/// It covers the routes a scenario's dashboard answers without a session. Sign-in, <c>auth/me</c>, the dashboard's
-/// own stop/restart and the health probes are deliberately absent: those need a cookie container and are the
-/// auth scenarios' own business, and adding them here is the next step for this harness, not a route to paste in.
+/// It covers the routes a scenario's dashboard answers without a session. Sign-in, <c>auth/me</c> and the health
+/// probes are deliberately absent: those need a cookie container and are the auth scenarios' own business, and
+/// adding them here is the next step for this harness, not a route to paste in.
 /// </para>
 /// </remarks>
 sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
@@ -109,6 +109,13 @@ sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
     /// <summary>The icon catalog the card dialogs offer from.</summary>
     public Task<JsonElement> GetIconsAsync(CancellationToken cancellationToken)
         => GetJsonAsync("api/icons", cancellationToken);
+
+    /// <summary>
+    /// Restarts the dashboard's own container. No card key is given: no app list names that card, so the api
+    /// resolves its own key - which is why this verb and <c>api/self/stop</c> sit beside the card verbs.
+    /// </summary>
+    public Task<HttpResponseMessage> RestartSelfAsync(CancellationToken cancellationToken)
+        => PostAsync("api/self/restart", null, cancellationToken);
 
     // ---------------------------------------------------------------- the one LAN scan
 

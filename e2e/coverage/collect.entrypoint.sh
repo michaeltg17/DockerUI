@@ -16,10 +16,11 @@ set -eu
 output="/app/coverage/${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
 mkdir -p "$(dirname "${output}")"
 
-# The dashboard can also restart its own container mid-suite (its self-restart
-# test): that ends this collector run and starts a new one in the same container
-# with the same COVERAGE_OUTPUT. Stamp each collector run's file so the restarted
-# session's flush never overwrites the session that ran before the restart.
+# A scenario also restarts its dashboard mid-suite (ScenarioEnvironment.RestartDashboardAsync
+# - a 'docker compose restart', used by the credential-rotation tests): that ends this collector
+# run and starts a new one in the same container with the same COVERAGE_OUTPUT. Stamp each
+# collector run's file so the restarted session's flush never overwrites the session that ran
+# before the restart.
 output="${output%.cobertura.xml}.$(date +%s)-$$.cobertura.xml"
 
 # exec keeps the collector as PID 1, so compose's SIGTERM reaches it directly.

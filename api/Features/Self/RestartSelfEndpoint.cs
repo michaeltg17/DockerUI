@@ -22,9 +22,10 @@ namespace Api.Features.Self
                 return Results.NoContent();
             })
                 .WithSummary("Restart the dashboard itself")
-                .WithDescription("Through the runtime, as with any other card: the dashboard's own card key comes " +
-                    "from GET /api/settings. This is how a settings change that needs a restart is applied from " +
-                    "the page.")
+                .WithDescription("Through the runtime, as with any other card. No card key is asked for: the " +
+                    "dashboard's own card is in neither app list, so this is one of the only two verbs that " +
+                    "reach it, and it resolves the key itself. This is how a settings change that needs a " +
+                    "restart is applied by a client.")
                 .Produces(StatusCodes.Status204NoContent)
                 .WithSelfVerbProblems();
         }

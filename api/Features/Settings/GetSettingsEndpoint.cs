@@ -1,5 +1,3 @@
-using Api.Exceptions;
-using Api.Features.Apps;
 using Api.Settings;
 using Microsoft.Extensions.Options;
 
@@ -11,24 +9,12 @@ namespace Api.Features.Settings
 
         public static void Map(IEndpointRouteBuilder app)
         {
-            app.MapGet(Path, async (AppService appService, IOptionsMonitor<DockerUISettings> settings, CancellationToken cancellationToken) =>
+            app.MapGet(Path, (IOptionsMonitor<DockerUISettings> settings) =>
             {
-                // The runtime may be unreachable; the rest of the settings must still be served.
-                string? self = null;
-
-                try
-                {
-                    self = await appService.GetSelfAppAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (DockerUIException)
-                {
-                }
-
                 var current = settings.CurrentValue;
 
                 return Results.Ok(new SettingsResponse
                 {
-                    Self = self,
                     DockerSocketPath = current.DockerSocketPath,
                     PollIntervalSeconds = current.PollIntervalSeconds,
                     BaseUrl = current.BaseUrl,
@@ -40,8 +26,7 @@ namespace Api.Features.Settings
                 });
             })
                 .WithSummary("What this dashboard is configured to do, and which build it is")
-                .WithDescription("The settings a person owns, in the shape they can write them by hand, plus " +
-                    "'self' - the card key of the dashboard's own card, when it runs in a container - and the " +
+                .WithDescription("The settings a person owns, in the shape they can write them by hand, plus the " +
                     "version of the running build. The credential is never here: a password belongs to the " +
                     "deployment, not to this file.")
                 .Produces<SettingsResponse>(StatusCodes.Status200OK);

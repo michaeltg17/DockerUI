@@ -67,9 +67,9 @@ internal interface IAppRuntime
     Task<IReadOnlyList<(RuntimeUnit Unit, string Output)>> ReadLogsAsync(IReadOnlyList<RuntimeUnit> targets, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The card key of the app the dashboard runs in this backend (for self-hiding and the
-    /// self endpoints), or null when it does not. The self endpoints pass it straight to
-    /// <see cref="ResolveAppAsync"/>, so it is a key, not a name.
+    /// The card key of the app the dashboard runs in this backend (its own card), or null when it does not.
+    /// It is what keeps that card out of both app lists, and it is what the two self verbs act on: they
+    /// resolve it themselves, because no list a client reads names that card.
     /// </summary>
     Task<string?> GetSelfAppAsync(CancellationToken cancellationToken);
 

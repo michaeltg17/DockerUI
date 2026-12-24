@@ -3,6 +3,7 @@ using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -11,9 +12,9 @@ using static E2E.Tests.Basic.ScenarioTestHelpers;
 namespace E2E.Tests.Basic;
 
 /// <summary>
-/// The dashboard as one of its own cards: its stack is hidden by default, its menu holds its own actions,
-/// it can restart its own container, and it reloads the settings file it is given - including one that was
-/// cut off mid-write. These are the verbs that act on the dashboard rather than on a stack it is watching.
+/// The dashboard as one of its own cards: its stack is in neither app list, its own verbs still reach its own
+/// container, its menu holds its own actions, and it reloads the settings file it is given - including one that
+/// was cut off mid-write. These are the things that concern the dashboard rather than a stack it is watching.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -32,7 +33,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
 
     /// <summary>How long to wait for the dashboard's own container to stop or come back.</summary>
-    const int SelfActionTimeoutSeconds = 120;
+    const int DashboardRestartTimeoutSeconds = 120;
 
     [Fact]
     public async Task Dashboard_stack_is_hidden_by_default()
@@ -45,6 +46,14 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         // The scenario runs the dashboard from the 'basic' compose project, which has no
         // per-app settings; it must be hidden without any configuration.
         (await apps.Card("basic").CountAsync()).Should().Be(0, "because the dashboard's own stack is hidden by default");
+
+        // And it is not offered as a hidden card either: an ordinary hidden card can be shown again, this one
+        // cannot, so it is in neither list - which is why the api has two verbs that name no card at all.
+        using var client = new ScenarioApiClient(environment);
+        var hidden = await client.GetHiddenAppsAsync(TestContext.Current.CancellationToken);
+        hidden.EnumerateArray().Select(app => app.GetProperty("key").GetString())
+            .Should().NotContain("Docker:basic",
+                "because the dashboard's own card is hidden with no way to show it");
     }
 
     [Fact]
@@ -58,12 +67,20 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         var menu = await apps.OpenDashboardMenuAsync();
 
         string[] expectedItems =
-            ["Add shortcut", "LAN Scanner", "View logs", "Theme", "Restart"];
+            ["Add shortcut", "LAN Scanner", "View logs", "View hidden apps", "Theme", "Authentication"];
 
         foreach (var label in expectedItems)
         {
             (await AppsPage.MenuItem(menu, label).CountAsync())
                 .Should().Be(1, $"because the dashboard menu offers '{label}'");
+        }
+
+        // The two items this build removed. Named because a menu is the only place a person looks for an
+        // action, and an item that leads to nothing is worse than no item at all.
+        foreach (var label in new[] { "Rename", "Restart" })
+        {
+            (await AppsPage.MenuItem(menu, label).CountAsync())
+                .Should().Be(0, $"because the dashboard menu no longer offers '{label}'");
         }
 
         // The theme options are grouped under the 'Theme' item's submenu.
@@ -158,36 +175,46 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         }
     }
 
+    /// <summary>
+    /// The dashboard can still restart its own container: that is what the two <c>api/self</c> verbs are for,
+    /// and the page no longer offers an item for it. No app list names the dashboard's own card (see
+    /// <see cref="Dashboard_stack_is_hidden_by_default"/>), so those verbs resolve its key themselves - which is
+    /// why the card verbs cannot take this job over.
+    /// </summary>
     [Fact]
-    public async Task Dashboard_menu_restarts_its_own_container()
+    public async Task The_dashboard_restarts_its_own_container_through_its_own_verb()
     {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
         var cancellationToken = TestContext.Current.CancellationToken;
-        var startedAtBefore = await ContainerStartedAtAsync("docker-ui-e2e-basic", cancellationToken);
+        const string Container = "docker-ui-e2e-basic";
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Restart").ClickAsync();
+        var startedAtBefore = await ContainerStartedAtAsync(Container, cancellationToken);
 
-        // The overlay takes over while the container comes back; the page reloads itself
-        // once the API responds.
-        await apps.Page.GetByText("Restarting dashboard…").WaitForAsync(
-            new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        using var client = new ScenarioApiClient(environment);
 
-        // The restart re-creates the container, which changes its start time; the API is
-        // still up while the restart is pending, so wait for the restart itself.
+        // The restart takes down the container that is answering, so the request may never get an answer back.
+        // If an answer does come, it is 204: the verb acts through the runtime and never looks the card up in
+        // an app list. The container's start time is what the call is for, and it is asserted below.
+        try
+        {
+            using var response = await client.RestartSelfAsync(cancellationToken);
+            response.StatusCode.Should().Be(HttpStatusCode.NoContent,
+                "because the verb answers on the runtime's doing, not on a card the grid was served");
+        }
+        catch (HttpRequestException)
+        {
+        }
+        catch (TaskCanceledException)
+        {
+        }
+
         var startedAtAfter = await WaitUntilContainerStartedAtChangesAsync(
-            "docker-ui-e2e-basic",
+            Container,
             startedAtBefore,
             cancellationToken);
         await WaitForDashboardApiAsync(environment.BaseUrl, cancellationToken);
-        await apps.WaitForAppAsync("web-stack", AppsPage.StateChangeTimeoutMs);
 
         startedAtAfter
-            .Should().NotBe(startedAtBefore, "because the restart action restarts the dashboard's own container");
+            .Should().NotBe(startedAtBefore, "because the self verb restarts the dashboard's own container");
     }
 
     /// <summary>
@@ -233,7 +260,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         var settingsUrl = new Uri(baseUrl, "api/settings");
-        var deadline = DateTime.UtcNow.AddSeconds(SelfActionTimeoutSeconds);
+        var deadline = DateTime.UtcNow.AddSeconds(DashboardRestartTimeoutSeconds);
 
         while (true)
         {
@@ -253,18 +280,22 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
             }
 
             if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"The dashboard at {baseUrl} did not come back within {SelfActionTimeoutSeconds}s.");
+                throw new TimeoutException($"The dashboard at {baseUrl} did not come back within {DashboardRestartTimeoutSeconds}s.");
 
             await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
         }
     }
 
+    /// <summary>
+    /// Waits until the container reports a new start time. The call that asks for a restart is answered by the
+    /// container that is about to stop, so its response says nothing; the start time does.
+    /// </summary>
     static async Task<string> WaitUntilContainerStartedAtChangesAsync(
         string containerName,
         string previousStartedAt,
         CancellationToken cancellationToken)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(SelfActionTimeoutSeconds);
+        var deadline = DateTime.UtcNow.AddSeconds(DashboardRestartTimeoutSeconds);
 
         while (true)
         {
@@ -274,7 +305,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
                 return startedAt;
 
             if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"Container {containerName} was not restarted within {SelfActionTimeoutSeconds}s.");
+                throw new TimeoutException($"Container {containerName} was not restarted within {DashboardRestartTimeoutSeconds}s.");
 
             await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
         }

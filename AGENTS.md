@@ -17,7 +17,10 @@ through its socket.
   `GET /api/icons` and `GET /api/icons/suggest` — the url belongs to the catalog,
   because a suggestion reads form state and no app exists yet; the folder belongs
   to Apps, because that is where the catalogs live),
-  `Features/Health`, `Features/Auth` (`CredentialProvider` reads the
+  `Features/Health`, `Features/Self` (`POST /api/self/restart` and `POST /api/self/stop` —
+  the only verbs that reach the dashboard's own card, which is kept out of both app lists,
+  so no card verb can answer for it; they resolve that key themselves and no page calls
+  them), `Features/Auth` (`CredentialProvider` reads the
   deployment's credential at boot, `PasswordHash` + `PhcString` verify and
   produce argon2id hashes, the login/me endpoints, the auth requirement and the
   sign-in rate limit). `Settings/` holds `DockerUISettings` (all settings, bound
@@ -426,9 +429,9 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   collect.entrypoint.sh`, set as ENTRYPOINT in `Dockerfile.e2e`) stamps every
   collector run with its own file under the scenario's `coverage/` mount
   (`COVERAGE_OUTPUT=session-N.cobertura.xml` per fixture instance from
-  `ScenarioEnvironment`, plus an epoch+pid suffix per run - the dashboard's
-  self-restart test restarts its own container, and a second collector run must
-  neither overwrite the first run's report nor reuse its dotnet-coverage
+  `ScenarioEnvironment`, plus an epoch+pid suffix per run - a credential-rotation test
+  restarts its dashboard with `ScenarioEnvironment.RestartDashboardAsync`, and a second
+  collector run must neither overwrite the first run's report nor reuse its dotnet-coverage
   session id, which would leave the restarted run tracing nothing; the
   scenario compose files give the flush `stop_grace_period: 30s` because the
   default 10s is not enough on slow local filesystems), and ci.sh collects
@@ -612,7 +615,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    `instance` from the RFC 9457 document. A hand-built `new Uri(baseUrl, "api/…")` inside a test class is how
    one guard ends up asserted three different ways, and it is what broke when card keys moved from path
    segments to `?app=` values. Bodies are sent as JSON text on purpose — the case under test is often one no
-   UI can produce (an empty list, a name that is only spaces, a body that is not JSON). The auth, self and
+   UI can produce (an empty list, a name that is only spaces, a body that is not JSON). The auth and
    health endpoints are the client's known gap: they need a cookie container, which is a decision about the
    auth scenarios, not a route to paste in.
  - E2E kubernetes scenario: the fixture creates a kind cluster

@@ -41,9 +41,11 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
         ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
 
     /// <summary>
-    /// The surface a client builds the document from: the card verbs, the operator's settings, the shortcuts a
-    /// person types, the scan, the icon catalog, the dashboard's own two verbs. Listed because what is asserted
-    /// is coverage - a route that works but is not described is a route nobody outside this UI will call.
+    /// The whole surface a client builds the document from: the card verbs, the operator's settings, the
+    /// shortcuts a person types, the scan, the icon catalog, the dashboard's own two verbs. Listed because what
+    /// is asserted is coverage in both directions - a route that works but is not described is a route nobody
+    /// outside this UI will call, and a route the document describes that this build does not map is a call a
+    /// client makes in vain.
     /// </summary>
     static readonly string[] DescribedOperations =
     [
@@ -113,8 +115,9 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
         var described = DescribedCalls(document);
         var names = described.Select(call => call.Operation).ToArray();
 
-        names.Should().Contain(DescribedOperations,
-            "because a client builds its calls from this document, so a route it cannot read is a route it will never use");
+        names.Should().BeEquivalentTo(DescribedOperations,
+            "because a client builds its calls from this document: a route it cannot read is a route it will never use, " +
+            "and a route it reads that this build does not map is a call it will make in vain");
 
         foreach (var (operation, definition) in described)
         {

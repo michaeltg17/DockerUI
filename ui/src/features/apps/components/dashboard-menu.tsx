@@ -5,17 +5,14 @@ import {
   Palette,
   Plus,
   Radar,
-  RefreshCw,
   ScrollText,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 
 import { AppMenu, type AppMenuItem } from '@/components/ui/app-menu';
-import { Spinner } from '@/components/ui/spinner';
 import { useTheme } from '@/hooks/use-theme';
 import { themes, type Theme } from '@/lib/theme';
 
-import { restartSelf } from '../api/self-actions';
 import { useSettings } from '../hooks/use-settings';
 
 const themeLabels: Record<Theme, string> = {
@@ -25,9 +22,6 @@ const themeLabels: Record<Theme, string> = {
   'dark-blue': 'Dark blue',
   docker: 'Docker',
 };
-
-const RESTART_TIMEOUT_MS = 120_000;
-const RESTART_POLL_MS = 1_000;
 
 /**
  * Prefix of the read-only line that names this build. The e2e suite addresses the item by
@@ -59,63 +53,6 @@ export const DashboardMenu = ({
 }: DashboardMenuProps) => {
   const { theme, setTheme } = useTheme();
   const { data: settings } = useSettings();
-  const [selfAction, setSelfAction] = useState<'restarting' | 'stopped' | null>(
-    null,
-  );
-
-  const selfProject = settings?.self ?? null;
-
-  const waitForDashboard = async () => {
-    const deadline = Date.now() + RESTART_TIMEOUT_MS;
-
-    // Wait for the dashboard to go down first, confirming the restart is underway.
-    // Reloading while the API is still up would cancel the in-flight restart request
-    // before it reaches the daemon.
-    while (Date.now() < deadline) {
-      let up = false;
-      try {
-        const response = await fetch('/api/settings', {
-          cache: 'no-store',
-        });
-
-        up = response.ok;
-      } catch {
-        // Connection refused: the dashboard is down, as expected.
-      }
-
-      if (!up) break;
-
-      await new Promise((resolve) => setTimeout(resolve, RESTART_POLL_MS));
-    }
-
-    // Wait for the dashboard to come back, then reload into the fresh instance.
-    while (Date.now() < deadline) {
-      try {
-        const response = await fetch('/api/settings', {
-          cache: 'no-store',
-        });
-
-        if (response.ok) {
-          window.location.reload();
-          return;
-        }
-      } catch {
-        // The dashboard is still down; keep polling.
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, RESTART_POLL_MS));
-    }
-
-    // The dashboard did not come back; offer the manual reload instead.
-    setSelfAction('stopped');
-  };
-
-  const runRestart = () => {
-    setSelfAction('restarting');
-    // The dashboard goes down while this request is in flight, so the error is expected.
-    void restartSelf().catch(() => undefined);
-    void waitForDashboard();
-  };
 
   // Not an action: a disabled line naming this build, so a deployment pinned to a beta image
   // can confirm the tag it pulled without going to the daemon. Absent only while the settings
@@ -167,15 +104,8 @@ export const DashboardMenu = ({
         onSelect: () => setTheme(t),
       })),
     },
-    {
-      id: 'restart',
-      label: 'Restart',
-      icon: <RefreshCw className="size-4" aria-hidden="true" />,
-      disabled: selfProject === null,
-      onSelect: runRestart,
-    },
     // Read-only: the credential belongs to the deployment, so this names the file
-    // and the restart instead of offering to change the password here.
+    // and the container restart it needs instead of offering to change the password here.
     {
       id: 'authentication',
       label: 'Authentication',
@@ -188,28 +118,6 @@ export const DashboardMenu = ({
   return (
     <AppMenu label="Dashboard actions" items={items} className={className}>
       {children}
-
-      {selfAction === 'restarting' && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-background/80 backdrop-blur-sm">
-          <Spinner size="xl" />
-          <p className="text-sm text-muted-foreground">Restarting dashboard…</p>
-        </div>
-      )}
-
-      {selfAction === 'stopped' && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-background/80 backdrop-blur-sm">
-          <p className="text-sm text-muted-foreground">
-            Dashboard stopped. Start its container to continue.
-          </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            Reload
-          </button>
-        </div>
-      )}
     </AppMenu>
   );
 };

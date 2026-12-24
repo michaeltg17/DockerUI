@@ -22,8 +22,9 @@ namespace Api.Features.Self
                 return Results.NoContent();
             })
                 .WithSummary("Stop the dashboard itself")
-                .WithDescription("A stopped card stays in the list, so the dashboard can be started again the " +
-                    "ordinary way - including from the runtime's own tools.")
+                .WithDescription("The container answers nothing afterwards, so bringing it back is the " +
+                    "deployment's doing - there is deliberately no matching start, because a stopped dashboard " +
+                    "has no api left to ask.")
                 .Produces(StatusCodes.Status204NoContent)
                 .WithSelfVerbProblems();
         }

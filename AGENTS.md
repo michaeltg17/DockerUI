@@ -343,8 +343,8 @@ dotnet e2e/bin/Debug/net11.0/E2E.dll
 
 # Local CI (the build/test checks GitHub CI runs: Dockerfile.ci runs ci.sh,
 # which also audits the dashboard with Lighthouse CI after the e2e scenarios.
-# The one check that lives on GitHub is the workflow lint in ci.yml - its
-# answer is a code-scanning annotation, see the Gotchas bullet on it.)
+# The one check that lives on GitHub is .github/workflows/workflows-lint.yml -
+# its answer is a code-scanning annotation, see the Gotchas bullet on it.)
 docker build -t docker-ui-ci:latest -f Dockerfile.ci .
 # <ws> is the checkout as a POSIX path (E:\1\Repos\docker-ui ->
 # /e/1/Repos/docker-ui on Docker Desktop); client and daemon must see
@@ -488,14 +488,18 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   `ci/selftest-sonar-upload.sh` (run from `ci.sh`) stubs the scanner and runs the
   block taken out of `ci.sh` - a refused upload fails, the refusal names the
   setting, an accepted upload carries on to the gate.
-- **The workflows are source, and CI lints them.** `ci.yml`'s `workflows-lint` job runs
-  `zizmorcore/zizmor-action` over `.github/` — both workflows, `.github/actions/release-notes/action.yml`
-  and `.github/dependabot.yml` are collected — and uploads its SARIF to code scanning, so a wrong
-  step is an annotation on the pull request instead of a red release job that only ever runs after
-  the decision is made. `security-events: write` is what carries that SARIF (a job's `permissions`
-  replaces the workflow's, so `contents: read` is repeated, the trap beta.yml documents). It is a
-  job in `ci.yml`, not a new workflow file: the triggers are the same and one file says what CI
-  checks about this repository. Its own pin is also
+- **The workflows are source, and CI lints them.** `.github/workflows/workflows-lint.yml` is a
+  one-job workflow: `zizmorcore/zizmor-action` over `.github/` — both workflows,
+  `.github/actions/release-notes/action.yml` and `.github/dependabot.yml` are collected — and its
+  SARIF goes to code scanning, so a wrong step is an annotation on the diff instead of a release
+  job that fails after the decision it implements has been made. It triggers on `paths: .github/**`
+  because nothing else can change its answer; its workflow-level `permissions` is `{}` and the job
+  names the two it needs — `contents: read` to read the files, `security-events: write` for the
+  SARIF, without which the findings are computed and thrown away. It is deliberately neither a git
+  hook (never travels with a clone) nor a required check (a lint finding is advice about style and
+  risk, not proof a build is broken). A red answer here does stop a beta, because `beta.yml` reads
+  every check on a commit — a consequence of that gate, not the reason for this one. The action's
+  own pin is also
   what pins the linter — the action's default `latest` resolves to a zizmor version baked into its
   own release, which zizmor counts as interior pinning (`unpinned-tools` stays quiet), so the linter
   moves exactly when dependabot moves that line and never underneath a build. Do not pass an offline

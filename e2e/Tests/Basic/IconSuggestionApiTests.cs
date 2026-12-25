@@ -73,7 +73,7 @@ public sealed class IconSuggestionApiTests(BasicEnvironment environment) : IAsyn
     }
 
     [Fact]
-    public async Task A_suggestion_that_matches_nothing_answers_no_icon_and_a_container_image_is_tried_first()
+    public async Task A_suggestion_that_matches_nothing_answers_no_icon_and_a_known_image_is_answered_beside_an_unknown_name()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
@@ -84,10 +84,35 @@ public sealed class IconSuggestionApiTests(BasicEnvironment environment) : IAsyn
         none.GetProperty("icon").ValueKind.Should().Be(JsonValueKind.Null,
             "because a suggestion that matches nothing says so rather than offering the nearest picture it can find");
 
-        // Both kinds sent at once: the image reference decides, which is what a card's own icon chain does too.
+        // A name that matches nothing must not hide the image the caller also sent: the image is the half of
+        // the call that has an entry, so it is what answers.
         var both = await client.SuggestIconAsync("no-such-app-anywhere", [KnownContainerImage], cancellationToken);
         IconPath(both).Should().NotBeNull(
-            "because a caller that sends a container image along with a name it made up still gets the icon that image resolves");
+            "because a caller that sends a container image along with a name the catalog has never heard of still " +
+            "gets the icon that image resolves");
+    }
+
+    [Fact]
+    public async Task A_known_card_name_is_matched_before_the_built_in_image_catalog()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+
+        // The order the suggestion walks is the order a card's icon is resolved in, and the wiki's
+        // 'App icons' list states it: a deployment's own mappings (image, then name), then the built-in
+        // catalog by name, then the built-in catalog by image. So when both halves of a call name a real
+        // app, the card name answers. Asserted here because a dialog cannot tell the two apart - it shows
+        // whichever icon answers - while a client that sends both is relying on the order.
+        var otherImage = "linuxserver/jellyfin:latest";
+
+        var byOtherImage = IconPath(await client.SuggestIconAsync(string.Empty, [otherImage], cancellationToken));
+        byOtherImage.Should().NotBeNull($"because {otherImage} is an app the built-in catalog knows");
+
+        var byNameAndImage = IconPath(await client.SuggestIconAsync(KnownCardName, [otherImage], cancellationToken));
+        byNameAndImage.Should().Be(
+            IconPath(await client.SuggestIconAsync(KnownCardName, [], cancellationToken)),
+            "because the built-in catalog is matched by the card name before it is matched by the image, " +
+            "which is the order that decides a card's own icon too");
     }
 
     [Fact]

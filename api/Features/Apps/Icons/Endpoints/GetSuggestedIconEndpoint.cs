@@ -14,7 +14,9 @@ namespace Api.Features.Apps.Icons.Endpoints
     /// icon's own picture. It is a side-effect-free read of the icon catalog, so it is a GET on the
     /// catalog, and no <c>icons</c> segment is reserved from the user-controlled <c>/api/apps/&lt;key&gt;</c>
     /// namespace. Both parameters are access paths into the same image-keyed table
-    /// (<see cref="AppIconMapping"/>), which is why the name suggestion is a fallback for the image one.
+    /// (<see cref="AppIconMapping"/>): a deployment's mappings are keyed by image reference, and their app ids are
+    /// what a card name is matched against. The order they are consulted in is the order a card's icon is
+    /// resolved in (<see cref="AppCatalog.AssembleApp"/>), so a suggestion offers what the card would show.
     /// </summary>
     internal static class GetSuggestedIconEndpoint
     {
@@ -49,11 +51,11 @@ namespace Api.Features.Apps.Icons.Endpoints
                     A read of the icon catalog, not of a card: the shortcut dialog has only a name typed into it,
                     and no card exists yet. The two query values say what the caller is holding - 'cardName' is the
                     title a card would carry, 'containerImage' is an image reference a runtime publishes and may
-                    repeat. The answer is the first match of the same chain a card follows - this deployment's own
-                    mappings first, then the built-in catalog, by 'containerImage' and then by 'cardName' (exact
-                    match, then a similar one). Nothing is written: a suggestion only prefills a form, and
-                    what a card shows is its own 'icon' setting. The answer is an object with one member, 'icon':
-                    the path to serve, or null when nothing matched.
+                    repeat. The answer is the first match of the same chain a card follows: this deployment's own
+                    mappings first (by image, then by name), then the built-in catalog (by name, then by image).
+                    Nothing is written: a suggestion only prefills a form, and what a card shows is its own 'icon'
+                    setting. The answer is an object with one member, 'icon': the path to serve, or null when
+                    nothing matched.
                     """)
                 .AddOpenApiOperationTransformer(DescribeQuery);
         }
@@ -78,8 +80,9 @@ namespace Api.Features.Apps.Icons.Endpoints
                 "What a person is typing: the title a card would carry - a stack name, a service name or a " +
                 "shortcut title. It is matched against the catalog's app ids (exact, then a similar one)."));
             parameters.Add(QueryParameter(ContainerImageParameter,
-                "A container image reference, for example 'nginx:1.27'. May repeat; the image references are " +
-                "tried before the name.", repeated: true));
+                "A container image reference, for example 'nginx:1.27'. May repeat, and each one is tried as " +
+                "written and by its last path segment. This deployment's own mappings are matched by the image " +
+                "before any name is matched at all.", repeated: true));
 
             return Task.CompletedTask;
         }

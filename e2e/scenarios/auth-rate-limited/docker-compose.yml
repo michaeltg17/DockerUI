@@ -15,7 +15,7 @@ services:
       # work factor is a fixture choice, not a build default: what this scenario measures is
       # the cost of the attempts the settings allow, and that stays comparable across builds.
       - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
-      # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector).
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector).
       - ./coverage:/app/coverage
     environment:
       COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"

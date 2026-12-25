@@ -28,9 +28,10 @@ updates:
     cooldown:
       default-days: 7
 
-  # The base images in Dockerfile, Dockerfile.ci and Dockerfile.e2e (node, dotnet sdk and
-  # aspnet). `directory: /` is not sloppiness: the docker ecosystem searches the repository
-  # from that root, which is the only way the non-default file names are found.
+  # The base images in the root Dockerfile (both of its targets) and in Dockerfile.ci
+  # (node, dotnet sdk and aspnet). `directory: /` is not sloppiness: the docker ecosystem
+  # searches the repository from that root, which is the only way the non-default file name
+  # is found.
   - package-ecosystem: docker
     directory: /
     schedule:

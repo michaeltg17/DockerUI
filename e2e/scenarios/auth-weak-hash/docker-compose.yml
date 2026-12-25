@@ -10,7 +10,7 @@ services:
       # A valid PHC string with a memory cost below the floor this build accepts: the
       # boot must refuse it instead of signing people in with a cheap hash.
       - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
-      # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector). A boot this
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). A boot this
       # build refuses still ran under the collector, and the code that refused it is exactly what
       # this scenario exercises - without the mount that report dies with the container.
       - ./coverage:/app/coverage

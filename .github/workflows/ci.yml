@@ -96,6 +96,9 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          # The root Dockerfile has two image targets; this job is about the one that ships,
+          # so it names it rather than trusting which stage happens to be last.
+          target: runtime
           push: false
           cache-from: type=gha,scope=docker-ui-production
           cache-to: type=gha,mode=max,scope=docker-ui-production
@@ -171,6 +174,9 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          # The tag that gets published is the shipped target of the one Dockerfile, named
+          # here: what `:latest` means must not depend on which stage someone put last.
+          target: runtime
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

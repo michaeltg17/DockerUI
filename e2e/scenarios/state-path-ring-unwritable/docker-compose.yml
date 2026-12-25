@@ -15,7 +15,7 @@ services:
       # and carries on signing sessions from a ring that is empty at every start, so this
       # build refuses the boot and names the directory.
       - state-ring-read-only:/var/lib/dockerui/data-protection:ro
-      # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector). A boot this
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). A boot this
       # build refuses still ran under the collector, and the code that refused it is exactly what
       # this scenario exercises - without the mount that report dies with the container.
       - ./coverage:/app/coverage

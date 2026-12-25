@@ -7,7 +7,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./appsettings.json:/app/appsettings.json:ro
-      # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector). This scenario
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). This scenario
       # reads the settings file read-only; the sink is a separate mount, and the boot path that
       # notices the read-only file is code this scenario exercises.
       - ./coverage:/app/coverage

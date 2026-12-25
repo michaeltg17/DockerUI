@@ -177,10 +177,10 @@ dotnet e2e/bin/Release/net11.0/E2E.dll
 
 echo
 echo "E2E: collecting coverage reports."
-# The scenario dashboards run under the dotnet-coverage collector (Dockerfile.e2e),
-# which flushes a Cobertura report into each scenario's ./coverage mount on
-# compose down - one session-N file per dashboard container, since test classes
-# recycle their scenario's environment; the browser dumps the suite wrote land
+# The scenario dashboards run under the dotnet-coverage collector (the 'e2e-runtime'
+# target of the root Dockerfile), which flushes a Cobertura report into each scenario's
+# ./coverage mount on compose down - one session-N file per dashboard container, since test
+# classes recycle their scenario's environment; the browser dumps the suite wrote land
 # under e2e/coverage/.
 # Coverage collection is diagnostics: failures warn but never fail the pipeline.
 mkdir -p e2e/coverage/api

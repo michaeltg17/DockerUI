@@ -12,7 +12,7 @@ services:
       # hands it to uid 1000: a volume mounted at a path the image never created comes up
       # root-owned, and this boot would then fail with the state directory named.
       - state-path-data:/var/lib/dockerui
-      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # Cobertura sink: the coverage-collector entrypoint (the e2e-runtime target) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.
       - ./coverage:/app/coverage
     environment:

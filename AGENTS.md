@@ -437,7 +437,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   browser `ui.lcov` through `sonar.javascript.lcov.reportPaths`. The Cobertura
   importer resolves each `<class filename>` as a real filesystem path on the
   analysis machine - dotnet-coverage writes the e2e image's build paths
-  (`filename="/src/api/..."`, because Dockerfile.e2e builds from /src), and
+  (`filename="/src/api/..."`, because the e2e target builds from /src), and
   relative paths - even correct module-relative ones - match nothing (verified
   against a local SonarQube: only absolute paths import; the scanner logs
   "Parsing the Cobertura report" even when it matches 0 files). ci.sh therefore
@@ -450,7 +450,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   and stays up for the whole run — either way it is the compose down that
   flushes that collector session, so a shared Cobertura sink would keep only
   the last session's hits: the collector entrypoint (`e2e/coverage/
-  collect.entrypoint.sh`, set as ENTRYPOINT in `Dockerfile.e2e`) stamps every
+  collect.entrypoint.sh`, set as the ENTRYPOINT of the `e2e-runtime` target) stamps every
   collector run with its own file under the scenario's `coverage/` mount
   (`COVERAGE_OUTPUT=session-N.cobertura.xml` per fixture instance from
   `ScenarioEnvironment`, plus an epoch+pid suffix per run - a credential-rotation test
@@ -532,7 +532,8 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   `dependabot-cooldown` asks for. Measured before committing: offline and online (with a token), that
   tree reports no findings — and nothing in an e2e scenario can, because no scenario runs a workflow.
 - The published image runs as a non-root `dockerui` user (uid/gid 1000,
-  created explicitly in the Dockerfile's runtime stage). `/app`, the packaged
+  created explicitly in the Dockerfile's `runtime-base` stage, which both image targets
+  inherit). `/app`, the packaged
   `appsettings.json` and `/var/lib/dockerui` (the default `DataPath` - the session
   key ring and the credential-fingerprint key) are the paths owned by uid 1000.
   Creating that last one in the image is load-bearing: a named volume mounted at a
@@ -563,9 +564,9 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   web sockets (`ws: true`) for live updates in development.
 - UI build output (`ui/dist`) is copied into the API image's `wwwroot`;
   `MapFallbackToFile("index.html")` serves the SPA for all non-`/api` routes.
-- E2E: the suite builds `docker-ui-local:latest` only when the tag is missing,
-  so re-run `docker build -t docker-ui-local:latest .` after changing API/UI
-  code, or the scenarios test the stale image. That image is built from the
+- E2E: the suite builds `docker-ui-local:latest` only when that tag does not already hold the
+  collector image, so re-run `docker build --target e2e-runtime -t docker-ui-local:latest .` after
+  changing API/UI code, or the scenarios test the stale image. That image is built from the
   checkout, so what a dashboard run on the host left in `api/` would be baked into
   it: the web SDK treats `**/*.json` as content, and `api/Api.csproj` removes
   `appstate.json` and `data-protection/**` because a state file that arrives from the
@@ -759,7 +760,26 @@ optional.
 - A failed beta run keeps its reserved tag, and deleting a beta tag burns its name forever:
   never delete a beta of the current or next version, only prereleases of versions strictly
   older than the newest stable release.
-- `Dockerfile.e2e` and `Dockerfile.ci` never pass a version: they are not shipped, and a
+- `Dockerfile.e2e` is gone: one `Dockerfile` builds both images. `runtime` is the last stage, so
+  it is the default target — what a bare `docker build .` and the product command in `Commands`
+  produce — and the test image is `--target e2e-runtime`, which the fixture names
+  (`ScenarioEnvironment.EnsureDashboardImageAsync`) and the three workflow build steps name as
+  `target: runtime` for the shipped one. A target is always named where an image is *built for a
+  purpose*: which stage happens to be last is not a contract anyone should depend on. The two
+  runtime targets repeat one pair of `COPY`s (the API output and the UI output) and one ownership
+  `RUN` on purpose: the UI stage they copy from is the only difference between the images, and
+  moving those into the shared base would leave the test image carrying the shipped one's
+  `wwwroot`. Everything that must agree — base images, the curl layer, the uid-1000 user,
+  `/var/lib/dockerui`, `EXPOSE`, the healthcheck — is written once, in `runtime-base`.
+  Measured on one tree (both old files built first as a baseline): the app bytes are identical —
+  same 455 files under `/app` with the same sha256 content, same ownership of `/app`,
+  `appsettings.json` and `/var/lib/dockerui`, and the image config (`Entrypoint`, `Env`, `User`,
+  `ExposedPorts`, `Healthcheck`) compares equal for both images. The cost is one extra layer per
+  image (+4.6 kB, because the ownership `chown` is now a layer after the `COPY`s instead of part of
+  the user layer) and the gain is that the two images share three more rootfs layers than the
+  two files did — which is the drift the issue was about: `/app/coverage` and the
+  `DOTNET_COVERAGE_*` variables existed in one file only.
+- The `e2e-runtime` target and `Dockerfile.ci` never pass a version: they are not shipped, and a
   version on a test image would be a second number to keep honest.
 - `ci/selftest-release-shell.sh` (run from `ci.sh`) tests the shell these two flows are made of —
   the version grep, the next-beta-number arithmetic, the check-run gate's jq, the `## Changes`

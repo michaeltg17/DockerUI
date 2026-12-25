@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => ({
   },
   optimizeDeps: { exclude: ['fsevents'] },
   build: {
-    // The e2e image (Dockerfile.e2e builds with --mode e2e) ships source maps so
+    // The e2e image (the e2e-runtime target builds with --mode e2e) ships source maps so
     // the browser V8 coverage captured by the e2e suite can be remapped to ui/src;
     // production builds stay map-free.
     sourcemap: mode === 'e2e',

@@ -9,7 +9,7 @@ services:
       # Writable on purpose: the settings probe would otherwise shadow the failure this
       # scenario is about - the same state directory configured twice.
       - ./appsettings.json:/app/appsettings.json
-      # Cobertura sink: see the basic scenario's note (Dockerfile.e2e's collector). A boot this
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). A boot this
       # build refuses still ran under the collector, and the code that refused it is exactly what
       # this scenario exercises - without the mount that report dies with the container.
       - ./coverage:/app/coverage

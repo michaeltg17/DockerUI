@@ -45,7 +45,7 @@ services:
       # where it sits in the order - is an ordinary card setting and lands in this file. What
       # the scan *observed* at an endpoint does not: that goes to the state directory.
       - ./appsettings.json:/app/appsettings.json
-      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # Cobertura sink: the coverage-collector entrypoint (the e2e-runtime target) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.
       - ./coverage:/app/coverage
     # The non-root dashboard reaches the socket through group access; ci.sh

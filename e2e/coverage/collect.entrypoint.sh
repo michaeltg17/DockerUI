@@ -1,7 +1,7 @@
 #!/bin/sh
-# Coverage-collector entrypoint for the e2e image (Dockerfile.e2e): runs the
-# dashboard under dotnet-coverage so the API is traced, and flushes a Cobertura
-# report to the mounted /app/coverage sink when the container stops.
+# Coverage-collector entrypoint for the e2e image (the 'e2e-runtime' target of the root
+# Dockerfile): runs the dashboard under dotnet-coverage so the API is traced, and flushes a
+# Cobertura report to the mounted /app/coverage sink when the container stops.
 #
 # COVERAGE_OUTPUT names the sink file under /app/coverage (default: the single
 # coverage.cobertura.xml). The e2e fixture passes a per-class-fixture value

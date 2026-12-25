@@ -323,19 +323,32 @@ public class ScenarioEnvironment(Scenario Scenario) : IAsyncLifetime
         return new ScenarioLock(semaphore);
     }
 
+    /// <summary>
+    /// The entrypoint only the e2e target has. The tag alone does not say which target built
+    /// it - one Dockerfile now has two, and `docker build -t docker-ui-local:latest .` is a
+    /// command a person types from the docs - so a tag holding the shipped image would be
+    /// reused and every scenario's coverage report would die with its container. Asking the
+    /// image what it runs is the check that cannot be wrong about that.
+    /// </summary>
+    const string CollectorEntrypoint = "/opt/collect.entrypoint.sh";
+
     static async Task EnsureDashboardImageAsync()
     {
         await ImageBuildLock.WaitAsync();
 
         try
         {
-            var result = await DockerCli.RunAsync(Paths.RepoRoot, ["image", "inspect", Paths.DashboardImageTag]);
-            if (result.Succeeded)
+            var result = await DockerCli.RunAsync(
+                Paths.RepoRoot,
+                ["image", "inspect", "--format", "{{json .Config.Entrypoint}}", Paths.DashboardImageTag]);
+            if (result.Succeeded && result.StandardOutput.Contains(CollectorEntrypoint, StringComparison.Ordinal))
                 return;
 
             // The e2e variant of the image (source-mapped UI, coverage-collector
-            // entrypoint) is what the scenarios must run (Dockerfile.e2e).
-            await DockerCli.EnsureSucceededAsync(Paths.RepoRoot, ["build", "-f", "Dockerfile.e2e", "-t", Paths.DashboardImageTag, "."]);
+            // entrypoint) is what the scenarios must run: the second target of the one
+            // root Dockerfile, named here because a default target is a thing that can
+            // change under a caller that never asked for it.
+            await DockerCli.EnsureSucceededAsync(Paths.RepoRoot, ["build", "--target", "e2e-runtime", "-t", Paths.DashboardImageTag, "."]);
         }
         finally
         {

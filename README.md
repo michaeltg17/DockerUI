@@ -6,6 +6,8 @@ UI for Docker apps and more.
 
 See [wiki](https://github.com/michaeltg17/DockerUI/wiki) for docs.
 
+See [projects](https://github.com/users/michaeltg17/projects/8) for roadmap.
+
 ---
 
 Built with [my AI setup](https://github.com/michaeltg17/my-AI-setup).

@@ -4,10 +4,13 @@ import type { Shortcut } from '../types';
 
 export const getIcons = () => http.get<string[]>('/icons');
 
-export const suggestIcon = (name: string, images: string[]) =>
+// The two inputs of a suggestion are named for what the caller holds: the title a card would carry, and the
+// container image references a runtime publishes. On an icons endpoint a bare `image` reads as the icon's own
+// picture, which is the one thing this call is not sending.
+export const suggestIcon = (cardName: string, containerImages: string[]) =>
   http.get<{ icon: string | null }>('/icons/suggest', {
-    params: { name, image: images },
-    // The api reads repeated 'image' params, not bracket-indexed ones.
+    params: { cardName, containerImage: containerImages },
+    // The api reads repeated 'containerImage' params, not bracket-indexed ones.
     paramsSerializer: { indexes: null },
     silentError: true,
   });

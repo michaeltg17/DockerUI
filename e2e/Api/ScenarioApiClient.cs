@@ -117,6 +117,26 @@ sealed class ScenarioApiClient(ScenarioEnvironment environment) : IDisposable
         => GetJsonAsync("api/icons", cancellationToken);
 
     /// <summary>
+    /// Asks the catalog what icon it would choose. The two query names say what the caller is holding - the title
+    /// a card would carry, or the container image references a runtime publishes - and the image one repeats, so a
+    /// test that means to send two of them sends two, exactly as the card dialog does.
+    /// </summary>
+    public Task<JsonElement> SuggestIconAsync(string cardName, string[] containerImages, CancellationToken cancellationToken)
+    {
+        var values = new List<(string Name, string Value)> { ("cardName", cardName) };
+        values.AddRange(containerImages.Select(image => ("containerImage", image)));
+        return GetJsonAsync($"api/icons/suggest{Query([.. values])}", cancellationToken);
+    }
+
+    /// <summary>
+    /// The same call with the query written by the test. The case this exists for is a call this UI never makes -
+    /// a client that still sends the parameter names an older build read - and no amount of naming the arguments
+    /// would let a test ask that.
+    /// </summary>
+    public Task<JsonElement> SuggestIconWithRawQueryAsync(string query, CancellationToken cancellationToken)
+        => GetJsonAsync($"api/icons/suggest?{query}", cancellationToken);
+
+    /// <summary>
     /// Restarts the dashboard's own container. No card key is given: no app list names that card, so the api
     /// resolves its own key - which is why this verb and <c>api/self/stop</c> sit beside the card verbs.
     /// </summary>

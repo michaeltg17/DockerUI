@@ -194,8 +194,8 @@ const EditAppDialogForm = ({
           icons={icons}
           selected={icon}
           suggestion={{
-            name: displayName.trim() || app.name,
-            images: app.services
+            cardName: displayName.trim() || app.name,
+            containerImages: app.services
               .map((service) => service.image)
               .filter((image): image is string => image !== null),
           }}

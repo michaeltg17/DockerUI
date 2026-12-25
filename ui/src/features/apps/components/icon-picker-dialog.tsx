@@ -14,9 +14,9 @@ type IconPickerDialogProps = {
   selected: string | null;
   /**
    * When set, an 'Auto' button offers the icon the dashboard itself resolves
-   * for this name (and container images), using the same catalogs as the apps.
+   * for this card name (and its container images), using the same catalogs as the apps.
    */
-  suggestion?: { name: string; images?: string[] };
+  suggestion?: { cardName: string; containerImages?: string[] };
   /**
    * When set, 'Auto' means "let the dashboard resolve this card's icon": it clears the override
    * instead of pinning the suggested path. An app card follows its runtime — its image and labels
@@ -45,8 +45,8 @@ export const IconPickerDialog = ({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { data: suggested, isFetching } = useIconSuggestion(
-    suggestion?.name ?? '',
-    suggestion?.images ?? [],
+    suggestion?.cardName ?? '',
+    suggestion?.containerImages ?? [],
   );
   const autoIcon = suggested?.icon ?? null;
 

@@ -163,6 +163,33 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
     }
 
     [Fact]
+    public async Task The_document_names_what_a_suggestion_is_asked_about()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var document = await client.GetOpenApiDocumentAsync(cancellationToken);
+
+        // This is the one operation whose input is read out of the request by hand, so nothing in the routing
+        // makes the document agree with it. The names have to match the endpoint's own constants, and they have
+        // to say which of the two things a caller is holding: on an icons route a bare 'name' or 'image' reads as
+        // the icon's own picture, which is not what either parameter carries.
+        var parameters = Parameters(OperationDefinition(document, "GET /api/icons/suggest")).ToArray();
+
+        var names = parameters.Select(parameter => parameter.GetProperty("name").GetString()).ToArray();
+        names.Should().BeEquivalentTo(["cardName", "containerImage"],
+            "because a suggestion is asked about a card or about a container image, and a client reads this document to know which");
+
+        foreach (var parameter in parameters)
+            parameter.GetProperty("in").GetString().Should().Be("query",
+                $"because {parameter.GetProperty("name").GetString()} is part of the call, not of the url");
+
+        var containerImage = parameters.First(parameter =>
+            string.Equals(parameter.GetProperty("name").GetString(), "containerImage", StringComparison.Ordinal));
+        containerImage.GetProperty("schema").GetProperty("type").GetString().Should().Be("array",
+            "because the image references repeat, and a client that sends one of them gets a different answer");
+    }
+
+    [Fact]
     public async Task The_document_names_the_build_that_serves_it_and_the_session_that_guards_it()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

@@ -303,7 +303,7 @@ namespace Api.Features.Apps
         /// <param name="units">The units that make up the card.</param>
         /// <param name="resolvedUrl">The url the backend resolved for the app, or null.</param>
         /// <param name="labelIcon">The icon the user pinned on the app (the 'dockerui.icon' label); null in kubernetes.</param>
-        /// <param name="images">The unit images, for the icon catalog's image lookup.</param>
+        /// <param name="containerImages">The container image references the units publish (for example 'nginx:1.27'), for the catalog's image lookup.</param>
         /// <param name="iconCatalog">The built-in icon catalog.</param>
         /// <param name="settings">The current settings (per-app overrides and the 'DockerUI:Icons' catalog), when available.</param>
         /// <param name="logger">Logs invalid url overrides and builds the live icon catalog.</param>
@@ -316,7 +316,7 @@ namespace Api.Features.Apps
             IReadOnlyList<RuntimeAppUnit> units,
             Uri? resolvedUrl,
             string? labelIcon,
-            IReadOnlyList<string?> images,
+            IReadOnlyList<string?> containerImages,
             IAppIconCatalog? iconCatalog,
             DockerUISettings? settings,
             ILogger logger,
@@ -342,10 +342,10 @@ namespace Api.Features.Apps
             var icon = perApp?.Icon is { } iconOverride
                 ? string.IsNullOrEmpty(iconOverride) ? null : iconOverride
                 : labelIcon
-                    ?? GetCatalogIcon(images, liveIconCatalog)
-                    ?? TryNameIcon(liveIconCatalog, name)
-                    ?? TryNameIcon(iconCatalog, name)
-                    ?? GetCatalogIcon(images, iconCatalog);
+                    ?? GetCatalogIcon(containerImages, liveIconCatalog)
+                    ?? TryCatalogIconByName(liveIconCatalog, name)
+                    ?? TryCatalogIconByName(iconCatalog, name)
+                    ?? GetCatalogIcon(containerImages, iconCatalog);
 
             var displayName = !string.IsNullOrWhiteSpace(perApp?.Name) ? perApp.Name : name;
 
@@ -565,18 +565,23 @@ namespace Api.Features.Apps
                 ? icon
                 : null;
 
-        /// <summary>Matches the app name against the icon catalog (exact match, then fuzzy).</summary>
-        static string? TryNameIcon(IAppIconCatalog? iconCatalog, string name) =>
-            iconCatalog is not null && iconCatalog.TryGetIconForName(name, out var icon)
+        /// <summary>
+        /// Asks one catalog for the icon of the name a card shows. The catalog is keyed by catalog app id, so this
+        /// is that name matched against app ids - the exact normalized form first, then a similar one. The same
+        /// helper answers a card build and a suggestion (see <c>GetSuggestedIconEndpoint</c>), which is why the two
+        /// name their input the same way.
+        /// </summary>
+        static string? TryCatalogIconByName(IAppIconCatalog? iconCatalog, string cardName) =>
+            iconCatalog is not null && iconCatalog.TryGetIconForName(cardName, out var icon)
                 ? icon
                 : null;
 
-        /// <summary>Falls back to the first image that the icon catalog recognizes.</summary>
-        internal static string? GetCatalogIcon(IReadOnlyList<string?> images, IAppIconCatalog? iconCatalog) =>
+        /// <summary>The icon for the first container image reference the catalog recognizes.</summary>
+        internal static string? GetCatalogIcon(IReadOnlyList<string?> containerImages, IAppIconCatalog? iconCatalog) =>
             iconCatalog is null
                 ? null
-                : images
-                    .Select(image => iconCatalog.TryGetIcon(image, out var icon) ? icon : null)
+                : containerImages
+                    .Select(containerImage => iconCatalog.TryGetIcon(containerImage, out var icon) ? icon : null)
                     .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
         /// <summary>

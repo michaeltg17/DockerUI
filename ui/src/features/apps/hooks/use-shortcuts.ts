@@ -22,15 +22,18 @@ export const useIcons = () =>
   });
 
 /**
- * The icon the api would auto-resolve for a name (and container images), using
+ * The icon the api would auto-resolve for a card name (and its container images), using
  * the same catalogs as the app cards. Cached like the icon list: it only
  * changes when the name or the catalogs do.
  */
-export const useIconSuggestion = (name: string, images: string[] = []) =>
+export const useIconSuggestion = (
+  cardName: string,
+  containerImages: string[] = [],
+) =>
   useQuery({
-    queryKey: [...ICONS_QUERY_KEY, 'suggest', name.trim(), images],
-    queryFn: () => suggestIcon(name.trim(), images),
-    enabled: name.trim().length > 0,
+    queryKey: [...ICONS_QUERY_KEY, 'suggest', cardName.trim(), containerImages],
+    queryFn: () => suggestIcon(cardName.trim(), containerImages),
+    enabled: cardName.trim().length > 0,
     staleTime: Infinity,
   });
 

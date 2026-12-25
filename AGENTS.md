@@ -52,6 +52,28 @@ through its socket.
   fixture, so those classes share one dashboard and each restores its settings
   file through `ScenarioStateGuard` (#255).
 
+## Domain terms
+
+The words the code uses, what each one means here, and the confusion it is there to prevent. Naming a
+thing by anything else is how a bug gets written: the card-key grammar, the three homes of persistent
+state and the merge-patch reading of a settings body all assume this vocabulary. The rules about how
+these things relate are in `## Conventions`; the table of which name changes when is
+`wiki/Architecture.md` §Names and card keys.
+
+| Term | What it means here | The confusion this prevents |
+| --- | --- | --- |
+| **card** | One tile the grid shows and one thing a verb can act on: a stack, a split-out service, a standalone container, a kubernetes workload, a shortcut, a discovered service. Its identity is its card key, and only card keys are stored or sent. | "app" used for both the tile and the runtime record. A card is what a person sees, hides and orders; the runtime record is what built it, and it can be absent while the card's settings are kept. |
+| **app / stack** | A compose project (or a kubernetes workload) as the runtime reports it, with the services inside it. A stack's card is `Docker:<project>`; a service split out of it is its own card, `Docker:<project>:<service>`. | calling a service a stack, or a card a service. The two have different verbs, and a split entry belongs to the stack's settings section. |
+| **shortcut** | A link a person typed, in `DockerUI:Shortcuts`, keyed `Shortcut:<name>`. A name they chose, so renaming it moves its settings. | a service a scan found. One is intent, the other an observation; they live in different files and neither becomes the other. |
+| **LAN service / discovered service** | An endpoint a scan reached (`Lan:<host>:<port>`) that a person turned into a card. Its url, page title and favicon are one `LanCards` record in the state file. | an operator's card, or anything that belongs in the settings file. A scan adds nothing on its own. |
+| **name** | Three different values, and the file says which: `Name` is what the runtime or the person calls the thing, `DisplayName` is the card's title, and a dialog's name field is what is being typed. Display values may collide; a card key never does. | looking a card up by a bare name. Two cards sharing a title is a supported state, which is why the grid labels those cards by their key. |
+| **image** | A container image reference a runtime publishes (`nginx:1.27`). An API call names it `containerImage`; `DockerUI:Icons[].Image` is a match pattern in that section's own schema. | the icon's own picture. On an icons endpoint a bare `image` reads that way, which is the one genuinely ambiguous seam this api had, and why the query value is spelled out. |
+| **catalog app id** | The key of an entry in an icon catalog - the built-in `app-icons.json` or this deployment's `DockerUI:Icons` (`radarr`, `postgres`). | a card name: the name path of the icon chain is a card's display name matched *against* catalog app ids (exact, then a similar one), not a lookup by name. |
+| **runtime** | The docker daemon and the kubernetes API - what is running now, read through the socket. `AppSource` is which one a card came from. | the dashboard's own record. What the app observed is `appstate.json`; what the runtime reports is never stored, and the runtime flow wins over a scan's list but not over a person's cards. |
+| **known apps / newness** | The baseline of card keys the dashboard has seen (`KnownApps` in the state file). The first observation is the baseline; a card key that appears later badges as new. | a redeployed stack looking new because its container id changed. Pruning the baseline is what would cause that, so it only grows. |
+| **scenario** | One DockerUI instance plus its demo stacks under `e2e/scenarios` - the unit the suite starts, points a browser at and tears down. | a test. A test asks the dashboard through `ScenarioApiClient` and its own scenario's fixture, never through a hand-written file path or url. |
+| **endpoint** | A host and a port something answers on. A LAN scan's rows and a discovered card's key are that pair; dedup is by `(host, port)`. | a URL path or a card. One host serving two probed ports is two rows, and one card may be pointed at either. |
+
 ## Conventions
 
 - A url is **normalized by the UI and guarded by the API**, and the two rules are not the same rule.
@@ -72,6 +94,16 @@ through its socket.
   does. Each carries a documented `S5332` suppression for exactly that reason, so the finding stays closed
   rather than suppressed by habit, and an operator who knows better pins an https url in the card's own
   settings, which is what the override above is for.
+
+- **A suggestion is asked about a card, never about a picture.** `GET /api/icons/suggest` takes `cardName`
+  (the title a card would carry) and `containerImage` (an image reference a runtime publishes, repeatable),
+  because those are the two different things a caller holds: one is matched against catalog app ids, the other
+  against the catalog's image keys, and a bare `image` on an icons endpoint reads as the icon's own file.
+  The internal names follow the same words (`AppCatalog.TryCatalogIconByName`, `containerImages`) because one
+  helper answers both a card build and a suggestion, and `IAppIconCatalog.TryGetIconForName` documents that a
+  card display name is matched *against* app ids (exact, then a similar one). The settings section's own
+  `DockerUI:Icons[].Image` keeps its name: inside that schema it is a match pattern, not a picture either.
+
 - **The API describes itself, and that description is part of the boundary.** `Setup/OpenApiConfigurator`
   turns the mapped endpoints into `GET /api/openapi.json`; it is generated from the routes, so it cannot name
   one this build does not have, and it is served under `EndpointsMapper.BasePathPrefix`, which is what puts it

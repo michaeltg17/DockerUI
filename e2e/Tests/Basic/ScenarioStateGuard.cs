@@ -8,7 +8,7 @@ namespace E2E.Tests.Basic;
 /// at the state the environment was brought up with.
 ///
 /// <para>
-/// That environment is a collection fixture: one dashboard and nine demo stacks for the whole run. Its
+/// That environment is a collection fixture: one dashboard and its demo stacks for the whole run. Its
 /// settings file is a fixture tracked in git, and the dashboard rewrites that file while it runs - the
 /// order it was asked to keep, a card's hidden flag, the shortcuts it was given. A test that changed one
 /// of those and never put it back, because it failed between the verb and its own cleanup, would change

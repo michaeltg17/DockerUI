@@ -30,7 +30,7 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
 {
     /// <summary>
     /// Starts and ends each test from the settings the environment was brought up with. That
-    /// environment is a collection fixture - one dashboard and nine demo stacks for the whole run -
+    /// environment is a collection fixture - one dashboard and its demo stacks for the whole run -
     /// and its settings file is a fixture tracked in git, so a test that changed one and never put it
     /// back would change it for every test that follows. See <see cref="ScenarioStateGuard"/>.
     /// </summary>
@@ -220,6 +220,31 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
         scheme.GetProperty("in").GetString().Should().Be("cookie");
         scheme.GetProperty("name").GetString().Should().Be("dockerui.auth",
             "because the cookie the sign-in call hands back is what a script has to send on every later call");
+    }
+
+    /// <summary>
+    /// The card list is the only place a client reads a card's state from, and the enum alone cannot be read
+    /// correctly: 'transitioning' means the runtime marked the in-between itself (a health check that has not
+    /// accepted a container, a pod being scheduled or drained), and it never means a stop someone asked for -
+    /// a container inside its stop grace is reported as 'running'. So the document carries both halves: the
+    /// schema names the values, the operation says which situation is not one of them.
+    /// </summary>
+    [Fact]
+    public async Task The_document_names_the_card_states_and_says_a_stop_is_not_one_of_them()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var client = new ScenarioApiClient(environment);
+        var document = await client.GetOpenApiDocumentAsync(cancellationToken);
+
+        document.GetProperty("components").GetProperty("schemas")
+            .GetProperty("AppState").GetProperty("enum")
+            .EnumerateArray().Select(value => value.GetString()).ToArray()
+            .Should().Equal(["running", "transitioning", "stopped"],
+                "because a card's state is the roll-up of its units in this reading, and a client switches on these strings");
+
+        OperationDefinition(document, "GET /api/apps").GetProperty("description").GetString()
+            .Should().Contain("stop grace",
+                "because the state a client is most likely to invent is one this build cannot answer - a stopping app looks like a running one to anyone that did not ask");
     }
 
     /// <summary>Every operation the document describes, as a verb, a path, and that operation's definition.</summary>

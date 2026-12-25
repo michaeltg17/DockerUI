@@ -20,7 +20,7 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
 {
     /// <summary>
     /// Starts each test from the settings the environment was brought up with. That environment is a
-    /// collection fixture - one dashboard and nine demo stacks for the whole run - and the settings file
+    /// collection fixture - one dashboard and its demo stacks for the whole run - and the settings file
     /// is a fixture tracked in git, so a test that changed one and never put it back would change it for
     /// every test that follows. See <see cref="ScenarioStateGuard"/>.
     /// </summary>

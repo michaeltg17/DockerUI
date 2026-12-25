@@ -1,4 +1,6 @@
+using System.Text.Json;
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
@@ -7,10 +9,11 @@ using Xunit;
 namespace E2E.Tests.Basic;
 
 /// <summary>
-/// What a card shows about the state the runtime reported: running, stopped, a stack whose one failing
-/// service is badged per service rather than as a bad stack, a container that never started (darkened, not
-/// a problem). A stopped card's icon carries a stop glyph that becomes play on hover, because the action
-/// and the state are the same answer.
+/// What a card shows about the state the runtime reported: running, stopped, the in-between state a
+/// health check inside its start period holds a service in (the runtime's own, not one a client caused),
+/// a stack whose one failing service is badged per service rather than as a bad stack, a container that
+/// never started (darkened, not a problem). A stopped card's icon carries a stop glyph that becomes play
+/// on hover, because the action and the state are the same answer.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
@@ -18,7 +21,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
 {
     /// <summary>
     /// Starts each test from the settings the environment was brought up with. That environment is a
-    /// collection fixture - one dashboard and nine demo stacks for the whole run - and the settings file
+    /// collection fixture - one dashboard and its demo stacks for the whole run - and the settings file
     /// is a fixture tracked in git, so a test that changed one and never put it back would change it for
     /// every test that follows. See <see cref="ScenarioStateGuard"/>.
     /// </summary>
@@ -27,6 +30,13 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
 
     public ValueTask DisposeAsync() =>
         ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// The stack whose one service the runtime keeps in its health-check start period (see
+    /// <c>e2e/scenarios/basic/stacks/warm-stack</c>): the fixture for the state the runtime marks by
+    /// itself, so it is asked about by its card key, like every other card.
+    /// </summary>
+    const string WarmStackKey = "Docker:warm-stack";
 
     [Fact]
     public async Task App_card_name_has_no_redundant_title_tooltip()
@@ -169,6 +179,85 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     }
 
     [Fact]
+    public async Task A_service_the_runtime_is_still_bringing_up_makes_its_card_transitioning()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        // Asked at the wire before any page exists, so nothing this client did can explain the answer.
+        // 'warm-stack' has a health check whose start period outlives the run, so the daemon keeps
+        // answering 'Up … (health: starting)' for that one service while the other is simply up. That
+        // marker is the runtime's own word for 'not ready yet': it needs no timer, no remembered
+        // request and no client that asked, and a second reader gets the same answer.
+        using var client = new ScenarioApiClient(environment);
+        var card = await WaitUntilCardStateAsync(client, WarmStackKey, "transitioning", cancellationToken);
+
+        card.GetProperty("problem").ValueKind.Should().Be(JsonValueKind.Null,
+            "because a health check that has not accepted a container yet is not a problem with the app");
+        card.GetProperty("services").EnumerateArray()
+            .Select(service => service.GetProperty("name").GetString())
+            .Should().BeEquivalentTo(["gateway", "indexer"],
+                "because the card is its whole stack, and the same response that says it is in motion names its services");
+
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+
+        await apps.WaitForStateAsync("warm-stack", AppsPage.TransitioningState);
+
+        // The card says what the reading says: the same progress affordance a verb in flight uses, on a
+        // page that asked for nothing. Nothing is darkened and nothing is badged - a card the runtime is
+        // bringing up is a card with something on it, and nothing is wrong with it.
+        (await apps.CardProgressBar("warm-stack").CountAsync())
+            .Should().Be(1, "because the runtime is still bringing this card up");
+        (await apps.CardProblemBadge("warm-stack").CountAsync())
+            .Should().Be(0, "because being in motion is not being broken");
+
+        var filter = await apps.CardIcon("warm-stack").EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
+        filter.Should().NotContain("brightness", "because a card the runtime is bringing up is not a card with nothing on it");
+
+        // Its verbs follow 'not stopped' rather than 'settled': a stack that is partly up is a stack a
+        // person may well want to stop, and it never needs a second start.
+        var menu = await apps.OpenCardMenuAsync("warm-stack");
+        (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync())
+            .Should().BeTrue("because the runtime is already bringing this stack up");
+        (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync())
+            .Should().BeFalse("because a stack that is partly up is still a stack that can be stopped");
+        await apps.CloseMenuAsync(menu);
+
+        // A settled card carries none of it: no bar, no in-between state.
+        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
+        (await apps.CardProgressBar("web-stack").CountAsync())
+            .Should().Be(0, "because nothing is in motion on a card the runtime reports as running");
+    }
+
+    /// <summary>
+    /// Polls the app list until one card reports the given state, and answers with that card. The state
+    /// comes from the runtime, so a scenario's containers need a moment after it starts - and this is the
+    /// claim being asserted, not a step to skip past.
+    /// </summary>
+    static async Task<JsonElement> WaitUntilCardStateAsync(
+        ScenarioApiClient client, string cardKey, string state, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(AppsPage.StateChangeTimeoutMs);
+
+        while (true)
+        {
+            var apps = await client.GetAppsAsync(cancellationToken);
+            var card = apps.EnumerateArray()
+                .FirstOrDefault(app => app.GetProperty("key").GetString() == cardKey);
+
+            if (card.ValueKind is not JsonValueKind.Undefined
+                && card.GetProperty("state").GetString() == state)
+                return card;
+
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException($"The card '{cardKey}' never reported state '{state}'.");
+
+            await Task.Delay(200, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task Stopped_app_icon_is_darkened_with_a_stop_glyph_that_becomes_play_on_hover()
     {
         await using var context = await browser.NewContextAsync(environment);
@@ -180,8 +269,8 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
         var menu = await apps.OpenCardMenuAsync("adguard");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
 
-        // The progress bar is only rendered while the stop call is in flight, and the icon
-        // darkens as soon as the stop is initiated — before the daemon reports the state.
+        // This card shows a progress bar while its stop is in flight, and its icon darkens as soon as
+        // the stop is initiated — before the daemon reports the state.
         var barSeen = false;
         var iconDarkened = false;
         var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs / 1000);

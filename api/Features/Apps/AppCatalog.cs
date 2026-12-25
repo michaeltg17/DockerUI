@@ -76,6 +76,13 @@ namespace DockerUI.Api.Features.Apps
 
         const string UnhealthySuffix = "(unhealthy)";
 
+        // The other half of the daemon's health verdict: while a health-checked container is inside
+        // its start period (or before its first check has run), its status line says
+        // 'Up 12 seconds (health: starting)'. Measured on Docker 29.10: a failing check during the
+        // start period does not count towards 'unhealthy', so that status is what the whole period
+        // reads - the daemon's own word for 'this unit is not ready yet'.
+        const string HealthStartingMarker = "(health: starting)";
+
         internal static readonly ushort[] PreferredWebPorts =
         [
             80, 8080, 3000, 8000, 5000, 8888, 9000, 9090, 5173, 4200, 443, 8443,
@@ -222,6 +229,24 @@ namespace DockerUI.Api.Features.Apps
         public static bool IsRunningState(string state) => state is StateRunning or StateRestarting;
 
         /// <summary>
+        /// Whether the daemon says this container is on its way up instead of settled: it is running,
+        /// and its own health check has not accepted it yet, which is what the status line's
+        /// <c>(health: starting)</c> says for the whole of its start period. Nothing is inferred
+        /// here and nothing is remembered: the same reading that calls a container unhealthy calls
+        /// this one not-ready-yet, and the marker goes away by itself when the period ends.
+        /// Two states that look like this one are deliberately left out. 'restarting' is the restart
+        /// policy's backoff after a non-zero exit, which <see cref="GetContainerProblem"/> already
+        /// names as crash-looping - a steady failure, not a transition. And 'created' may be a
+        /// container someone created and never started: with no marker in the list response that says
+        /// the daemon is bringing it up, calling it a transition would be this app inventing an
+        /// intention, which is the thing <see cref="AppState.Transitioning"/> exists to avoid.
+        /// A graceful stop has no marker either (see <see cref="AppState.Transitioning"/>).
+        /// </summary>
+        static bool IsTransitioningContainer(ContainerSnapshot container) =>
+            string.Equals(container.State, StateRunning, StringComparison.Ordinal) &&
+                container.Status.Contains(HealthStartingMarker, StringComparison.Ordinal);
+
+        /// <summary>
         /// The human-readable problem a container is in, or null when it looks healthy (or is
         /// merely stopped on purpose, like a paused container). The message doubles as the
         /// card's problem badge tooltip.
@@ -280,13 +305,15 @@ namespace DockerUI.Api.Features.Apps
         /// <summary>
         /// One unit of an app card as the active runtime computes it: its display name (a
         /// compose service name or a pod name), its stable identity, its image (icon lookup
-        /// and display), its running state, and its problem (null when healthy).
+        /// and display), whether it is up, whether the runtime says it is on its way up
+        /// (<see cref="AppState.Transitioning"/>), and its problem (null when healthy).
         /// </summary>
         internal sealed record RuntimeAppUnit(
             string Service,
             string UnitId,
             string? Image,
             bool IsRunning,
+            bool IsTransitioning,
             string? Problem);
 
         /// <summary>
@@ -330,9 +357,15 @@ namespace DockerUI.Api.Features.Apps
                 .OrderBy(service => service.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var state = units.Any(unit => unit.IsRunning)
-                ? AppState.Running
-                : AppState.Stopped;
+            // The roll-up of the units. A unit that says the runtime is bringing it up makes the card
+            // 'transitioning' even while other units of the same card are already up: a card that is
+            // partly up is a card in motion, and the units on the same response are what say how far
+            // that motion has got. A unit that is merely down is not: that is a stopped card.
+            var state = units.Any(unit => unit.IsTransitioning)
+                ? AppState.Transitioning
+                : units.Any(unit => unit.IsRunning)
+                    ? AppState.Running
+                    : AppState.Stopped;
 
             var perApp = settings.FindApp(key);
 
@@ -414,6 +447,7 @@ namespace DockerUI.Api.Features.Apps
                     container.Id,
                     container.Image,
                     IsRunningState(container.State),
+                    IsTransitioningContainer(container),
                     GetContainerProblem(container)))
                 .ToList();
 

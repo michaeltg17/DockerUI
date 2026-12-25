@@ -9,7 +9,7 @@ namespace E2E.Playwright;
 /// </summary>
 /// <remarks>
 /// A scenario's environment is a class fixture, so its classes bring it up once between them - except
-/// the basic scenario's, which is a collection fixture here: nine demo stacks plus a dashboard cost real
+/// the basic scenario's, which is a collection fixture here: its demo stacks plus a dashboard cost real
 /// time to bring up and tear down, and a dozen test classes talk to that same dashboard, so the run
 /// brings it up once for all of them. Every class that shares it puts its settings file back afterwards
 /// (see <see cref="E2E.Tests.Basic.ScenarioStateGuard"/>) - one environment for the whole run is only

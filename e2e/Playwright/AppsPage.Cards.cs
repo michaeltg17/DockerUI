@@ -141,7 +141,11 @@ public sealed partial class AppsPage
     /// <summary>The play overlay that appears when a stopped app's card is hovered.</summary>
     public ILocator CardPlayOverlay(string appName) => Card(appName).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = $"Start {appName}", Exact = true });
 
-    /// <summary>The progress bar inside the app icon; present only while a start/stop/restart is in flight.</summary>
+    /// <summary>
+    /// The progress bar inside the app icon: present while a start/stop/restart this page asked for is
+    /// in flight, and while a card reports the runtime's own transition (the state the dashboard did
+    /// not cause). The two look alike on purpose and differ in what they claim - see the card.
+    /// </summary>
     public ILocator CardProgressBar(string appName) => Card(appName).GetByRole(AriaRole.Progressbar, new LocatorGetByRoleOptions { Name = $"Updating {appName}", Exact = true });
 
     /// <summary>Waits until the given app's card has no start/stop/restart in flight (its progress bar is gone).</summary>

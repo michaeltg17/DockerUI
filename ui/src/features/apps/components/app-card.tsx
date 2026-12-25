@@ -91,7 +91,14 @@ export const AppCard = ({
   const [editing, setEditing] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const isRunning = app.state === 'running';
+  // A card is 'not stopped' while the runtime reports it running *or* in the middle of being brought
+  // up or taken down, and that is the difference its verbs care about: nothing needs a Start on a card
+  // that is already up, and a card the runtime is warming up still needs its Stop.
+  const isStopped = app.state === 'stopped';
+  // The runtime, not this client, says this card is in between. Nothing here was asked for, so it is
+  // not the progress bar below (which belongs to a verb in flight): the card states the runtime's own
+  // in-between state on a page that asked for nothing.
+  const isTransitioning = app.state === 'transitioning';
   // A runtime app (a docker stack or container, or a kubernetes workload or pod) has
   // live state and actions; shortcuts and lan findings do not.
   const isRuntimeApp = app.source === 'docker' || app.source === 'kubernetes';
@@ -110,12 +117,24 @@ export const AppCard = ({
   // As soon as a stop (or restart) is initiated the app is already treated
   // as not running, so the icon darkens immediately — before the daemon
   // reports the new state. A running app with a problem (crash-looping,
-  // unhealthy) gets the same stopped look.
-  const isDimmed = !isRunning || isStopping || isRestarting || problem !== null;
+  // unhealthy) gets the same stopped look. A card the runtime is still bringing
+  // up is not dimmed: a darkened icon would say 'nothing here is up' about a card
+  // that is moving, and its progress bar is the answer, not a darker one.
+  const isDimmed =
+    app.state === 'stopped' || isStopping || isRestarting || problem !== null;
 
   // Starting and restarting both move toward "running" (green); stopping moves
-  // away (red). A restart shows the same green as a start.
-  const progressColor = isStopping ? 'bg-red-500' : 'bg-green-500';
+  // away (red). A restart shows the same green as a start. Both of those are
+  // directions this client knows because it asked for them. A transition the
+  // runtime reports on its own has no direction to claim - the dashboard cannot
+  // tell a card being brought up from one being taken down - so it gets the
+  // dashboard's own accent, the colour the 'New' tag and the drop marker already
+  // use for "something is happening with this card".
+  const progressColor = isStopping
+    ? 'bg-red-500'
+    : !isBusy && isTransitioning
+      ? 'bg-primary'
+      : 'bg-green-500';
 
   // A left click fires 'click'; a middle (wheel) click fires 'auxclick' instead, so the
   // card listens to both and opens the app in a new tab either way.
@@ -322,7 +341,7 @@ export const AppCard = ({
       id: 'start',
       label: 'Start',
       icon: <Play className="size-4" aria-hidden="true" />,
-      disabled: isBusy || isRunning,
+      disabled: isBusy || !isStopped,
       isLoading: startApp.isPending,
       onSelect: () => void startApp.mutate(app.key),
     },
@@ -330,7 +349,7 @@ export const AppCard = ({
       id: 'stop',
       label: 'Stop',
       icon: <Square className="size-4" aria-hidden="true" />,
-      disabled: isBusy || !isRunning,
+      disabled: isBusy || isStopped,
       isLoading: stopApp.isPending,
       onSelect: () => void stopApp.mutate(app.key),
     },
@@ -343,7 +362,7 @@ export const AppCard = ({
           aria-hidden="true"
         />
       ),
-      disabled: isBusy || !isRunning,
+      disabled: isBusy || isStopped,
       isLoading: restartApp.isPending,
       onSelect: () => void restartApp.mutate(app.key),
     },
@@ -430,7 +449,7 @@ export const AppCard = ({
                   !
                 </span>
               )}
-              {isBusy && (
+              {(isBusy || isTransitioning) && (
                 <span
                   role="progressbar"
                   aria-label={`Updating ${app.displayName}`}

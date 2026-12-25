@@ -1,8 +1,27 @@
 namespace DockerUI.Api.Domain
 {
+    /// <summary>
+    /// The state a card shows: the roll-up of its units as the runtime reports them in this
+    /// reading. Nothing here is remembered between two readings and nothing here records that the
+    /// dashboard was asked to do something - there is no in-flight flag anywhere in the app.
+    /// </summary>
     internal enum AppState
     {
         Running,
+
+        /// <summary>
+        /// The runtime says this card is in the middle of being brought up: one of its units is
+        /// not ready yet and the runtime itself says so about that unit (the daemon's
+        /// <c>(health: starting)</c>, a pod that is Pending or being deleted). A card that is
+        /// only partly up is in motion too - that is what a roll-out looks like from outside it -
+        /// and the unit list on the same response is what says how far it has got.
+        /// A docker stop is deliberately not one of these: measured on Docker 29.10, a container
+        /// inside its stop grace keeps reporting <c>running</c>/<c>Up N seconds</c> with no marker
+        /// of any kind until the daemon kills it, so no reading can tell a stopping app from a
+        /// running one. Only the client that asked knows that.
+        /// </summary>
+        Transitioning,
+
         Stopped
     }
 

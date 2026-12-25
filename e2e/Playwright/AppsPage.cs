@@ -16,6 +16,11 @@ public sealed partial class AppsPage(IPage page)
 
     public const string RunningState = "running";
 
+    /// <summary>The state a card carries while the runtime itself says it is in between - a container
+    /// whose health check has not accepted it yet, a pod being scheduled or drained. No client asked
+    /// for anything for it to be true.</summary>
+    public const string TransitioningState = "transitioning";
+
     public const string StoppedState = "stopped";
 
     public IPage Page { get; } = page;

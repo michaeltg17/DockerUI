@@ -70,6 +70,7 @@ these things relate are in `## Conventions`; the table of which name changes whe
 | **image** | A container image reference a runtime publishes (`nginx:1.27`). An API call names it `containerImage`; `DockerUI:Icons[].Image` is a match pattern in that section's own schema. | the icon's own picture. On an icons endpoint a bare `image` reads that way, which is the one genuinely ambiguous seam this api had, and why the query value is spelled out. |
 | **catalog app id** | The key of an entry in an icon catalog - the built-in `app-icons.json` or this deployment's `DockerUI:Icons` (`radarr`, `postgres`). | a card name: the name path of the icon chain is a card's display name matched *against* catalog app ids (exact, then a similar one), not a lookup by name. |
 | **runtime** | The docker daemon and the kubernetes API - what is running now, read through the socket. `AppSource` is which one a card came from. | the dashboard's own record. What the app observed is `appstate.json`; what the runtime reports is never stored, and the runtime flow wins over a scan's list but not over a person's cards. |
+| **transitioning** | One of the three card states (`AppState`), and the only one not settled: the runtime says of one of the card's units that it is in between - the daemon's `(health: starting)`, a pod that is `Pending` or carries a deletion timestamp. Computed from this reading, stored nowhere. | a verb the dashboard was asked for. The in-flight bar a client draws (green/red, because it knows the direction) and this state (the accent colour, because it knows none) are two different claims. And a graceful stop is *not* one of these: a container inside its stop grace reports `running` with no marker at all. |
 | **known apps / newness** | The baseline of card keys the dashboard has seen (`KnownApps` in the state file). The first observation is the baseline; a card key that appears later badges as new. | a redeployed stack looking new because its container id changed. Pruning the baseline is what would cause that, so it only grows. |
 | **scenario** | One DockerUI instance plus its demo stacks under `e2e/scenarios` - the unit the suite starts, points a browser at and tears down. | a test. A test asks the dashboard through `ScenarioApiClient` and its own scenario's fixture, never through a hand-written file path or url. |
 | **endpoint** | A host and a port something answers on. A LAN scan's rows and a discovered card's key are that pair; dedup is by `(host, port)`. | a URL path or a card. One host serving two probed ports is two rows, and one card may be pointed at either. |
@@ -184,6 +185,24 @@ these things relate are in `## Conventions`; the table of which name changes whe
   reaches an existing install, every shortcut and LAN card that predates it badges once,
   because its key was never in a baseline that only ever held runtime cards; each clears
   on the first interaction, and no card is hidden or reordered by it.
+- A card's **state is what this reading says**, never what was asked: `AppState` is
+  `Running`/`Transitioning`/`Stopped`, `AppCatalog.AssembleApp` is the only place it is decided, and it is
+  decided from the units both runtimes already return (`RuntimeAppUnit.IsTransitioning`) — there is no
+  operation registry and nothing is remembered between two reads. `Transitioning` is only the runtime's own
+  marker: the daemon's `(health: starting)`, which a status line carries for the whole of a health check's
+  start period, or a pod that is `Pending` or carries a deletion timestamp (its drain). Three near-misses stay
+  out on purpose: `restarting` is the restart policy's backoff, which `GetContainerProblem` already names as
+  crash-looping; `created` may be a container nobody ever started, so calling it a transition would be this app
+  inventing an intention; and a **graceful stop has no marker at all** — measured on Docker 29.10, a container
+  inside its `stop_grace_period` keeps reporting `running` / `Up N seconds` in the list *and* in the inspect,
+  with no `(stopping)` of any kind, until the daemon kills it — so no reading can tell a stopping app from a
+  running one, and only the client that asked knows. The UI keeps the two claims apart the same way: the bar a
+  verb in flight draws is green or red because that client knows the direction, the bar for a runtime
+  transition uses the dashboard's accent because it claims none, such a card is not dimmed, and the verbs are
+  gated by `state === 'stopped'` rather than by `isRunning` — a card the runtime is bringing up still needs a
+  **Stop** and never a **Start**. The fixture that holds a transition open long enough to assert on it is
+  `e2e/scenarios/basic/stacks/warm-stack` (a health check with a day-long `start_period`, whose failing probes
+  the daemon ignores during that period); `CardStateTests` asks it both at the wire and in the page.
 - A card's identity is its **card key**, never a name: `AppKey` (`api/Domain/`) is the
   grammar (`Docker:<project>`, `Docker:<project>:<service>`, `Docker:Container:<name>`,
   `Kubernetes:<ns>:<Kind>:<name>`, `Shortcut:<name>`, `Lan:<host>:<port>`) and the only way
@@ -659,7 +678,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    observation is the baseline, so a scenario that wants no `New` badges needs no
    `KnownApps` in its file either.
  - E2E: the basic scenario's environment is a **collection** fixture, not a class one:
-   one dashboard and nine demo stacks for the whole run, because a dozen test classes
+   one dashboard and its demo stacks for the whole run, because a dozen test classes
    talk to that same card list, and bringing the environment up per class is the slowest
    thing in the suite (#255). Sharing it is only safe while no test leaves the dashboard
    changed for the next one, so every basic-scenario class implements `IAsyncLifetime`

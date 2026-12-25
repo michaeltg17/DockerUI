@@ -7,7 +7,8 @@ namespace E2E.Environments;
 public static class Scenarios
 {
     /// <summary>
-    /// Default settings. Covers every app state (running, stopped), the problem states
+    /// Default settings. Covers every app state (running, stopped, and the transitioning state a
+    /// health check inside its start period holds a service in), the problem states
     /// (crashed, crash-looping, unhealthy, failed start, never started, paused), a standalone
     /// container, icon resolution by stack name, search, the right-click action menu,
     /// state transitions, and opening apps.
@@ -26,6 +27,7 @@ public static class Scenarios
             "scenarios/basic/stacks/start-stack",
             "scenarios/basic/stacks/partial-stack",
             "scenarios/basic/stacks/crash-stack",
+            "scenarios/basic/stacks/warm-stack",
             "scenarios/basic/stacks/wavelog",
             "scenarios/basic/stacks/adguard",
             "scenarios/basic/stacks/ticker-stack",

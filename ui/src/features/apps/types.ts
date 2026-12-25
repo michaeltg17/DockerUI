@@ -1,4 +1,9 @@
-export type AppState = 'running' | 'stopped';
+/**
+ * What the runtime reported about this card in the current reading. 'transitioning' is the
+ * runtime's own in-between state (a health check that has not accepted a container yet, a pod
+ * being scheduled or drained) - never a record of a verb the dashboard was asked to run.
+ */
+export type AppState = 'running' | 'transitioning' | 'stopped';
 
 export type AppSource = 'docker' | 'kubernetes' | 'shortcut' | 'lan';
 

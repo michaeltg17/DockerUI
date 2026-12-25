@@ -480,6 +480,7 @@ namespace DockerUI.Api.Features.Apps.Runtime
                     UnitId(workload.Kind, workload.Namespace, pod.Metadata?.Name ?? workload.Name),
                     GetPodImage(pod),
                     IsPodRunning(pod),
+                    IsPodTransitioning(pod),
                     GetPodProblem(pod)))],
                 url,
                 null,
@@ -508,7 +509,13 @@ namespace DockerUI.Api.Features.Apps.Runtime
                 AppKey.Kubernetes(pod.Metadata?.NamespaceProperty ?? string.Empty, PodKind, name),
                 name,
                 AppSource.Kubernetes,
-                [new AppCatalog.RuntimeAppUnit(name, UnitId(PodKind, pod.Metadata?.NamespaceProperty, name), GetPodImage(pod), IsPodRunning(pod), GetPodProblem(pod))],
+                [new AppCatalog.RuntimeAppUnit(
+                    name,
+                    UnitId(PodKind, pod.Metadata?.NamespaceProperty, name),
+                    GetPodImage(pod),
+                    IsPodRunning(pod),
+                    IsPodTransitioning(pod),
+                    GetPodProblem(pod))],
                 url,
                 null,
                 pod.Spec?.Containers is { Count: > 0 } containers
@@ -1122,6 +1129,21 @@ namespace DockerUI.Api.Features.Apps.Runtime
         /// </summary>
         static bool IsPodUp(V1Pod pod) =>
             pod.Metadata?.DeletionTimestamp is null && IsPodRunning(pod);
+
+        /// <summary>
+        /// Whether the cluster says this pod is in the middle of being brought up or taken down,
+        /// rather than settled: it is Pending (not scheduled yet, its image is still being pulled,
+        /// its containers are being created - and the kubelet keeps retrying an image it cannot
+        /// pull), or it is being deleted (its deletion timestamp is set while the kubelet drains it,
+        /// which is the window its termination grace period lasts). Both are what the API reports on
+        /// the pod itself, so nothing is remembered between two reads, and both end by themselves.
+        /// A CrashLoopBackOff container is not one of these: its pod is in the Running phase and
+        /// <see cref="GetPodProblem"/> already names it, and a workload that keeps failing is a
+        /// steady state, not a transition.
+        /// </summary>
+        static bool IsPodTransitioning(V1Pod pod) =>
+            pod.Metadata?.DeletionTimestamp is not null ||
+                string.Equals(pod.Status?.Phase, PhasePending, StringComparison.Ordinal);
 
         static string? GetPodImage(V1Pod pod) =>
             pod.Spec?.Containers is { Count: > 0 } containers ? containers[0].Image : null;

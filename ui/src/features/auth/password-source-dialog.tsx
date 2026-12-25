@@ -7,7 +7,7 @@ type PasswordSourceDialogProps = {
 };
 
 const codeClass =
-  'rounded bg-accent px-1 py-0.5 font-mono text-xs text-accent-foreground';
+  'rounded-sm bg-accent px-1 py-0.5 font-mono text-xs text-accent-foreground';
 
 /**
  * Explains why a forgotten password is replaced rather than recovered: the

@@ -67,10 +67,10 @@ export const AppCard = ({
   onDragEnd,
 }: AppCardProps) => {
   const cardClasses = cn(
-    'group flex size-full flex-col items-center gap-3 rounded-2xl p-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    'group flex size-full flex-col items-center gap-3 rounded-2xl p-4 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden',
     // While dragging, the cursor hovers other cards and would light them up;
     // drop the hover highlight so only the dragged card looks active.
-    !dragActive && 'hover:bg-accent hover:shadow-sm',
+    !dragActive && 'hover:bg-accent hover:shadow-xs',
   );
 
   const cardDragProps = {
@@ -412,7 +412,7 @@ export const AppCard = ({
                       aria-hidden="true"
                     />
                   </span>
-                  <span className="absolute left-1/2 top-1/2 flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-slate-900/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  <span className="absolute top-1/2 left-1/2 flex size-10 -translate-1/2 items-center justify-center rounded-full bg-slate-900/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                     <Play
                       className="size-4 fill-white text-white"
                       aria-hidden="true"
@@ -425,7 +425,7 @@ export const AppCard = ({
                   role="img"
                   aria-label={problem}
                   title={problem}
-                  className="absolute -right-1 -top-1 flex size-6 items-center justify-center rounded-full bg-red-500 text-sm font-bold text-white"
+                  className="absolute -top-1 -right-1 flex size-6 items-center justify-center rounded-full bg-red-500 text-sm font-bold text-white"
                 >
                   !
                 </span>
@@ -446,7 +446,7 @@ export const AppCard = ({
               )}
             </div>
 
-            <h3 className="min-w-0 max-w-full truncate text-sm font-medium">
+            <h3 className="max-w-full min-w-0 truncate text-sm font-medium">
               {app.displayName}
             </h3>
             {showKeyHint && (
@@ -486,7 +486,7 @@ export const AppCard = ({
  */
 const NewTag = () => (
   // Centered on the icon's top edge: half the tag inside, half outside.
-  <span className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-primary-foreground">
+  <span className="absolute top-0 left-1/2 -translate-1/2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-wide text-primary-foreground uppercase">
     New
   </span>
 );

@@ -118,7 +118,7 @@ export const AppsPage = () => {
             // A right-click on the bar stays the browser's (copy and paste in the field): the
             // dashboard menu answers only for the area under the bar.
             onContextMenu={(event) => event.stopPropagation()}
-            className="sticky top-0 z-10 border-b border-border bg-header/85 text-header-foreground backdrop-blur-sm"
+            className="sticky top-0 z-10 border-b border-border bg-header/85 text-header-foreground backdrop-blur-xs"
           >
             <div className="mx-auto grid max-w-7xl grid-cols-[1fr_auto_1fr] items-center gap-3 px-6 py-4">
               <div aria-hidden="true" />

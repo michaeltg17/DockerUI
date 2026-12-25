@@ -146,7 +146,7 @@ export const IconPickerDialog = ({
             type="button"
             onClick={() => onSelect(path)}
             title={iconLabel(path)}
-            className="relative flex flex-col items-center gap-2 rounded-lg p-2 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="relative flex flex-col items-center gap-2 rounded-lg p-2 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
           >
             <AppIcon
               icon={path}
@@ -157,7 +157,7 @@ export const IconPickerDialog = ({
               {iconLabel(path)}
             </span>
             {selected === path && (
-              <span className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
+              <span className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
                 <Check className="size-3" aria-hidden="true" />
               </span>
             )}

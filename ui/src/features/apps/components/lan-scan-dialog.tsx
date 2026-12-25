@@ -399,7 +399,7 @@ const RowSection = ({
           onClick={() => onToggleOpen(id)}
           aria-expanded={!collapsed}
           data-section={id}
-          className="flex items-center gap-1 rounded-md p-1 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex items-center gap-1 rounded-md p-1 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
         >
           {collapsed ? (
             <ChevronRight className="size-4" aria-hidden="true" />
@@ -470,7 +470,7 @@ const SelectableRow = ({
     data-card-key={row.key}
     data-endpoint-kind={row.kind}
     onClick={onPick}
-    className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+    className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden ${
       selected
         ? 'border-primary bg-accent'
         : 'border-transparent hover:bg-accent/60'

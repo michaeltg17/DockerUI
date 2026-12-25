@@ -78,7 +78,7 @@ export const LogsDialog = ({
           type="button"
           onClick={() => void refetch()}
           aria-label="Refresh"
-          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
         >
           <RefreshCw
             className={cn('size-4', isFetching && 'animate-spin')}
@@ -101,7 +101,7 @@ export const LogsDialog = ({
             onChange={(event) => setTerm(event.target.value)}
             aria-label="Search logs"
             placeholder="Search these logs"
-            className="h-8 w-full max-w-xs rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="h-8 w-full max-w-xs rounded-md border border-input bg-transparent px-2 text-sm outline-hidden placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
           />
           {searching && result !== null && (
             // role=status: the count answers a term as it is typed, and a person who

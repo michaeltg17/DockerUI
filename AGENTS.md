@@ -130,7 +130,7 @@ these things relate are in `## Conventions`; the table of which name changes whe
   is outside `currentTarget`, which leaves the browser's own menu to that surface.
 - TypeScript: the top bar is **inside the panel it stays at the top of**. `app-page.tsx` puts
   `<header>` first in the scroll container it pins (`sticky top-0`, the theme's header colour at
-  85%, `backdrop-blur-sm`), so a row of cards travels *behind* the bar instead of ending at its
+  85%, `backdrop-blur-xs`), so a row of cards travels *behind* the bar instead of ending at its
   edge (#285) — a clipped row reads as a broken layout, and a bar outside the scroller can never
   blur what passes under it because it never passes under anything. Two things follow from that
   nesting and are each stated once: `scroll-pt-20` on the panel is what makes the browser's own
@@ -343,7 +343,19 @@ these things relate are in `## Conventions`; the table of which name changes whe
 - Both solutions build warning-free (`AnalysisMode=AllEnabledByDefault` +
   `TreatWarningsAsErrors`), so new code must not add analyzer warnings.
 - TypeScript: strict mode, kebab-case files/folders, LF line endings, `@/`
-  alias to `ui/src`, Tailwind with the shadcn-style tokens from `index.css`.
+  alias to `ui/src`. Tailwind is configured **in CSS**: the theme (the shadcn-style
+  colour tokens, the `xs` breakpoint, the two animations the dashboard draws) are
+  `@theme` blocks in `ui/src/index.css`, and the Vite plugin is the only wiring —
+  there is no `tailwind.config.*` to edit (#245). A utility's step name is what it
+  renders: v4 renamed the bare spellings, so `shadow-xs`, `rounded-sm` and `blur-xs`
+  are the values this app has always drawn, and `eslint --fix` — the lint plugin reads
+  that same `index.css`, which is why `cssConfigPath` is set in `ui/eslint.config.mjs` —
+  keeps class lists in the compiler's order.
+   A preflight difference is a rule to write, not a note to accept: v3 drew
+   `button, [role=button] { cursor: pointer }` (with `:disabled { cursor: default }`) and
+   `ol, ul, menu { margin: 0; padding: 0 }`, v4 does not, and since this dashboard is a grid of
+   `<button>` cards whose dialogs carry step lists, `index.css` re-declares all three in
+   `@layer base`.
 - TypeScript: text the interface says is written with typographic quotes — a no-match
   message that repeats what you typed — uses the literal characters (`“`, `”`, `…`,
   `—`, `’`), never HTML entities: the JSX transform decodes entities, so both work, and

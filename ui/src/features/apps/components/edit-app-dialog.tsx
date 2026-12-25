@@ -122,7 +122,7 @@ const EditAppDialogForm = ({
             type="button"
             onClick={() => setPickerOpen(true)}
             aria-label="Choose icon"
-            className="shrink-0 self-start rounded-2xl transition-shadow hover:ring-2 hover:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="shrink-0 self-start rounded-2xl transition-shadow hover:ring-2 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
           >
             <AppIcon
               icon={previewIcon}

@@ -20,7 +20,7 @@ type HiddenAppsDialogProps = {
 // not dimmed: dimming and then snapping back is the flash that read as a
 // strange animation, and the card is removed as soon as the request settles.
 const cardClasses =
-  'group flex size-full flex-col items-center gap-3 rounded-2xl p-4 transition-colors hover:bg-accent hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
+  'group flex size-full flex-col items-center gap-3 rounded-2xl p-4 transition-colors hover:bg-accent hover:shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
 
 export const HiddenAppsDialog = ({ open, onClose }: HiddenAppsDialogProps) => {
   if (!open) return null;

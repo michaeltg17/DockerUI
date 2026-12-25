@@ -53,7 +53,7 @@ export const HuePicker = ({ selected, onSelect, onAuto }: HuePickerProps) => (
           aria-pressed={selected === hue}
           onClick={() => onSelect(hue)}
           className={cn(
-            'flex size-5 items-center justify-center rounded-full transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'flex size-5 items-center justify-center rounded-full transition-shadow focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden',
             selected === hue
               ? 'ring-2 ring-primary ring-offset-2 ring-offset-background'
               : 'hover:ring-1 hover:ring-ring',

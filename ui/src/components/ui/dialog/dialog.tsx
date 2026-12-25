@@ -132,7 +132,7 @@ export const Dialog = ({
     <div
       className={cn(
         'fixed inset-0 flex items-center justify-center bg-black/40 p-6',
-        layered ? 'z-[60]' : 'z-50',
+        layered ? 'z-60' : 'z-50',
       )}
       role="presentation"
       onPointerDown={(event) => {
@@ -152,7 +152,7 @@ export const Dialog = ({
           // The height bound is what makes that true rather than only intended:
           // a centered panel with no bound just grows past a short window and
           // its top - the title, the first field - becomes unreachable.
-          'w-full max-h-full max-w-md overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-lg',
+          'max-h-full w-full max-w-md overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-lg',
           className,
         )}
       >
@@ -166,7 +166,7 @@ export const Dialog = ({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
             >
               <X className="size-4" aria-hidden="true" />
             </button>

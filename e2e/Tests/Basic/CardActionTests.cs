@@ -411,17 +411,50 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
 
+        var red = await PaletteColorAsync(apps, "bg-red-500");
+        var green = await PaletteColorAsync(apps, "bg-green-500");
+        red.Should().NotBeEmpty("because the page knows what a red fill is");
+        red.Should().NotBe(green, "because red and green are different colors, so the two comparisons below can fail");
+
         var menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
         var stopColor = await CaptureProgressColorAsync(apps, "solo-stack", AppsPage.StoppedState);
-        stopColor.Should().Be("rgb(239, 68, 68)", "because the progress bar is red while the app stops");
+        stopColor.Should().Be(red, "because the progress bar is red while the app stops");
         await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
 
         menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Start").ClickAsync();
         var startColor = await CaptureProgressColorAsync(apps, "solo-stack", AppsPage.RunningState);
-        startColor.Should().Be("rgb(34, 197, 94)", "because the progress bar is green while the app starts");
+        startColor.Should().Be(green, "because the progress bar is green while the app starts");
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
+    }
+
+    /// <summary>
+    /// Returns the computed background color of an offscreen element carrying <paramref
+    /// name="className"/>. The card's progress bar is styled by a Tailwind palette class, and a
+    /// palette color is a name whose value the framework chooses: v3 wrote red-500 as
+    /// <c>rgb(239, 68, 68)</c>, v4 writes it as <c>oklch(…)</c>. Asking the page for that one
+    /// class is what lets this assert "the bar is red" without spelling a color space that the
+    /// UI does not own.
+    /// </summary>
+    static async Task<string> PaletteColorAsync(AppsPage apps, string className)
+    {
+        return await apps.Page.EvaluateAsync<string>(
+            """
+            (cls) => {
+              let probe = document.getElementById('e2e-color-probe');
+              if (probe === null) {
+                probe = document.createElement('span');
+                probe.id = 'e2e-color-probe';
+                probe.style.position = 'fixed';
+                probe.style.left = '-10000px';
+                document.body.append(probe);
+              }
+              probe.className = cls;
+              return getComputedStyle(probe).backgroundColor;
+            }
+            """,
+            className);
     }
 
     /// <summary>

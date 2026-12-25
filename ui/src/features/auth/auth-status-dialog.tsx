@@ -9,7 +9,7 @@ type AuthStatusDialogProps = {
 };
 
 const codeClass =
-  'rounded bg-accent px-1 py-0.5 font-mono text-xs text-accent-foreground';
+  'rounded-sm bg-accent px-1 py-0.5 font-mono text-xs text-accent-foreground';
 
 /**
  * What the dashboard knows about its own authentication, read-only: the mode,

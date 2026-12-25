@@ -127,8 +127,9 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
         {
             // A shortcut added through its dialog is a card that just appeared, and it is tagged like
             // one: the same cue for a link someone typed as for a stack that was just deployed.
-            var dialog = await apps.OpenAddShortcutDialogAsync(name, "https://example.com/new");
-            await AppsPage.SubmitShortcutDialogAsync(dialog);
+            var dialog = await apps.OpenAddEditShortcutDialogAsync();
+            await dialog.FillAsync(name, "https://example.com/new");
+            await dialog.SubmitAsync();
 
             await apps.WaitForAppAsync(name);
             await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });

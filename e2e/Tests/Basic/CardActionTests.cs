@@ -49,13 +49,12 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
         var cardMenu = await apps.OpenCardMenuAsync("web-stack");
         await AppsPage.MenuItem(cardMenu, "View logs").ClickAsync();
 
-        var logs = apps.LogsDialog("web-stack logs");
-        await logs.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var logs = await apps.OpenLogsDialogAsync("web-stack logs");
 
-        await logs.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right });
+        await logs.Root.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right });
         await AssertNoContextMenuOpensAsync(apps, "web-stack", "a single right-click in the logs panel");
 
-        await logs.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right, ClickCount = 2 });
+        await logs.Root.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right, ClickCount = 2 });
         await AssertNoContextMenuOpensAsync(apps, "web-stack", "a double right-click in the logs panel");
     }
 

@@ -88,7 +88,7 @@ public sealed class OpenModeScenarioTests(BasicEnvironment environment, BrowserF
         // The menu still reports how it authenticates: 'open' is a mode an operator chose, and the
         // card is where a dashboard that should have a credential says how to turn one on.
         var dialog = await page.OpenAuthenticationDialogAsync();
-        (await dialog.InnerTextAsync())
+        (await dialog.TextAsync())
             .Should().Contain("open to anyone", "because the card states the mode the settings chose")
             .And.Contain("Restart the container", "because turning a password on is a deployment action, not an in-dashboard one");
     }

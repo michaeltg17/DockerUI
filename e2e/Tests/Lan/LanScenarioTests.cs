@@ -631,32 +631,167 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.OpenLanScannerAsync();
+        var scan = await apps.OpenLanScannerAsync();
 
         // The field starts from the subnet the settings saved, which is what makes the dialog safe to open
         // on a machine whose real LAN is not the one under test.
-        (await apps.LanScanDialog.GetByLabel("Subnet").InputValueAsync()).Should().Be(Subnet,
+        (await scan.SubnetField.InputValueAsync()).Should().Be(Subnet,
             "because the saved subnet is the dialog's starting point");
 
-        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
-        await apps.WaitForScanToFinishAsync();
+        await scan.StartScanAsync(Subnet, WebPort, WebPort);
+        await scan.WaitFinishedAsync();
 
-        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.Row($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         // Seven rows: every demo in the /28 that answers HTTP on port 80 - the plain one, the one a
         // shortcut already opens, the titleless and meta ones, the bad-charset one, the multi-port one and
         // the placeholder whose page names itself by a status. No other address in the subnet answers there:
         // lan-dedup is on 8090, lan-unlisted on 3000, lan-raw speaks no HTTP on 445.
-        await apps.LanScanStatus.GetByText("7 endpoints in the list").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.Status.GetByText("7 endpoints in the list").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // The endpoints a card already opens are in a section of their own, closed until opened, and they
         // are not choices: selecting one would add a second card for an address the dashboard opens.
-        await apps.OpenScanSectionAsync("covered");
-        await apps.LanScanRow($"Lan:{ShortcutIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await apps.LanScanRow($"Lan:{ShortcutIp}:{WebPort}").GetByRole(AriaRole.Option).CountAsync())
+        await scan.OpenSectionAsync("covered");
+        await scan.Row($"Lan:{ShortcutIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.Row($"Lan:{ShortcutIp}:{WebPort}").GetByRole(AriaRole.Option).CountAsync())
             .Should().Be(0, "because a covered endpoint is not selectable");
-        await apps.LanScanRow($"Lan:{ShortcutIp}:{WebPort}")
+        await scan.Row($"Lan:{ShortcutIp}:{WebPort}")
             .GetByText($"a shortcut opens this address: {ShortcutName}")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+    }
+
+    [Fact]
+    public async Task The_dialog_refuses_a_field_that_cannot_describe_a_run()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await apps.OpenLanScannerAsync();
+
+        // A run is asked for in words a person types, so the dialog decides what it can start and says why
+        // when it cannot. Words that are no address at all are refused as the shape they are.
+        await scan.SubnetField.FillAsync("not-a-network");
+        await scan.FieldError(LanScanDialog.NotACidrError)
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.StartScanButton.IsDisabledAsync())
+            .Should().BeTrue("because a value the dialog refuses is never started");
+        (await scan.SubnetField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the field itself says it is the one that is wrong");
+
+        // A bare address and an impossible prefix are the other two ways of being wrong about the same
+        // field: one names a single host, the other a network longer than an IPv4 address. Both are
+        // answered with the range a prefix may be, because that is the part the typed value lacks.
+        await scan.SubnetField.FillAsync("10.140.0.2");
+        await scan.FieldError(LanScanDialog.BadPrefixError)
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.SubnetField.FillAsync("10.140.0.0/33");
+        await scan.FieldError(LanScanDialog.BadPrefixError)
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.StartScanButton.IsDisabledAsync())
+            .Should().BeTrue("because an impossible prefix is not a range to sweep");
+
+        // The port fields answer for the pair, not for themselves: 'from 900 to 80' is the mistake, so the
+        // dialog says it once while marking both fields, and the subnet field keeps saying it is fine.
+        await scan.SubnetField.FillAsync(Subnet);
+        await scan.PortsFromField.FillAsync("900");
+        await scan.PortsToField.FillAsync("80");
+        await scan.FieldError(LanScanDialog.ReversedPortsError)
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.StartScanButton.IsDisabledAsync())
+            .Should().BeTrue("because a range that starts past its end would answer with an empty list");
+        (await scan.PortsFromField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
+        (await scan.PortsToField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
+        (await scan.SubnetField.GetAttributeAsync("aria-invalid"))
+            .Should().NotBe("true", "because the subnet field is not the one being refused");
+
+        await scan.CloseAsync();
+    }
+
+    [Fact]
+    public async Task The_dialog_says_what_an_empty_field_asks_for()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await apps.OpenLanScannerAsync();
+
+        // An empty subnet is not missing information: it is the default network, and the dialog says so
+        // where the field is - which is also what makes the placeholder a hint rather than a guess.
+        (await scan.SubnetField.GetAttributeAsync("placeholder"))
+            .Should().Be(LanScanDialog.DefaultSubnet, "because the value an empty field means is named on the field");
+        await scan.Root.GetByText(LanScanDialog.EmptyFieldsHint, new LocatorGetByTextOptions { Exact = true })
+            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
+
+        // Clearing the field is the same empty value, and the verb stays available: a person who wants
+        // the default network should not have to type it.
+        await scan.SubnetField.FillAsync(string.Empty);
+        (await scan.StartScanButton.IsEnabledAsync())
+            .Should().BeTrue("because an empty subnet asks for the default one, it is not an unfilled form");
+        (await scan.FieldError(LanScanDialog.NotACidrError).CountAsync())
+            .Should().Be(0, "because nothing was refused");
+
+        await scan.CloseAsync();
+    }
+
+    [Fact]
+    public async Task An_empty_subnet_field_asks_for_the_default_network()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await apps.OpenLanScannerAsync();
+
+        // The field opens on this deployment's network, so clearing it is a choice with a meaning rather
+        // than an unfilled form: the home network the dialog names in its hint and on the field.
+        await scan.SubnetField.FillAsync(string.Empty);
+        await scan.StartScanAsync();
+
+        // The claim is about the run that was started: the snapshot's options are what the dashboard says
+        // it was asked for, so an empty field is answered by the default range and not by a refusal.
+        await scan.Status.GetByText("Looking for hosts")
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var snapshot = JsonElement.Parse(await GetJsonAsync("api/lan/scan"));
+        snapshot.GetProperty("options").GetProperty("subnet").GetString()
+            .Should().Be(LanScanDialog.DefaultSubnet, "because an empty field asks for the network the dialog names");
+
+        // Two hundred and fifty-four addresses across every port is minutes of work nobody asked for, so
+        // the run is stopped where it stands - the same verb the dialog shows.
+        await scan.CancelScanAsync();
+        await WaitForScanToSettleAsync();
+    }
+
+    [Fact]
+    public async Task The_dialog_opens_on_the_saved_subnet_and_leaves_it_alone()
+    {
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await apps.OpenLanScannerAsync();
+
+        // The field starts from what this deployment says its network is. `DockerUI:Lan:Subnet` is the
+        // one setting about the network; the dialog reads it and asks nothing of the file.
+        (await scan.SubnetField.InputValueAsync())
+            .Should().Be(Subnet, "because the dialog opens on the network this dashboard was told it is on");
+
+        await scan.SubnetField.FillAsync("172.20.0.0/24");
+
+        // And it stays what the file says: the subnet field is what a run is asked for, not a setting, so
+        // a value typed and never started changes nothing. Leaving is the header's close - this dialog's
+        // 'Cancel' stops a run, it does not close the panel.
+        await scan.CloseAsync();
+
+        using var settings = await environment.ReadSettingsDocumentAsync(TestContext.Current.CancellationToken);
+        settings.RootElement.GetProperty("DockerUI").GetProperty("Lan").GetProperty("Subnet").GetString()
+            .Should().Be(Subnet, "because typing in the dialog is not a decision about the deployment");
     }
 
     [Fact]
@@ -667,17 +802,17 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.OpenLanScannerAsync();
-        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
-        await apps.WaitForScanToFinishAsync();
+        var scan = await apps.OpenLanScannerAsync();
+        await scan.StartScanAsync(Subnet, WebPort, WebPort);
+        await scan.WaitFinishedAsync();
 
         var first = $"Lan:{ServiceIp}:{WebPort}";
         var second = $"Lan:{MetaIp}:{WebPort}";
-        await apps.SelectScanRowAsync(first);
-        await apps.LanScanRow(second).ClickAsync(new LocatorClickOptions { Modifiers = [KeyboardModifier.ControlOrMeta] });
+        await scan.SelectRowAsync(first);
+        await scan.Row(second).ClickAsync(new LocatorClickOptions { Modifiers = [KeyboardModifier.ControlOrMeta] });
 
-        await apps.LanScanDialog.GetByText("2 selected").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.AddSelectedRowsAsync(2);
+        await scan.Root.GetByText("2 selected").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.AddSelectedRowsAsync(2);
 
         await WaitForCardAsync(first);
         await WaitForCardAsync(second);
@@ -688,7 +823,7 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.WaitForAppAsync(MetaTitle);
 
         // And the two rows are gone from the list, because they are cards now.
-        (await apps.LanScanRow(first).CountAsync()).Should().Be(0, "because a row a card was made for is not offered again");
+        (await scan.Row(first).CountAsync()).Should().Be(0, "because a row a card was made for is not offered again");
     }
 
     [Fact]
@@ -699,12 +834,12 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.OpenLanScannerAsync();
-        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
-        await apps.WaitForScanToFinishAsync();
+        var scan = await apps.OpenLanScannerAsync();
+        await scan.StartScanAsync(Subnet, WebPort, WebPort);
+        await scan.WaitFinishedAsync();
 
-        await apps.SelectScanRowAsync($"Lan:{TitlelessIp}:{WebPort}");
-        await apps.HideSelectedRowsAsync(1);
+        await scan.SelectRowAsync($"Lan:{TitlelessIp}:{WebPort}");
+        await scan.HideSelectedRowsAsync(1);
 
         // The click is not the write. Waiting for the verb's own answer - the card listed as hidden -
         // is what makes reading the files it wrote a claim about the verb rather than a race with it.
@@ -728,20 +863,19 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.OpenLanScannerAsync();
-        await apps.StartScanInDialogAsync(Subnet, WebPort, WebPort);
-        await apps.WaitForScanToFinishAsync();
-        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var scan = await apps.OpenLanScannerAsync();
+        await scan.StartScanAsync(Subnet, WebPort, WebPort);
+        await scan.WaitFinishedAsync();
+        await scan.Row($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // A scan outlives the dialog it was started from: closing the window stops nobody, and reopening
         // it reads the same list instead of asking the network again.
-        await apps.LanScanDialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Close" }).ClickAsync();
-        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.CloseAsync();
 
-        await apps.OpenLanScannerAsync();
-        await apps.LanScanStatus.GetByText("Scan finished").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.LanScanRow($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await apps.LanScanStatus.GetByText("Looking for hosts").CountAsync())
+        scan = await apps.OpenLanScannerAsync();
+        await scan.Status.GetByText("Scan finished").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.Row($"Lan:{ServiceIp}:{WebPort}").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.Status.GetByText("Looking for hosts").CountAsync())
             .Should().Be(0, "because opening a dialog does not start a scan");
     }
 
@@ -753,14 +887,14 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
         await apps.LoadAsync(environment.BaseUrl);
         await ResetDiscoveryAsync();
 
-        await apps.OpenLanScannerAsync();
-        await apps.StartScanInDialogAsync(Subnet);
+        var scan = await apps.OpenLanScannerAsync();
+        await scan.StartScanAsync(Subnet);
 
         // Every port of a whole /28 is minutes of work, so the scan is still going when Cancel is clicked.
-        await apps.LanScanStatus.GetByText("Sweeping ports").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.CancelScanInDialogAsync();
+        await scan.Status.GetByText("Sweeping ports").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.CancelScanAsync();
 
-        await apps.LanScanStatus.GetByText("Scan stopped").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await scan.Status.GetByText("Scan stopped").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         var snapshot = await WaitForScanToSettleAsync();
         snapshot.GetProperty("stage").GetString().Should().Be("cancelled", "because the dialog's Cancel is the same verb the api answers");

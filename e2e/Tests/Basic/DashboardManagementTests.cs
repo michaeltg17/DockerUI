@@ -104,14 +104,14 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
 
         // This scenario sets no 'DockerUI:Lan:Subnet', so the dialog opens with an empty field: a scan is
         // asked for, not configured, and nobody's idea of a home network is quietly assumed.
-        await apps.OpenLanScannerAsync();
-        (await apps.LanScanDialog.GetByLabel("Subnet").InputValueAsync())
+        var scan = await apps.OpenLanScannerAsync();
+        (await scan.SubnetField.InputValueAsync())
             .Should().BeEmpty("because nothing is saved to prefill, and no hidden default belongs in a field a person reads");
 
         // The empty field is the api's default subnet - one default, stated in both places it is read. The
         // scan is stopped where it stands: what is checked here is what a scan changes, which is nothing.
-        await apps.StartScanInDialogAsync(string.Empty);
-        await apps.LanScanStatus.GetByText("Looking for hosts")
+        await scan.StartScanAsync(string.Empty);
+        await scan.Status.GetByText("Looking for hosts")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         using var client = new ScenarioApiClient(environment);
@@ -119,8 +119,8 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         snapshot.GetProperty("options").GetProperty("subnet").GetString()
             .Should().Be("192.168.1.0/24", "because an empty field means the default subnet the dialog names");
 
-        await apps.CancelScanInDialogAsync();
-        await apps.LanScanStatus.GetByText("Scan stopped")
+        await scan.CancelScanAsync();
+        await scan.Status.GetByText("Scan stopped")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         (await environment.ReadSettingsAsync(TestContext.Current.CancellationToken))

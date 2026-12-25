@@ -80,20 +80,15 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .BeGreaterThan(0, "because the test needs a scrollable panel behind the dialog");
 
         // The icon picker is a dialog with its own tall scrollbar.
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync();
+        var dialog = await apps.OpenEditDialogAsync("web-stack");
+        var picker = await dialog.OpenIconPickerAsync();
 
-        var pickerBox = await picker.BoundingBoxAsync();
+        var pickerBox = await picker.Root.BoundingBoxAsync();
         pickerBox.Should().NotBeNull();
 
         // Max the picker's scrollbar, then wheel with the mouse inside it: the
         // dialog's scroll must not chain to the panel behind.
-        var grid = picker.Locator(".grid.overflow-auto");
+        var grid = picker.IconGrid;
         await grid.EvaluateAsync("element => { element.scrollTop = element.scrollHeight; }");
         var wheelX = (float)(pickerBox!.X + (pickerBox!.Width / 2));
         var wheelY = (float)(pickerBox!.Y + (pickerBox!.Height * 0.75));

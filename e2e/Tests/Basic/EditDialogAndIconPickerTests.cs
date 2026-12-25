@@ -52,16 +52,13 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         originalIcon.Should().NotBeNull("because web-stack's images have built-in icons");
 
         // Change the display name, icon, and url from the app's own menu.
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        var dialog = await apps.OpenEditDialogAsync("web-stack");
+        await dialog.NameField
             .FillAsync("My Stack");
-        var icon = await apps.PickFirstIconAsync(dialog);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        var icon = await dialog.PickFirstIconAsync();
+        await dialog.UrlField
             .FillAsync("example.org");
-        await AppsPage.SaveEditAsync(dialog);
+        await dialog.SaveAsync();
 
         // The card now shows the display name and the chosen icon; the project name is gone.
         await apps.Card("web-stack").WaitForAsync(
@@ -88,16 +85,13 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
 
         // Restore the card by taking back what was set: an empty name and url and 'Auto' in the
         // picker are removals, not values, so nothing of this test survives in the settings file.
-        await apps.OpenEditDialogAsync("My Stack");
-        var restore = apps.EditAppDialog("My Stack");
-        await restore
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        var restore = await apps.OpenEditDialogAsync("My Stack");
+        await restore.NameField
             .FillAsync("");
-        await apps.ChooseIconStateAsync(restore, "Auto");
-        await restore
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        await restore.ChooseIconStateAsync("Auto");
+        await restore.UrlField
             .FillAsync("");
-        await AppsPage.SaveEditAsync(restore);
+        await restore.SaveAsync();
 
         // The card shows the icon its own images resolve again, and the settings file holds no
         // entry for it: an untouched form writes no override.
@@ -136,18 +130,13 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
 
         // 'None' is the operator's own answer, so it stays a setting of its own: it hides the
         // resolved icon and writes an explicit empty one, which is not the same as auto.
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-        var picker = apps.IconPicker();
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        (await AppsPage.MarksIconStateAsync(picker, "Auto"))
+        var dialog = await apps.OpenEditDialogAsync("web-stack");
+        var picker = await dialog.OpenIconPickerAsync();
+        (await picker.IsStateMarkedAsync("Auto"))
             .Should().BeTrue("because the card follows its images while nothing overrides its icon");
-        await picker
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "None", Exact = true })
+        await picker.NoneButton
             .ClickAsync();
-        await AppsPage.SaveEditAsync(dialog);
+        await dialog.SaveAsync();
 
         // The card drops the image (falling back to its initials tile) and the API reports no icon.
         await apps.CardIconImage("web-stack").WaitForAsync(
@@ -161,21 +150,15 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             .Should().Be(string.Empty, "because an explicit no-icon is kept apart from a card that follows its runtime");
 
         // Reopening the picker shows which of the two the card holds: 'None' is marked, 'Auto' is not.
-        await apps.OpenEditDialogAsync("web-stack");
-        var again = apps.EditAppDialog("web-stack");
-        var againPicker = apps.IconPicker();
-        await again
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        (await AppsPage.MarksIconStateAsync(againPicker, "Auto")).Should().BeFalse();
-        (await AppsPage.MarksIconStateAsync(againPicker, "None")).Should().BeTrue();
+        var again = await apps.OpenEditDialogAsync("web-stack");
+        var againPicker = await again.OpenIconPickerAsync();
+        (await againPicker.IsStateMarkedAsync("Auto")).Should().BeFalse();
+        (await againPicker.IsStateMarkedAsync("None")).Should().BeTrue();
 
         // 'Auto' removes that setting instead of pinning the icon it would suggest: the member is
         // gone from the file and the card follows its images again.
-        await againPicker
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Auto", Exact = true })
-            .ClickAsync();
-        await AppsPage.SaveEditAsync(again);
+        await againPicker.ChooseStateAsync("Auto");
+        await again.SaveAsync();
 
         await apps.CardIconImage("web-stack").WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
@@ -195,45 +178,25 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await picker
-            .GetByRole(AriaRole.Searchbox, new LocatorGetByRoleOptions { Name = "Search icons by name", Exact = true })
-            .FillAsync("adguard");
-
-        var icon = picker.Locator("img[src='/icons/adguard-home.svg']");
-        await icon.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await icon.CountAsync()).Should().Be(1, "because 'adguard' only matches the adguard-home icon");
-        (await picker.Locator("img").CountAsync()).Should().Be(1, "because the search filters the icon grid");
-
-        await icon.ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        (await dialog.Locator("img[src='/icons/adguard-home.svg']").CountAsync())
-            .Should().Be(1, "because the chosen icon is previewed next to the name and url fields");
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
+        var picker = await dialog.OpenIconPickerAsync();
 
         const string name = "E2E Picked Icon";
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("https://example.com/picked");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await picker.SearchAsync("adguard");
+
+        var icon = picker.IconTile("/icons/adguard-home.svg");
+        await icon.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await icon.CountAsync()).Should().Be(1, "because 'adguard' only matches the adguard-home icon");
+        (await picker.IconGrid.Locator("img").CountAsync()).Should().Be(1, "because the search filters the icon grid");
+
+        await icon.ClickAsync();
+        await picker.WaitClosedAsync();
+
+        (await dialog.PreviewImage("/icons/adguard-home.svg").CountAsync())
+            .Should().Be(1, "because the chosen icon is previewed next to the name and url fields");
+
+        await dialog.FillAsync(name: name, url: "https://example.com/picked");
+        await dialog.SubmitAsync();
         await apps.WaitForAppAsync(name);
 
         (await apps.CardIconImage(name).CountAsync())
@@ -250,37 +213,24 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
         // The picker offers the choice automatically: it asks the api to resolve the
         // icon from the shortcut's name, exactly as app cards resolve theirs.
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("AdGuard");
+        await dialog.NameField.FillAsync("AdGuard");
 
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var auto = picker.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Auto", Exact = true });
-        await auto
+        var picker = await dialog.OpenIconPickerAsync();
+        await picker.AutoButton
             .Locator("img[src='/icons/adguard-home.svg']")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        await auto.ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await picker.AutoButton.ClickAsync();
+        await picker.WaitClosedAsync();
 
-        (await dialog.Locator("img[src='/icons/adguard-home.svg']").CountAsync())
+        (await dialog.PreviewImage("/icons/adguard-home.svg").CountAsync())
             .Should().Be(1, "because the auto pick previews the matched icon in the dialog");
 
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
+        await dialog.CancelAsync();
     }
 
     [Fact]
@@ -308,30 +258,22 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         var cardIcon = await apps.CardIconImage("web-stack").GetAttributeAsync("src");
         cardIcon.Should().NotBeNull("because web-stack's images have built-in icons");
 
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.IconPicker();
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var dialog = await apps.OpenEditDialogAsync("web-stack");
+        var picker = await dialog.OpenIconPickerAsync();
 
         // The picker resolves an icon from the card's images too, and offers it on the Auto button -
         // which is marked, because following the runtime is this card's current answer.
-        var auto = picker.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Auto", Exact = true });
-        await auto.Locator("img").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await AppsPage.MarksIconStateAsync(picker, "Auto"))
+        await picker.AutoButton.Locator("img").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await picker.IsStateMarkedAsync("Auto"))
             .Should().BeTrue("because nothing overrides this card's icon");
 
-        await auto.ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await picker.AutoButton.ClickAsync();
+        await picker.WaitClosedAsync();
 
-        (await dialog.Locator($"img[src='{cardIcon}']").CountAsync())
+        (await dialog.PreviewImage(cardIcon!).CountAsync())
             .Should().Be(1, "because Auto leaves no icon set, so the dialog shows what the card already shows");
 
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
+        await dialog.CancelAsync();
     }
 
     [Fact]
@@ -342,46 +284,31 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
+        var picker = await dialog.OpenIconPickerAsync();
 
         // The picker opens with the full icon grid; the search filtering it down must not
         // make the dialog shrink.
-        var heightBefore = await DialogHeightAsync(picker);
+        var heightBefore = await DialogHeightAsync(picker.Root);
 
-        await picker
-            .GetByRole(AriaRole.Searchbox, new LocatorGetByRoleOptions { Name = "Search icons by name", Exact = true })
-            .FillAsync("adguard");
+        await picker.SearchAsync("adguard");
 
         var cancellationToken = TestContext.Current.CancellationToken;
         var deadline = DateTime.UtcNow.AddMilliseconds(AppsPage.StateChangeTimeoutMs);
-        while (await picker.Locator("img").CountAsync() != 1)
+        while (await picker.IconGrid.Locator("img").CountAsync() != 1)
         {
             if (DateTime.UtcNow >= deadline)
                 throw new TimeoutException("The icon picker did not filter to a single icon.");
             await Task.Delay(100, cancellationToken);
         }
 
-        (await DialogHeightAsync(picker)).Should()
+        (await DialogHeightAsync(picker.Root)).Should()
             .Be(heightBefore, "because the icon picker keeps the size it opened with");
 
-        await picker
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "None", Exact = true })
-            .ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await picker.ChooseStateAsync("None");
+        await picker.WaitClosedAsync();
+        await dialog.CancelAsync();
+        await dialog.WaitClosedAsync();
     }
 
     [Fact]

@@ -44,13 +44,13 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
 
         // The dashboard menu's "View hidden apps" then lists it.
         var dialog = await apps.OpenHiddenAppsDialogAsync();
-        await dialog.WaitForAsync();
-        await dialog
+        await dialog.Root.WaitForAsync();
+        await dialog.Root
             .GetByText("web-stack", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync();
 
         // Showing it from the dialog brings the card back to the dashboard.
-        await AppsPage.ShowHiddenAppAsync(dialog, "web-stack");
+        await dialog.ShowAppAsync("web-stack");
         await apps.WaitForAppAsync("web-stack");
 
         // Showing it again drops the 'Hidden' override entirely: false is the default,
@@ -116,17 +116,17 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
 
         // The dashboard menu's "View hidden apps" then lists it.
         var dialog = await apps.OpenHiddenAppsDialogAsync();
-        await dialog.WaitForAsync();
-        await dialog
+        await dialog.Root.WaitForAsync();
+        await dialog.Root
             .GetByText(name, new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync();
 
         // Showing it from the dialog brings the card back to the dashboard.
-        await AppsPage.ShowHiddenAppAsync(dialog, name);
+        await dialog.ShowAppAsync(name);
 
         // Close the dialog so the card menu is clickable again.
         await apps.ClickDialogBackdropAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.WaitClosedAsync();
 
         await apps.WaitForAppAsync(name);
         await apps.DeleteShortcutAsync(name);
@@ -144,21 +144,18 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
         await apps.HideAppAsync("solo-stack");
 
         var dialog = await apps.OpenHiddenAppsDialogAsync();
-        var showButton = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Show solo-stack", Exact = true });
+        var showButton = dialog.ShowButton("solo-stack");
         await showButton.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // Reshowing the app empties the list, but the dialog must keep the size it opened with.
-        var heightBefore = await DialogHeightAsync(dialog);
-        await AppsPage.ShowHiddenAppAsync(dialog, "solo-stack");
+        var heightBefore = await DialogHeightAsync(dialog.Root);
+        await dialog.ShowAppAsync("solo-stack");
         await showButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
-        (await DialogHeightAsync(dialog)).Should()
+        (await DialogHeightAsync(dialog.Root)).Should()
             .Be(heightBefore, "because the hidden apps dialog keeps the size it opened with");
 
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Close", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.CloseAsync();
     }
 
     [Fact]
@@ -172,7 +169,7 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
         await apps.HideAppAsync("solo-stack");
 
         var dialog = await apps.OpenHiddenAppsDialogAsync();
-        var showButton = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Show solo-stack", Exact = true });
+        var showButton = dialog.ShowButton("solo-stack");
         await showButton.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // Stretch the visibility round-trip so the in-flight window is wide enough to

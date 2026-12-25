@@ -109,9 +109,8 @@ public sealed partial class HashFileScenarioTests
 
         // A user who cannot get in is not offered a reset: the card says the password is the
         // deployment's file, which is the honest answer and the one that leads to the operator.
-        await page.PasswordSourceLink.ClickAsync();
-        await page.PasswordSourceDialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await page.PasswordSourceDialog.InnerTextAsync())
+        var source = await page.OpenPasswordSourceDialogAsync();
+        (await source.TextAsync())
             .Should().Contain("file", "because the credential is the deployment's file, not a value to recover");
     }
 
@@ -152,7 +151,7 @@ public sealed partial class HashFileScenarioTests
         await page.WaitForSignedInAsync();
 
         var menu = await page.OpenDashboardMenuAsync();
-        (await AppsPage.MenuItem(menu, AppsPage.AuthenticationLabel).CountAsync())
+        (await AppsPage.MenuItem(menu, AuthStatusDialog.MenuItemLabel).CountAsync())
             .Should().Be(1, "because the dashboard says how it authenticates");
 
         foreach (var label in new[] { "Set password", "Change password", "Remove password" })
@@ -164,7 +163,7 @@ public sealed partial class HashFileScenarioTests
         // The card names the file and the restart instead of offering a field, and names the command that
         // makes a new credential - the one thing an operator who holds only this image can do next.
         var dialog = await page.OpenAuthenticationDialogAsync();
-        (await dialog.InnerTextAsync())
+        (await dialog.TextAsync())
             .Should().Contain(HashPathInContainer, "because the card names the file the credential came from")
             .And.Contain("Restart the container", "because changing the credential is a deployment action, not an in-dashboard one")
             .And.Contain("--hash-password", "because a new credential is made by the image, and the card is where that is said");

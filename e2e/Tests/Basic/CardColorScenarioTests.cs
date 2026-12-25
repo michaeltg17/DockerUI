@@ -53,19 +53,20 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync(StackName);
 
-        var dialog = await apps.OpenAddShortcutDialogAsync(name, "https://example.com/color");
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
+        await dialog.FillAsync(name, "https://example.com/color");
 
         // The dialog says what the card will be: the swatch that is picked is marked as the card's
         // answer, and the tile above the fields wears that same color.
-        await AppsPage.ChooseDialogColorAsync(dialog, ChosenHue);
-        (await AppsPage.MarkedDialogColorAsync(dialog))
+        await dialog.HuePicker.ChooseAsync(ChosenHue);
+        (await dialog.HuePicker.MarkedHueAsync())
             .Should().Be(ChosenHue, "because the picked swatch is marked as the card's answer");
-        (await AppsPage.DialogPreviewColorAsync(dialog))
+        (await dialog.PreviewColorAsync())
             .Should().Be(ChosenHue, "because the preview tile wears the color the card will wear");
-        var previewPaint = await AppsPage.DialogPreviewPaintAsync(dialog);
+        var previewPaint = await dialog.PreviewPaintAsync();
         previewPaint.Should().NotBeNullOrWhiteSpace("because the preview tile is a painted tile");
 
-        await AppsPage.SubmitShortcutDialogAsync(dialog);
+        await dialog.SubmitAsync();
         await apps.WaitForAppAsync(name);
 
         try
@@ -111,14 +112,15 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         var wornByOthers = (await GetCardsAsync(client, cancellationToken)).Values.Select(card => card.Color).ToArray();
         wornByOthers.Should().NotBeEmpty("because the scenario's own cards are on the grid");
 
-        var dialog = await apps.OpenAddShortcutDialogAsync(name, "https://example.com/distinct");
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
+        await dialog.FillAsync(name, "https://example.com/distinct");
 
-        var suggested = await AppsPage.DialogPreviewColorAsync(dialog);
+        var suggested = await dialog.PreviewColorAsync();
         suggested.Should().NotBeNull("because the dialog opens with a color, not with a neutral tile");
         wornByOthers.Should().NotContain(suggested!.Value,
             "because the color a new card starts in is chosen away from every color already worn");
 
-        await AppsPage.SubmitShortcutDialogAsync(dialog);
+        await dialog.SubmitAsync();
         await apps.WaitForAppAsync(name);
 
         try
@@ -165,15 +167,14 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
 
             // The form starts from what was set, not from what the card shows, so it opens on 'Auto' -
             // and an untouched save writes nothing, which is what stops a derived hue becoming stored.
-            await apps.OpenEditDialogAsync(name);
-            var dialog = apps.ShortcutDialog($"Edit {name}");
-            (await AppsPage.MarkedDialogColorAsync(dialog))
+            var dialog = await apps.OpenAddEditShortcutDialogAsync(name);
+            (await dialog.HuePicker.MarkedHueAsync())
                 .Should().BeNull("because 'Auto' is marked while the card has no color of its own");
 
-            await AppsPage.ChooseDialogColorAsync(dialog, ChosenHue);
-            (await AppsPage.DialogPreviewColorAsync(dialog))
+            await dialog.HuePicker.ChooseAsync(ChosenHue);
+            (await dialog.PreviewColorAsync())
                 .Should().Be(ChosenHue, "because the tile previews the color the card would take");
-            await AppsPage.SaveEditAsync(dialog);
+            await dialog.SubmitAsync();
 
             await WaitUntilCardColorAsync(client, key, ChosenHue, cancellationToken);
             (await GetCardsAsync(client, cancellationToken))[key].ColorOverride
@@ -189,13 +190,12 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
 
             // Reopening the dialog shows which answer the card holds, and 'Auto' is the way back: the
             // member is gone from the file and the card wears its derived color again.
-            await apps.OpenEditDialogAsync(name);
-            var again = apps.ShortcutDialog($"Edit {name}");
-            (await AppsPage.MarkedDialogColorAsync(again))
+            var again = await apps.OpenAddEditShortcutDialogAsync(name);
+            (await again.HuePicker.MarkedHueAsync())
                 .Should().Be(ChosenHue, "because the dialog prefills from the color that was set, not from a neutral one");
 
-            await AppsPage.ChooseDialogColorAutoAsync(again);
-            await AppsPage.SaveEditAsync(again);
+            await again.HuePicker.ChooseAutoAsync();
+            await again.SubmitAsync();
 
             await WaitUntilCardColorAsync(client, key, derived, cancellationToken);
             (await GetCardsAsync(client, cancellationToken))[key].ColorOverride
@@ -230,9 +230,10 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
 
         // A color chosen for the card, and a card the operator hid: both are settings of the card, and a
         // shortcut's card key is its name, so renaming it is the test of where those settings live.
-        var dialog = await apps.OpenAddShortcutDialogAsync(oldName, "https://example.com/rename");
-        await AppsPage.ChooseDialogColorAsync(dialog, ChosenHue);
-        await AppsPage.SubmitShortcutDialogAsync(dialog);
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
+        await dialog.FillAsync(oldName, "https://example.com/rename");
+        await dialog.HuePicker.ChooseAsync(ChosenHue);
+        await dialog.SubmitAsync();
         await apps.WaitForAppAsync(oldName);
 
         var menu = await apps.OpenCardMenuAsync(oldName);

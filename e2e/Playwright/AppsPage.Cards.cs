@@ -162,6 +162,12 @@ public sealed partial class AppsPage
     /// <summary>The given app's icon (its image, or its initials fallback), for inspecting the darkening filter.</summary>
     public ILocator CardIcon(string appName) => Card(appName).Locator("div.relative > *:first-child");
 
+    /// <summary>The hue a card's tile is painted with, or null when the card shows an icon image instead.</summary>
+    public Task<int?> CardColorAsync(string appName) => IconTile.HueAsync(Card(appName).Locator("[data-hue]").First);
+
+    /// <summary>What a card's tile is painted with, as the browser resolved it.</summary>
+    public Task<string?> CardPaintAsync(string appName) => IconTile.PaintAsync(Card(appName).Locator("[data-hue]").First);
+
     /// <summary>Waits until the given app's card is on the page.</summary>
     public async Task WaitForAppAsync(string appName, int timeoutMs = 60_000)
         => await Card(appName).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs, State = WaitForSelectorState.Visible });

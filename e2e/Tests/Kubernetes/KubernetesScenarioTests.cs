@@ -354,14 +354,13 @@ public sealed class KubernetesScenarioTests(KubernetesEnvironment environment, B
         var menu = await apps.OpenCardMenuAsync("k8s-web");
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
 
-        var dialog = apps.LogsDialog("k8s-web logs");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var dialog = await apps.OpenLogsDialogAsync("k8s-web logs");
 
         // A workload's logs come from its newest pod as a single section (the card menu
         // addressed the workload, not a pod). The log view (a terminal) only renders once
         // non-empty content has loaded, so waiting for its text proves the nginx pod wrote
         // its startup output.
-        (await AppsPage.WaitForLogViewTextAsync(dialog)).Should().NotBeNullOrWhiteSpace("because the pod's startup output is shown");
+        (await dialog.WaitForViewTextAsync()).Should().NotBeNullOrWhiteSpace("because the pod's startup output is shown");
     }
 
     const string RestartedAtAnnotation = "kubectl.kubernetes.io/restartedAt";

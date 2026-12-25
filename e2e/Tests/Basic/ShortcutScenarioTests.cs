@@ -151,19 +151,13 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.CreateShortcutAsync(name, "https://example.com/beta-1");
         await apps.WaitForAppAsync(name);
 
-        var menu = await apps.OpenCardMenuAsync(name);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync(name);
 
-        var dialog = apps.ShortcutDialog($"Edit {name}");
-        await dialog.WaitForAsync();
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        await dialog.UrlField
             .FillAsync("https://example.com/beta-2");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
+        await dialog.SubmitButton
             .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.WaitClosedAsync();
 
         var updated = await GetShortcutAsync(name, TestContext.Current.CancellationToken);
         updated.GetProperty("url").GetString().Should().Be("https://example.com/beta-2", "because the edit saved the new url");
@@ -184,19 +178,13 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.CreateShortcutAsync(name, "https://example.com/delta");
         await apps.WaitForAppAsync(name);
 
-        var menu = await apps.OpenCardMenuAsync(name);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync(name);
 
-        var dialog = apps.ShortcutDialog($"Edit {name}");
-        await dialog.WaitForAsync();
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync(renamed);
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
+        await dialog.SubmitButton
             .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.WaitClosedAsync();
 
         // The card is shown under the new name; the old name disappears.
         await apps.WaitForAppAsync(renamed);
@@ -266,25 +254,19 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.WaitForAppAsync("web-stack");
 
         const string name = "E2E Protocolless";
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        await dialog.UrlField
             .FillAsync("example.com/protocolless");
 
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-        (await create.IsEnabledAsync())
+        var submit = dialog.SubmitButton;
+        (await submit.IsEnabledAsync())
             .Should().BeTrue("because a url without a scheme is completed to https before validation");
 
-        await create.ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await submit.ClickAsync();
+        await dialog.WaitClosedAsync();
         await apps.WaitForAppAsync(name);
 
         var shortcut = await GetShortcutAsync(name, TestContext.Current.CancellationToken);
@@ -303,25 +285,19 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.WaitForAppAsync("web-stack");
 
         const string name = "E2E Protocol";
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        await dialog.UrlField
             .FillAsync("obs://startstream");
 
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-        (await create.IsEnabledAsync())
+        var submit = dialog.SubmitButton;
+        (await submit.IsEnabledAsync())
             .Should().BeTrue("because a url with an explicit scheme is valid without the https prefix");
 
-        await create.ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await submit.ClickAsync();
+        await dialog.WaitClosedAsync();
         await apps.WaitForAppAsync(name);
 
         var shortcut = await GetShortcutAsync(name, TestContext.Current.CancellationToken);
@@ -339,50 +315,44 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-        (await create.IsEnabledAsync())
+        var submit = dialog.SubmitButton;
+        (await submit.IsEnabledAsync())
             .Should().BeFalse("because the dialog opens with empty fields");
 
         // No error on first open: a field is only explained once the user has typed in
         // it or left it, and both fields validate independently.
-        (await dialog.GetByText("Enter a name.", new LocatorGetByTextOptions { Exact = true }).CountAsync())
+        (await dialog.FieldError(ShortcutDialog.MissingNameError).CountAsync())
             .Should().Be(0, "because an untouched field shows no error");
 
-        var name = dialog.GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true });
-        var url = dialog.GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true });
+        var name = dialog.NameField;
+        var url = dialog.UrlField;
 
         // Leaving the empty name field explains why it is required.
         await name.BlurAsync();
-        await dialog.GetByText("Enter a name.", new LocatorGetByTextOptions { Exact = true }).WaitForAsync(
+        await dialog.FieldError(ShortcutDialog.MissingNameError).WaitForAsync(
             new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
         // Typing a valid name clears that hint.
         await name.FillAsync("E2E Hint");
-        await dialog.GetByText("Enter a name.", new LocatorGetByTextOptions { Exact = true })
+        await dialog.FieldError(ShortcutDialog.MissingNameError)
             .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
         // Typing into the empty url field explains why it is required (validate on input).
         await url.FillAsync("dfdfdf");
-        await dialog
-            .GetByText("Enter a valid URL, e.g. https://example.com or obs://startstream.", new LocatorGetByTextOptions { Exact = true })
+        await dialog.FieldError(ShortcutDialog.InvalidUrlError)
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await create.IsEnabledAsync()).Should().BeFalse("because the url is still missing");
+        (await submit.IsEnabledAsync()).Should().BeFalse("because the url is still missing");
 
         // Typing a valid url clears it and enables Create.
         await url.FillAsync("https://example.com");
-        await dialog
-            .GetByText("Enter a valid URL, e.g. https://example.com or obs://startstream.", new LocatorGetByTextOptions { Exact = true })
+        await dialog.FieldError(ShortcutDialog.InvalidUrlError)
             .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        (await create.IsEnabledAsync()).Should().BeTrue("because both fields are valid");
+        (await submit.IsEnabledAsync()).Should().BeTrue("because both fields are valid");
 
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.CancelAsync();
+        await dialog.WaitClosedAsync();
     }
 
     [Fact]
@@ -393,29 +363,22 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var submit = dialog.SubmitButton;
 
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync("Word Only");
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        await dialog.UrlField
             .FillAsync("dfdfdf");
 
         // A bare word is not a usable url: the field explains why and Create stays disabled.
-        await dialog
-            .GetByText("Enter a valid URL, e.g. https://example.com or obs://startstream.", new LocatorGetByTextOptions { Exact = true })
+        await dialog.FieldError(ShortcutDialog.InvalidUrlError)
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await create.IsEnabledAsync()).Should().BeFalse("because 'dfdfdf' has no domain");
+        (await submit.IsEnabledAsync()).Should().BeFalse("because 'dfdfdf' has no domain");
 
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.CancelAsync();
+        await dialog.WaitClosedAsync();
     }
 
     [Fact]
@@ -451,18 +414,12 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
 
         // Rename the shortcut from its card; the pinned position must be preserved.
         const string renamed = "E2E Renamed";
-        var menu = await apps.OpenCardMenuAsync(shortcut);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
-
-        var dialog = apps.ShortcutDialog($"Edit {shortcut}");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        var dialog = await apps.OpenAddEditShortcutDialogAsync(shortcut);
+        await dialog.NameField
             .FillAsync(renamed);
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
+        await dialog.SubmitButton
             .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.WaitClosedAsync();
 
         var expectedAfterRename = new List<string> { renamed };
         expectedAfterRename.AddRange(expected.Skip(1));
@@ -483,37 +440,31 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
         // Without unsaved changes, clicking outside still closes the dialog.
         await apps.ClickDialogBackdropAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.WaitClosedAsync();
 
         // Once the user has typed a name, clicking outside must not discard it.
-        menu = await apps.OpenDashboardMenuAsync();
+        var menu = await apps.OpenDashboardMenuAsync();
         await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.Root.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync("Outside click");
 
         await apps.ClickDialogBackdropAsync();
 
-        (await dialog.CountAsync())
+        (await dialog.Root.CountAsync())
             .Should().Be(1, "because the dialog still holds the unsaved name");
-        (await dialog
-                .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        (await dialog.NameField
                 .InputValueAsync())
             .Should().Be("Outside click", "because the field keeps its unsaved value");
 
         // An explicit close still discards the unsaved changes.
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.CancelAsync();
+        await dialog.WaitClosedAsync();
     }
 
     [Fact]
@@ -527,36 +478,29 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
         const string name = "E2E Duplicate";
         await apps.CreateShortcutAsync(name, "https://example.com/first");
 
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
+        await dialog.UrlField
             .FillAsync("https://example.com/second");
 
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true }).ClickAsync();
+        await dialog.SubmitButton.ClickAsync();
 
         // The rejected create keeps the dialog open and shows the API's error message.
-        var error = dialog.GetByRole(AriaRole.Alert);
+        var error = dialog.Root.GetByRole(AriaRole.Alert);
         await error.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         (await error.InnerTextAsync())
             .Should()
             .Be($"A shortcut named '{name}' already exists.", "because the API reports the duplicate name");
 
         // Fixing the input clears the error and lets the user retry.
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync("E2E Duplicate 2");
 
         await error.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.SubmitButton.ClickAsync();
+        await dialog.WaitClosedAsync();
         await apps.WaitForAppAsync("E2E Duplicate 2");
 
         await apps.DeleteShortcutAsync("E2E Duplicate 2");
@@ -580,37 +524,30 @@ public sealed class ShortcutScenarioTests(BasicEnvironment environment, BrowserF
 
         var orderBefore = await apps.CardNamesAsync();
 
-        var menu = await apps.OpenCardMenuAsync(name);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
+        var dialog = await apps.OpenAddEditShortcutDialogAsync(name);
 
-        var dialog = apps.ShortcutDialog($"Edit {name}");
-        await dialog.WaitForAsync();
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        await dialog.NameField
             .FillAsync(taken);
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
+        await dialog.SubmitButton
             .ClickAsync();
 
         // The edit dialog checks only that a name is not empty and a url is valid, so a name that is
         // already taken reaches the API and comes back as its conflict answer - the same error slot the
         // create case shows, and the dialog stays open with what was typed so it can be fixed.
-        var error = dialog.GetByRole(AriaRole.Alert);
+        var error = dialog.Root.GetByRole(AriaRole.Alert);
         await error.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         (await error.InnerTextAsync())
             .Should()
             .Be($"A shortcut named '{taken}' already exists.", "because the API reports the duplicate name");
-        (await dialog
-                .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
+        (await dialog.NameField
                 .InputValueAsync())
             .Should()
             .Be(taken, "because a rejected save keeps what the person typed");
 
         // Nothing was written: the guard runs before the entry is re-keyed, so both cards keep their
         // names, their urls, and their place in the grid.
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
+        await dialog.CancelAsync();
+        await dialog.WaitClosedAsync();
 
         await apps.WaitForAppAsync(name);
         await apps.WaitForAppAsync(taken);

@@ -37,10 +37,10 @@ public sealed class ErrorScenarioTests(ErrorEnvironment environment, BrowserFixt
 
         var menu = await apps.OpenDashboardMenuAsync();
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-        var dialog = apps.LogsDialog("Docker UI logs");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
-        var daemonError = dialog.GetByText("Could not reach the Docker daemon");
+        var dialog = await apps.OpenLogsDialogAsync("Docker UI logs");
+
+        var daemonError = dialog.Root.GetByText("Could not reach the Docker daemon");
         await daemonError.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         (await daemonError.IsVisibleAsync())
             .Should().BeTrue("because the logs dialog must surface the daemon failure");

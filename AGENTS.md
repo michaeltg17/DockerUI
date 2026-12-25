@@ -44,8 +44,12 @@ through its socket.
   Each scenario under `e2e/scenarios` is its own DockerUI instance (own port,
   own `appsettings.json`) plus demo stacks; `Environments/` orchestrates the
   compose environments, `Playwright/` holds the browser fixture, the
-  `AppsPage` locators (partials split by feature, one file per area) and the
-  `RequestRecorder` a page test watches urls with, `Api/` holds
+  `AppsPage` locators for the page itself (cards, menus, the search bar; partials split by
+  feature, one file per area) plus one page-object class per dialog component (`LogsDialog`,
+  `LanScanDialog`, `IconPickerDialog`, `CardFormDialog` and its two forms, …): a dialog is opened
+  through `AppsPage` and answered through its own object, whose name mirrors the ui component, so a
+  component two forms share has exactly one object. It also holds
+  `RequestRecorder`, the urls a page test watches with, and `Api/` holds
   `ScenarioApiClient`, the one place the suite's HTTP routes live.
   `Tests/Basic/` is one test class per feature area of the basic scenario
   (logs, card actions, shortcuts, …); the basic environment is a collection
@@ -702,8 +706,8 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
    test needs.
  - E2E: a logs dialog renders through a terminal, and xterm's DOM renderer puts only the rows of its
    **viewport** in the DOM. A test that asserts an older line of a long log is then asserting what a
-   viewport shows, not what the read returned: read the view's text (`AppsPage.WaitForLogViewTextAsync`
-   + `NewestShownLine`) and assert on its newest part, or type the line into the search field and assert
+   viewport shows, not what the read returned: read the view's text (`LogsDialog.WaitForViewTextAsync`
+   + `LogsDialog.NewestShownLine`) and assert on its newest part, or type the line into the search field and assert
    what that answer says - which is what a person does to find an old line. `basic/stacks/ticker-stack`
    is the fixture that makes a byte-bounded, redraw-only log deterministic: 20000 frames of
    `ESC[2K` + `tick-<i>` + CR with no newline, then it exits - so its log is one line over the byte cap

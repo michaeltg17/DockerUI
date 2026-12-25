@@ -1,6 +1,6 @@
-using Api.Features.Lan.Models;
+using DockerUI.Api.Features.Lan.Models;
 
-namespace Api.Features.Lan.Endpoints;
+namespace DockerUI.Api.Features.Lan.Endpoints;
 
 /// <summary>What a scan should look at: a CIDR range (absent is the default subnet) and the ports to sweep.</summary>
 internal sealed record LanScanRequest(string? Subnet, LanPortRange? Ports);

@@ -124,7 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          BASE=$(grep -oPm1 '(?<=<Version>)[^<]+' api/Api.csproj)
+          BASE=$(grep -oPm1 '(?<=<Version>)[^<]+' api/DockerUI.Api.csproj)
           # Start from the live tags: a previous run's reserved tag IS listed, so a failed
           # run's number is already out of the way. Names burned by DELETED releases stay
           # reserved and are invisible here - the ref creation below is what catches those.

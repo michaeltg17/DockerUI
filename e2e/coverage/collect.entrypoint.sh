@@ -29,7 +29,7 @@ output="${output%.cobertura.xml}.$(date +%s)-$$.cobertura.xml"
 # existing session - the restarted run would trace nothing.
 #
 # "$@" forwards the command's arguments, because the release image's entrypoint is
-# 'ENTRYPOINT ["dotnet", "Api.dll"]' and the arguments after it are the app's own
+# 'ENTRYPOINT ["dotnet", "DockerUI.Api.dll"]' and the arguments after it are the app's own
 # verbs ('--hash-password', '--verify-password'). Without this the two images
 # disagree about what 'docker run <image> --hash-password' does: the release image
 # printed a hash, this one started the dashboard and ignored the argument
@@ -52,7 +52,7 @@ if [ -n "${APP_TMPDIR:-}" ]; then
         --output-format cobertura \
         --output "${output}" \
         --nologo \
-        -- /bin/sh -c 'export TMPDIR="$1"; shift; exec dotnet Api.dll "$@"' \
+        -- /bin/sh -c 'export TMPDIR="$1"; shift; exec dotnet DockerUI.Api.dll "$@"' \
             sh "${APP_TMPDIR}" "$@"
 fi
 
@@ -61,4 +61,4 @@ exec /opt/dotnet-coverage/dotnet-coverage collect \
     --output-format cobertura \
     --output "${output}" \
     --nologo \
-    -- dotnet Api.dll "$@"
+    -- dotnet DockerUI.Api.dll "$@"

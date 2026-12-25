@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Api.Settings;
+namespace DockerUI.Api.Settings;
 
 /// <summary>
 /// The per-card lists both persisted files use: <c>Apps</c> in <c>appsettings.json</c> (what the

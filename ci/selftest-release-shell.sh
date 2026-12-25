@@ -82,7 +82,7 @@ check "gate: two build runs, both green -> allow" allow \
 
 # ---- the release version grep ----
 check "release: version read from the csproj" "0.1.0" \
-  "$(grep -oPm1 '(?<=<Version>)[^<]+' "$root/api/Api.csproj")"
+  "$(grep -oPm1 '(?<=<Version>)[^<]+' "$root/api/DockerUI.Api.csproj")"
 
 # ---- the notes extraction: ## Changes up to the next level-2 heading ----
 # The awk program from .github/actions/release-notes, written once here so every case below

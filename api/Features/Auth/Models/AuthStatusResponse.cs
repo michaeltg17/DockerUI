@@ -1,6 +1,6 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Auth.Models
+namespace DockerUI.Api.Features.Auth.Models
 {
     /// <summary>
     /// What the auth endpoints report about the dashboard's authentication: the mode and, for a

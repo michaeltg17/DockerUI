@@ -1,9 +1,9 @@
-using Api.Domain;
-using Api.Features.Apps.Icons;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Settings;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Apps.Runtime;
+namespace DockerUI.Api.Features.Apps.Runtime;
 
 /// <summary>
 /// One actionable unit of a runtime app. In Docker an app is made up of its containers

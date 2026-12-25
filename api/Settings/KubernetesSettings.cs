@@ -1,4 +1,4 @@
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// Kubernetes backend settings ('DockerUI:Kubernetes'), used when

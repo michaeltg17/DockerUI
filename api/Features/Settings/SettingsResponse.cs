@@ -1,7 +1,7 @@
-using Api.Settings;
-using Api.Setup;
+using DockerUI.Api.Settings;
+using DockerUI.Api.Setup;
 
-namespace Api.Features.Settings
+namespace DockerUI.Api.Features.Settings
 {
     /// <summary>
     /// The settings endpoint response: the current <see cref="DockerUISettings"/> plus the version this

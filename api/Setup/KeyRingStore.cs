@@ -1,7 +1,7 @@
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 
-namespace Api.Setup;
+namespace DockerUI.Api.Setup;
 
 /// <summary>
 /// Where this deployment keeps the keys that sign its session cookie: each key is written into the

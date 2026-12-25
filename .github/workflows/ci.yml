@@ -132,9 +132,9 @@ jobs:
           # it IS the release decision (AGENTS.md §Releases and beta builds): merging a PR
           # that bumps it publishes v<version>. A merge that does not bump it only moves
           # :latest - it is not a release.
-          VERSION=$(grep -oPm1 '(?<=<Version>)[^<]+' api/Api.csproj)
+          VERSION=$(grep -oPm1 '(?<=<Version>)[^<]+' api/DockerUI.Api.csproj)
           if [ -z "$VERSION" ]; then
-            echo "::error::No <Version> found in api/Api.csproj - the release flow has no version to publish."
+            echo "::error::No <Version> found in api/DockerUI.Api.csproj - the release flow has no version to publish."
             exit 1
           fi
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"

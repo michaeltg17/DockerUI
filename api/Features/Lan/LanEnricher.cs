@@ -4,7 +4,7 @@ using System.Security.Authentication;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Api.Features.Lan
+namespace DockerUI.Api.Features.Lan
 {
     /// <summary>
     /// What was learned about a service by opening it: its best page name, a favicon as a data URI, and

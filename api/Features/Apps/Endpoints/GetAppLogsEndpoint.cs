@@ -1,10 +1,10 @@
 using System.Text;
-using Api.Features.Apps.Models;
-using Api.Features.Apps.Runtime;
-using Api.Setup;
+using DockerUI.Api.Features.Apps.Models;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     /// <summary>GET /api/apps/logs?app=&lt;key&gt;</summary>
     internal static class GetAppLogsEndpoint

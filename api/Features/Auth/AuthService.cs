@@ -1,10 +1,10 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Options;
 using System.Security.Claims;
 
-namespace Api.Features.Auth
+namespace DockerUI.Api.Features.Auth
 {
     /// <summary>
     /// The session half of the dashboard's authentication: issuing and checking the single admin's

@@ -1,14 +1,14 @@
-using Api.Features.Apps;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Endpoints;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
-using Api.Exceptions;
-using Api.Settings;
+using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Endpoints;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.SignalR;
-using Api.Domain;
+using DockerUI.Api.Domain;
 
-namespace Api.Features.Shortcuts
+namespace DockerUI.Api.Features.Shortcuts
 {
     /// <summary>
     /// Shared shortcut operations: input validation, persistence via <see cref="ShortcutStore"/>,

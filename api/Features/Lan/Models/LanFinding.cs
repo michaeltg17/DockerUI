@@ -1,4 +1,4 @@
-namespace Api.Features.Lan.Models
+namespace DockerUI.Api.Features.Lan.Models
 {
     /// <summary>
     /// One service found on the LAN: one endpoint (host, port), as the url that opens it. A host

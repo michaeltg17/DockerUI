@@ -1,6 +1,6 @@
-using Api.Features.Auth.Models;
+using DockerUI.Api.Features.Auth.Models;
 
-namespace Api.Features.Auth.Endpoints
+namespace DockerUI.Api.Features.Auth.Endpoints
 {
     internal sealed record LoginInput(string? Password);
 

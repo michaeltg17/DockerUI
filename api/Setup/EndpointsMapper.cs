@@ -1,15 +1,15 @@
-﻿using Api.Features.Apps.Endpoints;
-using Api.Features.Apps.Hubs;
-using Api.Features.Apps.Icons.Endpoints;
-using Api.Features.Auth.Endpoints;
-using Api.Features.Health;
-using Api.Features.Lan.Endpoints;
-using Api.Features.Logging;
-using Api.Features.Self;
-using Api.Features.Settings;
-using Api.Features.Shortcuts.Endpoints;
+﻿using DockerUI.Api.Features.Apps.Endpoints;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Apps.Icons.Endpoints;
+using DockerUI.Api.Features.Auth.Endpoints;
+using DockerUI.Api.Features.Health;
+using DockerUI.Api.Features.Lan.Endpoints;
+using DockerUI.Api.Features.Logging;
+using DockerUI.Api.Features.Self;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Features.Shortcuts.Endpoints;
 
-namespace Api.Setup;
+namespace DockerUI.Api.Setup;
 
 internal static class EndpointsMapper
 {

@@ -1,9 +1,9 @@
-using Api.Exceptions;
-using Api.Features.Apps;
-using Api.Features.Apps.Runtime;
-using Api.Setup;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Setup;
 
-namespace Api.Features.Self
+namespace DockerUI.Api.Features.Self
 {
     internal static class StopSelfEndpoint
     {

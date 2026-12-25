@@ -46,23 +46,24 @@ RUN npm run build -- --mode e2e
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS api-build
 WORKDIR /src
 # The product version baked into the assembly. Empty (the normal path: every release
-# build, and the e2e target) means "whatever <Version> api/Api.csproj says" - that file is
-# the only place the version is written. The beta workflow passes "<base>-beta.N" here so
-# the image it publishes carries exactly the version of the tag it reserved, and a person
-# testing a beta can tell which build they are looking at (.github/workflows/beta.yml).
+# build, and the e2e target) means "whatever <Version> api/DockerUI.Api.csproj says" -
+# that file is the only place the version is written. The beta workflow passes
+# "<base>-beta.N" here so the image it publishes carries exactly the version of the
+# tag it reserved, and a person testing a beta can tell which build they are looking
+# at (.github/workflows/beta.yml).
 ARG VERSION=
 COPY .editorconfig ./
 # global.json must sit in the stage root (the SDK resolves it from the working
 # directory upwards, never into the project folder).
 COPY api/global.json ./
 COPY api/Directory.Build.props api/Directory.Packages.props api/
-COPY api/Api.csproj api/
-RUN dotnet restore api/Api.csproj
+COPY api/DockerUI.Api.csproj api/
+RUN dotnet restore api/DockerUI.Api.csproj
 COPY api/ ./api/
 # ${VERSION:+...}: the property is passed only when the argument is non-empty, so an
 # unqualified build (the release path, and every local `docker build`) takes the
 # csproj value and no build ever overrides the release version with an empty string.
-RUN dotnet publish api/Api.csproj -c Release -o /app/api /p:UseAppHost=false \
+RUN dotnet publish api/DockerUI.Api.csproj -c Release -o /app/api /p:UseAppHost=false \
     ${VERSION:+/p:Version=${VERSION}}
 
 # ---- Stage 4: the coverage-collector tool (only the e2e target uses it) -----------
@@ -151,4 +152,4 @@ COPY --from=ui-build /app/dist ./wwwroot
 # everything else stays root-owned.
 RUN chown dockerui:dockerui /app /app/appsettings.json
 USER dockerui
-ENTRYPOINT ["dotnet", "Api.dll"]
+ENTRYPOINT ["dotnet", "DockerUI.Api.dll"]

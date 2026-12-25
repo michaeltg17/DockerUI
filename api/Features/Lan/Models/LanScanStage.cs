@@ -1,4 +1,4 @@
-namespace Api.Features.Lan.Models
+namespace DockerUI.Api.Features.Lan.Models
 {
     /// <summary>
     /// Where the dashboard's one LAN scan stands. There is only ever one: a second scan is refused

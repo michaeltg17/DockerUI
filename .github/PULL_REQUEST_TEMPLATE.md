@@ -5,7 +5,7 @@ same for every prerelease. Write those bullets for the person running the dashbo
 for the diff - "a stack that is removed and redeployed keeps its color", not
 "`AppCatalog.IconHue` is now called from `AssembleApp`".
 
-Bump `<Version>` in `api/Api.csproj` only when this merge should publish a release
+Bump `<Version>` in `api/DockerUI.Api.csproj` only when this merge should publish a release
 (AGENTS.md §Releases and beta builds). Never bump it mid-cycle: a beta is published by
 the beta workflow, which derives `<Version>-beta.N` and never edits the csproj.
 -->

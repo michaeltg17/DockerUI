@@ -1,8 +1,8 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
-namespace Api.Features.Apps.Icons.Endpoints
+namespace DockerUI.Api.Features.Apps.Icons.Endpoints
 {
     /// <summary>
     /// GET /api/icons/suggest?cardName=&lt;name&gt;&amp;containerImage=&lt;image ref&gt; (containerImage may repeat).

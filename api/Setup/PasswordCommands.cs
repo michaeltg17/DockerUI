@@ -1,6 +1,6 @@
-using Api.Features.Auth;
+using DockerUI.Api.Features.Auth;
 
-namespace Api.Setup
+namespace DockerUI.Api.Setup
 {
     /// <summary>
     /// The command-line verbs that run instead of the dashboard: printing a password hash and

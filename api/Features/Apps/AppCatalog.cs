@@ -4,12 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Api.Domain;
-using Api.Features.Apps.Icons;
-using Api.Features.Apps.Models;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Apps.Models;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Apps
+namespace DockerUI.Api.Features.Apps
 {
     /// <summary>
     /// Pure grouping logic that turns a flat list of container snapshots into apps.

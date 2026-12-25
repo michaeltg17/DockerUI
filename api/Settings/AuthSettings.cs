@@ -1,4 +1,4 @@
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// The dashboard's single-admin authentication: whether it asks for a password at all

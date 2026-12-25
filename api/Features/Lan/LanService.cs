@@ -1,14 +1,14 @@
-using Api.Domain;
-using Api.Exceptions;
-using Api.Features.Apps;
-using Api.Features.Apps.Hubs;
-using Api.Features.Lan.Models;
-using Api.Features.Settings;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Lan.Models;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 
-namespace Api.Features.Lan;
+namespace DockerUI.Api.Features.Lan;
 
 /// <summary>
 /// The dashboard's LAN scanner: one scan at a time, its findings as rows, and the verbs that turn the

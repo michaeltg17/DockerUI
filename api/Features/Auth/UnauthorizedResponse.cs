@@ -1,4 +1,4 @@
-namespace Api.Features.Auth
+namespace DockerUI.Api.Features.Auth
 {
     /// <summary>
     /// The 401 every protected route answers with: an RFC 9457 problem document with the

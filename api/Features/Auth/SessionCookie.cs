@@ -1,4 +1,4 @@
-namespace Api.Features.Auth;
+namespace DockerUI.Api.Features.Auth;
 
 /// <summary>
 /// The cookie that carries a session, set by <c>POST /api/auth/login</c> and checked by every request the

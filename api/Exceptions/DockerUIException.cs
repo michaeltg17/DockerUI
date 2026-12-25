@@ -1,4 +1,4 @@
-namespace Api.Exceptions
+namespace DockerUI.Api.Exceptions
 {
     internal class DockerUIException : Exception
     {

@@ -1,6 +1,6 @@
-using Api.Domain;
+using DockerUI.Api.Domain;
 
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// All dashboard configuration, bound from the 'DockerUI' section of
@@ -67,7 +67,7 @@ namespace Api.Settings
 
         /// <summary>
         /// Per-card overrides (display name, icon, url, hidden, color), one entry per card, each
-        /// naming the card by its qualified key — see <see cref="Api.Domain.AppKey"/> for the
+        /// naming the card by its qualified key — see <see cref="DockerUI.Api.Domain.AppKey"/> for the
         /// grammar. A list rather than a map because this file is bound through the configuration
         /// system, which splits object keys on ':'. An entry whose key is only an app name came
         /// from an older version: the settings validator names it, and nothing is read from it.

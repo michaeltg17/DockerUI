@@ -1,4 +1,4 @@
-namespace Api.Features.Lan.Models
+namespace DockerUI.Api.Features.Lan.Models
 {
     /// <summary>
     /// One endpoint a scan reached, as a row of the scanner's list. A row is one <em>endpoint</em>

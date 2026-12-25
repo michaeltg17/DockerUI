@@ -2,7 +2,7 @@ using System.Text;
 using Docker.DotNet;
 using Docker.DotNet.Models;
 
-namespace Api.Features;
+namespace DockerUI.Api.Features;
 
 /// <summary>Reads a recent tail of a container's logs through the Docker daemon.</summary>
 internal static class ContainerLogs

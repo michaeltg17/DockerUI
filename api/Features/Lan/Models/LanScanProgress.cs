@@ -1,4 +1,4 @@
-namespace Api.Features.Lan.Models
+namespace DockerUI.Api.Features.Lan.Models
 {
     /// <summary>
     /// How far a running scan has come. Reported as the scan goes so the dialog can say what it is

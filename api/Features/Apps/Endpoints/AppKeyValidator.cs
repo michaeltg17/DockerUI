@@ -1,6 +1,6 @@
-using Api.Domain;
+using DockerUI.Api.Domain;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     /// <summary>
     /// Rejects a card key that cannot name a card. Keys arrive as a query value (never a

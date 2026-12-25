@@ -1,6 +1,6 @@
-using Api.Features.Lan.Models;
+using DockerUI.Api.Features.Lan.Models;
 
-namespace Api.Features.Lan;
+namespace DockerUI.Api.Features.Lan;
 
 /// <summary>
 /// The counts of one running scan: what it has asked, what answered, how many endpoints it reached, and

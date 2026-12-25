@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Api.Settings;
+namespace DockerUI.Api.Settings;
 
 /// <summary>
 /// The single owner of appsettings.json. Every read-modify-write of the 'DockerUI' section

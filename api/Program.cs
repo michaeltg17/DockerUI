@@ -1,14 +1,14 @@
-﻿using Api.Features.Apps;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Icons;
-using Api.Features.Apps.Runtime;
-using Api.Features.Auth;
-using Api.Features.Health;
-using Api.Features.Lan;
-using Api.Features.Settings;
-using Api.Features.Shortcuts;
-using Api.Settings;
-using Api.Setup;
+﻿using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Features.Auth;
+using DockerUI.Api.Features.Health;
+using DockerUI.Api.Features.Lan;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Features.Shortcuts;
+using DockerUI.Api.Settings;
+using DockerUI.Api.Setup;
 using Docker.DotNet;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -22,7 +22,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Api;
+namespace DockerUI.Api;
 
 internal static class Program
 {

@@ -1,8 +1,8 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Api.Features.Auth
+namespace DockerUI.Api.Features.Auth
 {
     /// <summary>
     /// The dashboard's credential: read once at boot from the file the deployment supplies, held in

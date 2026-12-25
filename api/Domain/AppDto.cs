@@ -1,4 +1,4 @@
-namespace Api.Domain
+namespace DockerUI.Api.Domain
 {
     internal enum AppState
     {

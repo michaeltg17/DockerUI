@@ -1,6 +1,6 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Apps.Icons.Endpoints
+namespace DockerUI.Api.Features.Apps.Icons.Endpoints
 {
     /// <summary>GET /api/icons - every icon path the dashboard can serve, for the icon picker.</summary>
     internal static class GetIconsEndpoint

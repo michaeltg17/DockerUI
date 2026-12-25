@@ -1,4 +1,4 @@
-namespace Api.Features.Apps
+namespace DockerUI.Api.Features.Apps
 {
     /// <summary>
     /// Remembers the base URL (scheme + host) of the most recent client request to the

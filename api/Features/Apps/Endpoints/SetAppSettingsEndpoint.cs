@@ -1,15 +1,15 @@
 using System.Text.Json.Nodes;
-using Api.Domain;
-using Api.Exceptions;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
-using Api.Settings;
-using Api.Setup;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Settings;
+using DockerUI.Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     /// <summary>
     /// PUT /api/apps/settings?app=&lt;key&gt; — the display name, icon, url and color overrides of a card,

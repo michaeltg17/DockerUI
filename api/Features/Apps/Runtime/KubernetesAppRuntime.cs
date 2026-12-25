@@ -1,17 +1,17 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Api.Domain;
-using Api.Exceptions;
-using Api.Features.Apps.Icons;
-using Api.Features.Settings;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Settings;
 using k8s;
 using k8s.Autorest;
 using k8s.Models;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Apps.Runtime
+namespace DockerUI.Api.Features.Apps.Runtime
 {
     /// <summary>
     /// The Kubernetes backend: an app is a workload (Deployment, StatefulSet, DaemonSet) or

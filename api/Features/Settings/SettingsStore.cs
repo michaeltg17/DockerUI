@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Api.Domain;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Settings;
+namespace DockerUI.Api.Features.Settings;
 
 /// <summary>
 /// Saves per-card overrides in the 'DockerUI:Apps' list of appsettings.json. Each entry names its

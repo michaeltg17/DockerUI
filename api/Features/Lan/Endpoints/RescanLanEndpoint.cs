@@ -1,8 +1,8 @@
-using Api.Features.Apps.Endpoints;
-using Api.Setup;
+using DockerUI.Api.Features.Apps.Endpoints;
+using DockerUI.Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 
-namespace Api.Features.Lan.Endpoints
+namespace DockerUI.Api.Features.Lan.Endpoints
 {
     /// <summary>
     /// POST /api/lan/rescan?app=&lt;key&gt; - re-fetches the title and favicon of one discovered

@@ -1,4 +1,4 @@
-namespace Api.Features.Shortcuts.Endpoints
+namespace DockerUI.Api.Features.Shortcuts.Endpoints
 {
     /// <summary>
     /// The body the create verb takes: the link itself (name, url, icon) and the color the new card

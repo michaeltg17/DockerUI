@@ -1,4 +1,4 @@
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// Configuration for the on-demand LAN scan: the subnet to prefill the scanner's dialog with,

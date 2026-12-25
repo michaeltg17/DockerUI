@@ -1,7 +1,7 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 using Microsoft.Extensions.Options;
 
-namespace Api.Features.Settings
+namespace DockerUI.Api.Features.Settings
 {
     internal static class GetSettingsEndpoint
     {

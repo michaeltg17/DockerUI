@@ -1,10 +1,10 @@
 using System.Reflection;
 
-namespace Api.Setup
+namespace DockerUI.Api.Setup
 {
     /// <summary>
     /// The version of the running build, as one string. Its source is <c>&lt;Version&gt;</c> in
-    /// api/Api.csproj, the only place a version is written: merging a PR that bumps it publishes a
+    /// api/DockerUI.Api.csproj, the only place a version is written: merging a PR that bumps it publishes a
     /// release, and the beta workflow passes <c>&lt;version&gt;-beta.N</c> to the image build as a
     /// command-line input (AGENTS.md §Releases and beta builds). The running process reads the
     /// assembly attribute back so a deployment can say which build it is serving - that is what

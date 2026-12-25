@@ -1,8 +1,8 @@
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// User overrides for one card, one entry of the 'DockerUI:Apps' list. The key grammar is on
-    /// <see cref="Api.Domain.AppKey"/>.
+    /// <see cref="DockerUI.Api.Domain.AppKey"/>.
     /// </summary>
     /// <remarks>
     /// The card's key is a <em>value</em> of this entry, not the JSON property name it is filed
@@ -52,7 +52,7 @@ namespace Api.Settings
 
         // Nothing below this line: what the dashboard *observed* about a card — the 'new' flag, a
         // kubernetes workload's previous replica count, a standalone pod's spec — is in
-        // Api.Settings.ObservedState, written to appstate.json. This record is the operator's side of a
+        // DockerUI.Api.Settings.ObservedState, written to appstate.json. This record is the operator's side of a
         // card; a member belongs here only when a person wrote it because they wanted something.
     }
 #pragma warning restore CA1056

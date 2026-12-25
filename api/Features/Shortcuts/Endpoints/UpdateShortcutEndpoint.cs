@@ -1,7 +1,7 @@
-using Api.Domain;
+using DockerUI.Api.Domain;
 using Microsoft.AspNetCore.Mvc;
 
-namespace Api.Features.Shortcuts.Endpoints
+namespace DockerUI.Api.Features.Shortcuts.Endpoints
 {
     /// <summary>
     /// PUT /api/shortcuts?name=&lt;name&gt; — updates a shortcut record. The shortcut is

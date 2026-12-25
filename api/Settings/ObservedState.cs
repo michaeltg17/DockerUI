@@ -1,4 +1,4 @@
-namespace Api.Settings;
+namespace DockerUI.Api.Settings;
 
 /// <summary>
 /// What the dashboard knows that nobody told it: the cards it has already seen (which is what makes a
@@ -8,7 +8,7 @@ namespace Api.Settings;
 /// person: settings are intent, and intent is the part that belongs in git.
 /// </summary>
 /// <remarks>
-/// Named for what it holds rather than for its file, and not <c>AppState</c>: <see cref="Api.Domain.AppState"/>
+/// Named for what it holds rather than for its file, and not <c>AppState</c>: <see cref="DockerUI.Api.Domain.AppState"/>
 /// is the running/stopped state of an app, and both types are in scope wherever a card is built.
 ///
 /// Per-card entries name their card in a <c>Key</c> <em>value</em>, exactly as the settings file's do
@@ -57,7 +57,7 @@ internal sealed record ObservedState
 /// </summary>
 internal sealed record ObservedCard
 {
-    /// <summary>Which card this describes: its card key (the grammar is on <see cref="Api.Domain.AppKey"/>).</summary>
+    /// <summary>Which card this describes: its card key (the grammar is on <see cref="DockerUI.Api.Domain.AppKey"/>).</summary>
     public string? Key { get; init; }
 
     /// <summary>
@@ -89,7 +89,7 @@ internal sealed record ObservedCard
 /// </summary>
 internal sealed record ObservedLanCard
 {
-    /// <summary>Which card this describes: the endpoint's card key (the grammar is on <see cref="Api.Domain.AppKey"/>).</summary>
+    /// <summary>Which card this describes: the endpoint's card key (the grammar is on <see cref="DockerUI.Api.Domain.AppKey"/>).</summary>
     public string? Key { get; init; }
 
     /// <summary>The url the card opens, as the scan built it.</summary>

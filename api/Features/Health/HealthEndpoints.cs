@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
-namespace Api.Features.Health;
+namespace DockerUI.Api.Features.Health;
 
 internal static class HealthEndpoints
 {

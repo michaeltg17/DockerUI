@@ -1,10 +1,10 @@
-using Api.Domain;
+using DockerUI.Api.Domain;
 using Microsoft.Extensions.Configuration.EnvironmentVariables;
 using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>Instantiated by DI as <see cref="IValidateOptions{TOptions}"/>; the analyzer cannot see that.</summary>
     [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Registered in the dependency container.")]
@@ -271,7 +271,7 @@ namespace Api.Settings
         /// <summary>
         /// The rules that decide whether the 'Auth' section is self-consistent: the mode is a setting
         /// and never a consequence of a credential being present. Shared with
-        /// <see cref="Api.Features.Auth.CredentialProvider"/>'s load step so a boot failure and a
+        /// <see cref="DockerUI.Api.Features.Auth.CredentialProvider"/>'s load step so a boot failure and a
         /// validation failure say the same thing.
         /// </summary>
         public static IEnumerable<string> ValidateAuth(AuthSettings auth)

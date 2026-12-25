@@ -1,10 +1,10 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using Api.Settings;
+using DockerUI.Api.Settings;
 using Raffinert.FuzzySharp;
 
-namespace Api.Features.Apps.Icons
+namespace DockerUI.Api.Features.Apps.Icons
 {
     internal interface IAppIconCatalog
     {

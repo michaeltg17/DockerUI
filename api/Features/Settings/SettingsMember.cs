@@ -1,4 +1,4 @@
-namespace Api.Features.Settings;
+namespace DockerUI.Api.Features.Settings;
 
 /// <summary>
 /// One member of a card's settings, as a request asked for it. The value exists only when the request

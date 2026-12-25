@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Api.Settings;
+namespace DockerUI.Api.Settings;
 
 /// <summary>
 /// The single owner of <c>appstate.json</c>: the file the dashboard writes for itself, in the state

@@ -1,7 +1,7 @@
-using Api.Features.Apps.Runtime;
-using Api.Setup;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Setup;
 
-namespace Api.Features.Logging
+namespace DockerUI.Api.Features.Logging
 {
     internal static class GetLogsEndpoint
     {

@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Api.Domain
+namespace DockerUI.Api.Domain
 {
     /// <summary>
     /// The qualified identity of a dashboard card: the source it comes from plus what makes
@@ -50,7 +50,7 @@ namespace Api.Domain
     /// file: that file is bound through the .NET configuration system, whose path separator is the
     /// same character, so a key written as a property name arrives split in half. The per-card
     /// sections are therefore lists whose entries carry their key as a value
-    /// (<see cref="Api.Settings.AppUserSettings.Key"/>).
+    /// (<see cref="DockerUI.Api.Settings.AppUserSettings.Key"/>).
     /// </para>
     /// </remarks>
     internal static class AppKey

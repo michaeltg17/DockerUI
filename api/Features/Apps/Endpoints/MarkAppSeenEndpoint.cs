@@ -1,12 +1,12 @@
-using Api.Exceptions;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
-using Api.Settings;
-using Api.Setup;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Settings;
+using DockerUI.Api.Setup;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     /// <summary>
     /// POST /api/apps/seen?app=&lt;key&gt; — the first interaction with a 'new' card clears the

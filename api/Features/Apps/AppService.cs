@@ -1,12 +1,12 @@
-using Api.Domain;
-using Api.Exceptions;
-using Api.Features.Apps.Icons;
-using Api.Features.Apps.Runtime;
-using Api.Features.Settings;
-using Api.Features.Shortcuts;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Features.Shortcuts;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Apps
+namespace DockerUI.Api.Features.Apps
 {
     /// <summary>
     /// Shared app operations: the full app list (apps of the active runtime plus user

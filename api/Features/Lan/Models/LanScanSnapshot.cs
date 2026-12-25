@@ -1,4 +1,4 @@
-namespace Api.Features.Lan.Models
+namespace DockerUI.Api.Features.Lan.Models
 {
     /// <summary>
     /// Everything one LAN scan knows: whether it is running, what it is doing, and every endpoint it

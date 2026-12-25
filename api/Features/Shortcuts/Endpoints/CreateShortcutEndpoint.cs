@@ -1,6 +1,6 @@
-using Api.Domain;
+using DockerUI.Api.Domain;
 
-namespace Api.Features.Shortcuts.Endpoints
+namespace DockerUI.Api.Features.Shortcuts.Endpoints
 {
     internal static class CreateShortcutEndpoint
     {

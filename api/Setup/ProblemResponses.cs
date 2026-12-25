@@ -1,4 +1,4 @@
-namespace Api.Setup;
+namespace DockerUI.Api.Setup;
 
 /// <summary>
 /// The answers a verb can give that no response type describes: the RFC 9457 documents this app's exception

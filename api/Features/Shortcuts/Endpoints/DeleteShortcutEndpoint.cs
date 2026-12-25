@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 
-namespace Api.Features.Shortcuts.Endpoints
+namespace DockerUI.Api.Features.Shortcuts.Endpoints
 {
     /// <summary>DELETE /api/shortcuts?name=&lt;name&gt;</summary>
     internal static class DeleteShortcutEndpoint

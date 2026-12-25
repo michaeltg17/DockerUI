@@ -1,4 +1,4 @@
-namespace Api.Domain;
+namespace DockerUI.Api.Domain;
 
 /// <summary>
 /// The grammar of a url this app can open: an absolute URI, exactly as a browser or another

@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Api.Features.Auth
+namespace DockerUI.Api.Features.Auth
 {
     /// <summary>
     /// A password hash in the PHC string format (https://c2sp.org/phc-strings):

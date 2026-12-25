@@ -1,6 +1,6 @@
 using System.Net;
 
-namespace Api.Features.Lan.Models;
+namespace DockerUI.Api.Features.Lan.Models;
 
 /// <summary>
 /// What one LAN scan was asked to look at: a subnet and the ports to sweep on the machines that

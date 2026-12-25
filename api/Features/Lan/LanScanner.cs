@@ -2,11 +2,11 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Threading.Channels;
-using Api.Features.Lan.Models;
-using Api.Settings;
+using DockerUI.Api.Features.Lan.Models;
+using DockerUI.Api.Settings;
 using Haukcode.Mdns;
 
-namespace Api.Features.Lan
+namespace DockerUI.Api.Features.Lan
 {
     /// <summary>
     /// Discovers services on the LAN: asks which addresses are there at all, then sweeps the ports of

@@ -1,4 +1,4 @@
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// The services one compose stack has split out into cards of their own: one entry of the
@@ -12,7 +12,7 @@ namespace Api.Settings
     {
         /// <summary>
         /// The stack this entry splits: its card key, 'Docker:&lt;project&gt;' (see
-        /// <see cref="Api.Domain.AppKey"/>). A service split out of it is keyed
+        /// <see cref="DockerUI.Api.Domain.AppKey"/>). A service split out of it is keyed
         /// 'Docker:&lt;project&gt;:&lt;service&gt;' and titled by its service name.
         /// </summary>
         public string? Key { get; set; }

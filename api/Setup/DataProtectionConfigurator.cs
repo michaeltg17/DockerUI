@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.Options;
-using Api.Settings;
+using DockerUI.Api.Settings;
 
-namespace Api.Setup;
+namespace DockerUI.Api.Setup;
 
 /// <summary>
 /// Where this deployment keeps the keys that sign its session cookie. Data protection's default

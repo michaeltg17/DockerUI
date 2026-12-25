@@ -1,6 +1,6 @@
-using Api.Exceptions;
+using DockerUI.Api.Exceptions;
 
-namespace Api.Setup
+namespace DockerUI.Api.Setup
 {
     /// <summary>
     /// Serves the built React app for any route no endpoint matched, exactly as the UI build

@@ -1,4 +1,4 @@
-namespace Api.Settings
+namespace DockerUI.Api.Settings
 {
     /// <summary>
     /// Reads the per-card settings sections. They are lists whose entries name their card

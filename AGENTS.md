@@ -9,8 +9,8 @@ through its socket.
 
 - `api/` — the .NET solution (`DockerUI.slnx`) and its build/SDK config
   (`Directory.Build.props`, `Directory.Packages.props`, `global.json`); the
-  single `Api` project (csproj) sits in the same folder.
-- `Api` — ASP.NET Core minimal API. Feature-based: `Features/Apps`
+  single `DockerUI.Api` project (csproj) sits in the same folder.
+- `DockerUI.Api` — ASP.NET Core minimal API. Feature-based: `Features/Apps`
   (endpoints incl. split/join of stack services into their own cards,
   `AppService`, `AppCatalog`, SignalR hub, background monitor),
   `Features/Apps/Icons` (the icon catalog plus its two one-file endpoints,
@@ -355,7 +355,7 @@ these things relate are in `## Conventions`; the table of which name changes whe
 
 ```bash
 # API
-dotnet run --project api/Api.csproj         # dev on :5000
+dotnet run --project api/DockerUI.Api.csproj   # dev on :5000
 
 # UI (from ui/)
 npm install
@@ -461,9 +461,10 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   the SonarCloud GitHub app decorates the PR. Branch pushes without an open PR
   fall back to plain branch analysis (`sonar.branch.name` for non-main).
   The S-rules arrive as build warnings from the analyzers `sonarscanner begin`
-  injects into that wrapped build (`warning S5332: ... [api/Api.csproj]`), so a
-  plain local `dotnet build` never shows one - which is why a rule can reach the
-  gate unseen. Read the CI log of the build step to see a finding.
+  injects into that wrapped build (`warning S5332: ...
+  [api/DockerUI.Api.csproj]`), so a plain local `dotnet build` never shows one -
+  which is why a rule can reach the gate unseen. Read the CI log of the build step
+  to see a finding.
   The `begin` also imports the e2e coverage reports (#229): the C#
   `dotnet-coverage` sessions through `sonar.cs.cobertura.reportsPaths`, the
   browser `ui.lcov` through `sonar.javascript.lcov.reportPaths`. The Cobertura
@@ -600,7 +601,7 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   collector image, so re-run `docker build --target e2e-runtime -t docker-ui-local:latest .` after
   changing API/UI code, or the scenarios test the stale image. That image is built from the
   checkout, so what a dashboard run on the host left in `api/` would be baked into
-  it: the web SDK treats `**/*.json` as content, and `api/Api.csproj` removes
+  it: the web SDK treats `**/*.json` as content, and `api/DockerUI.Api.csproj` removes
   `appstate.json` and `data-protection/**` because a state file that arrives from the
   build stage is root-owned, so the container's uid 1000 can never write it again
   (every verb that remembers something answers 500) and its `KnownApps` would pre-seed
@@ -754,7 +755,7 @@ optional.
 
 ## Releases and beta builds
 
-- The product version is `<Version>` in `api/Api.csproj`, and it is the **only** place the
+- The product version is `<Version>` in `api/DockerUI.Api.csproj`, and it is the **only** place the
   version is written. Do not restate it in a workflow, a docs page or a build arg: the
   release job greps that file, the image takes the same value from it, and the release tag
   is `v<version>`.

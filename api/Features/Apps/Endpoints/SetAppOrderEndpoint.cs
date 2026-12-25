@@ -1,10 +1,10 @@
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
-using Api.Setup;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Setup;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     /// <summary>The custom card order: the card keys, in the order the user arranged them.</summary>
     internal sealed record AppOrder(IReadOnlyCollection<string> Order);

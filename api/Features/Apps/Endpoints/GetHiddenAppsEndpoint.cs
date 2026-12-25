@@ -1,7 +1,7 @@
-using Api.Domain;
-using Api.Setup;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Setup;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     internal static class GetHiddenAppsEndpoint
     {

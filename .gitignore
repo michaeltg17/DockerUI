@@ -40,7 +40,7 @@ docker-compose.override.yml
 
 # What a dashboard started on the host leaves where it was started - the default state path is
 # the application directory: the observed-state file, the session signing key, and the session key
-# ring. Never committed, and api/Api.csproj keeps the state file and the key ring out of the
+# ring. Never committed, and api/DockerUI.Api.csproj keeps the state file and the key ring out of the
 # published image.
 /api/appstate.json
 /api/auth.key

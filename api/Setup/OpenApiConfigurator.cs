@@ -1,10 +1,10 @@
-using Api.Features.Auth;
-using Api.Features.Auth.Endpoints;
-using Api.Features.Health;
+using DockerUI.Api.Features.Auth;
+using DockerUI.Api.Features.Auth.Endpoints;
+using DockerUI.Api.Features.Health;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
-namespace Api.Setup;
+namespace DockerUI.Api.Setup;
 
 /// <summary>
 /// The description of this API for a caller that is not the dashboard: a script, an agent tool, a

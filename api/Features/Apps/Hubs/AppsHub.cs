@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Hubs
+namespace DockerUI.Api.Features.Apps.Hubs
 {
     /// <summary>Pushes app state updates to all connected clients.</summary>
     internal sealed class AppAppsHub : Hub

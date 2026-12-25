@@ -1,4 +1,4 @@
-namespace Api.Features.Apps.Models
+namespace DockerUI.Api.Features.Apps.Models
 {
     /// <summary>
     /// The recent logs of an app's containers, headed by a per-container name.

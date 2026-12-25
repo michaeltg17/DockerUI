@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Api.Features;
+namespace DockerUI.Api.Features;
 
 /// <summary>
 /// Keeps a log read small enough to send and to lay out. Both runtimes bound a log tail by

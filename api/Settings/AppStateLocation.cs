@@ -1,4 +1,4 @@
-namespace Api.Settings;
+namespace DockerUI.Api.Settings;
 
 /// <summary>
 /// The directory this deployment keeps the files it writes itself: the data-protection key

@@ -1,4 +1,4 @@
-namespace Api.Exceptions
+namespace DockerUI.Api.Exceptions
 {
     /// <summary>
     /// Thrown when a request comes under the API's own prefix but no endpoint answers it, which is a

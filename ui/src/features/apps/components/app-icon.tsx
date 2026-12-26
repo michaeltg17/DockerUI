@@ -12,16 +12,16 @@ type AppIconProps = {
   className?: string;
 };
 
-// The hue for the should-never-happen case of an app with no persisted color.
+// Every card hue comes from the API (AppCatalog.IconHue, or the Color a person chose for the card) and
+// every dialog paints from a color it has on screen, so a hue is always known here. This is the last
+// resort for a caller that has none - and a color nobody chose should not look like a decision, which
+// is why it is neutral rather than one of the picker's.
 const NeutralHue = 222;
 
 // The initials tile's background; the tile text color is derived from it
 // (readableTileTextColor in utils/color).
 const TileSaturation = 0.6;
 const TileLightness = 0.55;
-
-/** A random hue (0–359); the color a new app or shortcut gets, decided once. */
-export const randomHue = () => Math.floor(Math.random() * 360);
 
 const getInitials = (name: string) =>
   name
@@ -59,6 +59,10 @@ export const AppIcon = ({ icon, name, hue, className }: AppIconProps) => {
         'flex items-center justify-center rounded-2xl font-semibold',
         className,
       )}
+      // The hue this tile is painted with, named rather than only shown: the color a card wears is a
+      // property of the card (the one a person chose or the one the dashboard derived), and the grid
+      // already names the rest of what a card is (data-state, data-card-key).
+      data-hue={resolvedHue}
       style={{
         backgroundColor: `hsl(${resolvedHue} ${TileSaturation * 100}% ${TileLightness * 100}%)`,
         color: readableTileTextColor(

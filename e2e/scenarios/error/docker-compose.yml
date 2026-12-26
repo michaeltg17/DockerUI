@@ -10,7 +10,7 @@ services:
       # appsettings stays read-write: with fail-fast boot a read-only mount is
       # a boot error (that case has its own readonly-settings scenario).
       - ./appsettings.json:/app/appsettings.json
-      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # Cobertura sink: the coverage-collector entrypoint (the e2e-runtime target) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.
       - ./coverage:/app/coverage
     environment:

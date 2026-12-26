@@ -1,0 +1,25 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-state-path-conflict
+    ports:
+      - "5027:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Writable on purpose: the settings probe would otherwise shadow the failure this
+      # scenario is about - the same state directory configured twice.
+      - ./appsettings.json:/app/appsettings.json
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). A boot this
+      # build refuses still ran under the collector, and the code that refused it is exactly what
+      # this scenario exercises - without the mount that report dies with the container.
+      - ./coverage:/app/coverage
+    environment:
+      # The other half of the conflict: the file (see appsettings.json) and the environment
+      # both name a state directory, and neither value says which one wins. Both are writable,
+      # so the refusal is the settings validator's, not a failed write.
+      DockerUI__DataPath: /app/conflict-state
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
+    # The non-root dashboard reaches the socket through group access; ci.sh
+    # exports the socket's gid (0/root covers Docker Desktop's root:root).
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

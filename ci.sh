@@ -5,6 +5,22 @@ echo "========================================="
 echo "  CI - DockerUI"
 echo "========================================="
 
+# The release and beta workflows carry a little shell of their own: read <Version> out of
+# the csproj, take the next free beta number, copy the merged PR's `## Changes` section
+# into the release notes, pass the beta's VERSION build arg. None of it is reached by the
+# e2e suite, and a broken pattern there fails at release time - on main, with an image
+# half-pushed. These cases run the same pipelines against the inputs they will see.
+# They are copies on purpose: a snippet file that both the workflow and the test sourced
+# would make drift impossible to *see*, which is how a shared-helper refactor quietly
+# stops testing anything.
+bash ci/selftest-release-shell.sh
+
+# The SonarQube upload handling has one branch and one decision (a refused upload fails the
+# run), and no part of the e2e suite can reach it. These cases stub the scanner and run the
+# block taken out of ci.sh, so a change to that block is seen here rather than on the next
+# run that has a SONAR_TOKEN - which is not this run unless CI passed one in.
+bash ci/selftest-sonar-upload.sh
+
 # SonarQube Cloud analysis wraps the build steps (the C# analysis rides on the
 # dotnet builds, ui/**.ts(x) is picked up by multi-language analysis). Without
 # SONAR_TOKEN the pipeline behaves exactly as before. The scanner runs both
@@ -132,8 +148,14 @@ echo "E2E: preparing scenario settings files for the non-root dashboard."
 find e2e/scenarios lighthouse -name appsettings.json -exec chown 1000:1000 {} +
 # The scenario coverage volumes (the collector entrypoint writes the Cobertura
 # report into the mounted directory) need the same ownership to exist first.
-for scenario in basic settings error lan kubernetes; do
-  mkdir -p "e2e/scenarios/${scenario}/coverage"
+# Derived from the scenario directories, not from a hand-written list: a list
+# loses a name every time a scenario is added - silently, with that scenario's
+# coverage missing. A 'e2e/scenarios/*/coverage' glob is not the same thing and
+# does nothing here: a shell glob matches existing paths only, so the directories
+# that are missing are exactly the ones it skips. The boot-failure scenarios get
+# an unused directory, which is gitignored and cheap.
+for scenario in e2e/scenarios/*/; do
+  mkdir -p "${scenario}coverage"
 done
 find e2e/scenarios -type d -name coverage -exec chown 1000:1000 {} +
 # Session reports from an earlier local run must not leak into this one.
@@ -155,10 +177,10 @@ dotnet e2e/bin/Release/net11.0/E2E.dll
 
 echo
 echo "E2E: collecting coverage reports."
-# The scenario dashboards run under the dotnet-coverage collector (Dockerfile.e2e),
-# which flushes a Cobertura report into each scenario's ./coverage mount on
-# compose down - one session-N file per dashboard container, since test classes
-# recycle their scenario's environment; the browser dumps the suite wrote land
+# The scenario dashboards run under the dotnet-coverage collector (the 'e2e-runtime'
+# target of the root Dockerfile), which flushes a Cobertura report into each scenario's
+# ./coverage mount on compose down - one session-N file per dashboard container, since test
+# classes recycle their scenario's environment; the browser dumps the suite wrote land
 # under e2e/coverage/.
 # Coverage collection is diagnostics: failures warn but never fail the pipeline.
 mkdir -p e2e/coverage/api
@@ -250,114 +272,113 @@ if sonar_enabled; then
   echo
   echo "SonarQube Cloud: uploading analysis results."
   sonar_end_log="$(mktemp)"
-  sonar_skipped=0
   upload_started_epoch="$(date +%s)"
   if ! dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}" 2>&1 | tee "${sonar_end_log}"; then
+    # A rejected upload is a failed prerequisite, not something to warn about and
+    # carry on: the analysis it would have pushed is the only thing the quality
+    # gate below can read, so a run that skips it is a green build that measured
+    # nothing. Of the rejections, only one is ours to name, because it is a
+    # project setting this flow depends on: SonarCloud refuses a manual upload
+    # while the GitHub app's Automatic Analysis owns the project.
     if grep -q "Automatic Analysis is enabled" "${sonar_end_log}"; then
-      # The GitHub app's Automatic Analysis owns this project, so SonarCloud
-      # rejects manual uploads until it is turned off in the project's
-      # Administration > Analysis Method; don't fail the build over that.
-      echo "SonarQube Cloud: skipped - the project has Automatic Analysis enabled (GitHub app); turn it off in the project's Administration > Analysis Method to run CI-side analysis." >&2
-      sonar_skipped=1
-    else
-      exit 1
+      echo "SonarQube Cloud: the upload was refused - the project has Automatic Analysis enabled (GitHub app). Turn it off in the project's Administration > Analysis Method to run CI-side analysis." >&2
     fi
+    rm -f "${sonar_end_log}"
+    exit 1
   fi
   rm -f "${sonar_end_log}"
 
-  if [[ "${sonar_skipped}" -eq 0 ]]; then
-    echo
-    # The gate api answers from the latest *processed* analysis: right after an
-    # upload it still reports the previous run's verdict (measured values and
-    # all). Wait until this upload shows up in the analysis history before
-    # reading any verdict.
-    echo "SonarQube Cloud: waiting for the analysis to be processed."
-    analysis_recorded=0
-    analyses_total=0
-    for _ in $(seq 1 30); do   # up to ~5 min
-      analyses_json="$(curl -s -H "Authorization: Bearer ${SONAR_TOKEN}" "${analyses_url}" || true)"
-      latest_date="$(jq -r '.analyses[0].date // empty' <<<"${analyses_json}" 2>/dev/null || true)"
-      latest_epoch="$(date -d "${latest_date}" +%s 2>/dev/null || echo 0)"
-      if [[ "${latest_epoch}" -gt "${upload_started_epoch}" ]]; then
-        analysis_recorded=1
-        analyses_total="$(jq -r '.paging.total // 0' <<<"${analyses_json}" 2>/dev/null || echo 0)"
+  echo
+  # The gate api answers from the latest *processed* analysis: right after an
+  # upload it still reports the previous run's verdict (measured values and
+  # all). Wait until this upload shows up in the analysis history before
+  # reading any verdict.
+  echo "SonarQube Cloud: waiting for the analysis to be processed."
+  analysis_recorded=0
+  analyses_total=0
+  for _ in $(seq 1 30); do   # up to ~5 min
+    analyses_json="$(curl -s -H "Authorization: Bearer ${SONAR_TOKEN}" "${analyses_url}" || true)"
+    latest_date="$(jq -r '.analyses[0].date // empty' <<<"${analyses_json}" 2>/dev/null || true)"
+    latest_epoch="$(date -d "${latest_date}" +%s 2>/dev/null || echo 0)"
+    if [[ "${latest_epoch}" -gt "${upload_started_epoch}" ]]; then
+      analysis_recorded=1
+      analyses_total="$(jq -r '.paging.total // 0' <<<"${analyses_json}" 2>/dev/null || echo 0)"
+      break
+    fi
+    sleep 10
+  done
+
+  echo "SonarQube Cloud: waiting for the quality gate."
+  gate_status=
+  gate_forbidden=0
+  gate_conditions=-1
+  for _ in $(seq 1 36); do   # up to ~6 min
+    # A transient or rejected api response must not kill the pipeline: any failed
+    # or unparsable response reads as undecided and is retried; the reason is
+    # logged so a persistent rejection (plan limits, wrong scope) can be diagnosed.
+    gate_response=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" || printf '\n000')
+    gate_http="${gate_response##*$'\n'}"
+    gate_json="${gate_response%$'\n'*}"
+
+    if [[ "${gate_http}" != "200" ]]; then
+      echo "Quality gate api: HTTP ${gate_http} $(jq -r '.errors[0].message // ""' <<<"${gate_json}" 2>/dev/null || true)" >&2
+
+      if [[ "${gate_http}" == "403" ]]; then
+        gate_forbidden=1
+        break   # a plan-level rejection will not lift within the wait window
+      fi
+    fi
+
+    gate_status=$(jq -r '.projectStatus.status // "UNAVAILABLE"' <<<"${gate_json}" 2>/dev/null || echo UNAVAILABLE)
+    # The last response's condition count decides an undecided gate below, so
+    # every poll overwrites it.
+    gate_conditions=$(jq -r '(.projectStatus.conditions // []) | length' <<<"${gate_json}" 2>/dev/null || echo -1)
+    case "${gate_status}" in
+      OK)
+        echo "Quality gate: OK"
+        jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actualValue) (needs \(.comparator) \(.errorThreshold))"' <<<"${gate_json}"
         break
-      fi
-      sleep 10
-    done
-
-    echo "SonarQube Cloud: waiting for the quality gate."
-    gate_status=
-    gate_forbidden=0
-    gate_conditions=-1
-    for _ in $(seq 1 36); do   # up to ~6 min
-      # A transient or rejected api response must not kill the pipeline: any failed
-      # or unparsable response reads as undecided and is retried; the reason is
-      # logged so a persistent rejection (plan limits, wrong scope) can be diagnosed.
-      gate_response=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer ${SONAR_TOKEN}" "${gate_url}" || printf '\n000')
-      gate_http="${gate_response##*$'\n'}"
-      gate_json="${gate_response%$'\n'*}"
-
-      if [[ "${gate_http}" != "200" ]]; then
-        echo "Quality gate api: HTTP ${gate_http} $(jq -r '.errors[0].message // ""' <<<"${gate_json}" 2>/dev/null || true)" >&2
-
-        if [[ "${gate_http}" == "403" ]]; then
-          gate_forbidden=1
-          break   # a plan-level rejection will not lift within the wait window
+        ;;
+      ERROR)
+        # An ERROR whose failing conditions carry no measured value is not a
+        # verdict: the report has not been computed through yet - a first PR
+        # analysis in particular reads like this for a minute after upload,
+        # with the gate's conditions present but every measure null.
+        if [[ "$(jq -r '[.projectStatus.conditions[]
+                        | select(.status == "ERROR" and .actualValue == null)] | length' \
+                  <<<"${gate_json}" 2>/dev/null || echo 1)" != "0" ]]; then
+          gate_status=IN_PROGRESS
+          sleep 10
+        else
+          echo "Quality gate: FAILED" >&2
+          # The measured values, not just which conditions failed: the branch's own
+          # measures are not readable through the API on this plan, so the CI log is
+          # where the numbers can be seen.
+          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actualValue) (needs \(.comparator) \(.errorThreshold))"' <<<"${gate_json}" >&2
+          exit 1
         fi
-      fi
-
-      gate_status=$(jq -r '.projectStatus.status // "UNAVAILABLE"' <<<"${gate_json}" 2>/dev/null || echo UNAVAILABLE)
-      # The last response's condition count decides an undecided gate below, so
-      # every poll overwrites it.
-      gate_conditions=$(jq -r '(.projectStatus.conditions // []) | length' <<<"${gate_json}" 2>/dev/null || echo -1)
-      case "${gate_status}" in
-        OK)
-          echo "Quality gate: OK"
-          jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actualValue) (needs \(.comparator) \(.errorThreshold))"' <<<"${gate_json}"
-          break
-          ;;
-        ERROR)
-          # An ERROR whose failing conditions carry no measured value is not a
-          # verdict: the report has not been computed through yet - a first PR
-          # analysis in particular reads like this for a minute after upload,
-          # with the gate's conditions present but every measure null.
-          if [[ "$(jq -r '[.projectStatus.conditions[]
-                          | select(.status == "ERROR" and .actualValue == null)] | length' \
-                    <<<"${gate_json}" 2>/dev/null || echo 1)" != "0" ]]; then
-            gate_status=IN_PROGRESS
-            sleep 10
-          else
-            echo "Quality gate: FAILED" >&2
-            # The measured values, not just which conditions failed: the branch's own
-            # measures are not readable through the API on this plan, so the CI log is
-            # where the numbers can be seen.
-            jq -r '.projectStatus.conditions[] | "  - \(.status): \(.metricKey) = \(.actualValue) (needs \(.comparator) \(.errorThreshold))"' <<<"${gate_json}" >&2
-            exit 1
-          fi
-          ;;
-        *) sleep 10 ;;   # IN_PROGRESS / UNAVAILABLE (incl. failed requests)
-      esac
-    done
-    if [[ "${gate_status}" != "OK" ]]; then
-      # Plans that cannot read non-main-branch data (Cloud Free) reject branch
-      # gate requests with 403: the analysis and its new-code measures are still
-      # computed and shown on the branch's SonarQube page, but the gate cannot
-      # be read from CI - push runs of such branches warn instead of failing.
-      if [[ "${gate_forbidden}" -eq 1 && "${SONAR_EVENT}" == "push" && "${SONAR_BRANCH}" != "main" ]]; then
-        echo "Quality gate: not readable through the api for branch ${SONAR_BRANCH} on this plan; see the branch's New Code page in SonarQube." >&2
-      elif [[ "${gate_status}" == "NONE" && "${gate_conditions}" == "0" && "${analysis_recorded}" -eq 1 ]]; then
-        # The gate's verdict is built from its conditions; when the api returns
-        # none at all, there is nothing to measure. That is the state of a
-        # scope's first analysis: the new-code period has no baseline before it,
-        # so every new-code condition (the whole Sonar way gate) is unmeasurable,
-        # and the analysis itself becomes that baseline. An unevaluable gate is
-        # not a failed one: the next analysis of this scope is gated as usual.
-        echo "Quality gate: no conditions to evaluate for this analysis - it is the scope's first (analyses so far: ${analyses_total}), so no new-code baseline exists to measure against. This analysis is that baseline; the next one gets a gate verdict. See the project's New Code page in SonarQube." >&2
-      else
-        echo "Quality gate: still ${gate_status:-unknown} after the wait window" >&2
-        exit 1
-      fi
+        ;;
+      *) sleep 10 ;;   # IN_PROGRESS / UNAVAILABLE (incl. failed requests)
+    esac
+  done
+  if [[ "${gate_status}" != "OK" ]]; then
+    # Plans that cannot read non-main-branch data (Cloud Free) reject branch
+    # gate requests with 403: the analysis and its new-code measures are still
+    # computed and shown on the branch's SonarQube page, but the gate cannot
+    # be read from CI - push runs of such branches warn instead of failing.
+    if [[ "${gate_forbidden}" -eq 1 && "${SONAR_EVENT}" == "push" && "${SONAR_BRANCH}" != "main" ]]; then
+      echo "Quality gate: not readable through the api for branch ${SONAR_BRANCH} on this plan; see the branch's New Code page in SonarQube." >&2
+    elif [[ "${gate_status}" == "NONE" && "${gate_conditions}" == "0" && "${analysis_recorded}" -eq 1 ]]; then
+      # The gate's verdict is built from its conditions; when the api returns
+      # none at all, there is nothing to measure. That is the state of a
+      # scope's first analysis: the new-code period has no baseline before it,
+      # so every new-code condition (the whole Sonar way gate) is unmeasurable,
+      # and the analysis itself becomes that baseline. An unevaluable gate is
+      # not a failed one: the next analysis of this scope is gated as usual.
+      echo "Quality gate: no conditions to evaluate for this analysis - it is the scope's first (analyses so far: ${analyses_total}), so no new-code baseline exists to measure against. This analysis is that baseline; the next one gets a gate verdict. See the project's New Code page in SonarQube." >&2
+    else
+      echo "Quality gate: still ${gate_status:-unknown} after the wait window" >&2
+      exit 1
     fi
   fi
 fi

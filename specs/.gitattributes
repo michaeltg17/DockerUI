@@ -1,0 +1,5 @@
+# Line endings are decided by this file, not by each clone's core.autocrlf: without it, two clones of one
+# commit get different working trees, and the next commit carries a whitespace-only diff.
+# That is the whole file. A line is added below only when a format in *this* repository needs it, with the
+# hazard named in the comment above it — see git.md §1.
+* text=auto eol=lf

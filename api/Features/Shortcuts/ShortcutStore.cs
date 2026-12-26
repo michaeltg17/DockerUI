@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Api.Domain;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Shortcuts;
+namespace DockerUI.Api.Features.Shortcuts;
 
 /// <summary>
 /// Persists shortcuts in the 'DockerUI:Shortcuts' section of appsettings.json, alongside
@@ -46,18 +46,6 @@ internal sealed class ShortcutStore(AppSettingsStore store)
 
         if (!string.IsNullOrWhiteSpace(shortcut.Icon))
             node[nameof(Shortcut.Icon)] = shortcut.Icon;
-
-        if (shortcut.Hidden)
-            node[nameof(Shortcut.Hidden)] = true;
-
-        if (!string.Equals(shortcut.Source, ShortcutSource.Manual, StringComparison.Ordinal))
-            node[nameof(Shortcut.Source)] = shortcut.Source;
-
-        if (!string.IsNullOrWhiteSpace(shortcut.DisplayName))
-            node[nameof(Shortcut.DisplayName)] = shortcut.DisplayName;
-
-        if (shortcut.Color is { } color)
-            node[nameof(Shortcut.Color)] = color;
 
         return node;
     }

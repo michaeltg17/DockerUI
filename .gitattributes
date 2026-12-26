@@ -1,2 +1,12 @@
+# Line endings are decided by this file, not by each clone's core.autocrlf (see specs/git.md §1):
+# without it, two clones of one commit get different working trees. The default is the whole rule -
+# every text file here, including the .sh files that run inside a container, is stored and checked
+# out with LF. A line below changes the default or names a hazard, nothing else.
 * text=auto eol=lf
-*.kdbx binary
+
+# git's built-in csharp diff driver (specs/git.md §1, "optional, and worth having in a code
+# repository"): a hunk header names the class or member the change sits inside instead of starting at an
+# arbitrary line. Measured on this tree, a hunk of AppKey.cs reads
+# "@@ -83,7 +83,7 @@ internal static class AppKey". Not a no-op: under the default the same file
+# reports "diff: unspecified" (git check-attr diff -- api/Domain/AppKey.cs).
+*.cs text diff=csharp

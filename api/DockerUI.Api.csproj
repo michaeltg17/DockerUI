@@ -1,0 +1,52 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <UserSecretsId>7c9e5f2a-4b8d-4e6a-9f1c-2d3e4a5b6c7d</UserSecretsId>
+    <!--
+      The product version, and the only place it is written. Merging a PR that bumps
+      this to main is the release decision: the ci workflow's release job reads it,
+      tags the image with it and publishes the GitHub Release v<version> (merges that
+      do not bump it ship no versioned tag). The beta workflow builds "<version>-beta.N"
+      as a command-line override and never edits this file - see AGENTS.md §Releases
+      and beta builds.
+    -->
+    <Version>0.1.0</Version>
+    <!--
+      Keep InformationalVersion exactly equal to <Version>. The SDK's default appends
+      "+<commit>" to it when a git repository is present, which would make the version a
+      local build reports differ from the released one, and the version is only useful if
+      it means one thing: the image tag already carries the commit (AGENTS.md §Releases
+      and beta builds).
+    -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Docker.DotNet" />
+    <PackageReference Include="Haukcode.Mdns" />
+    <PackageReference Include="Konscious.Security.Cryptography.Argon2" />
+    <PackageReference Include="KubernetesClient" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Raffinert.FuzzySharp" />
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Expressions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Features\Apps\Icons\app-icons.json" LogicalName="app-icons.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      What a run on this machine leaves in the project folder is never part of the image.
+      The web SDK treats **/*.json as content, so a developer's appstate.json (the default
+      state path is the application directory) is published, copied into the runtime stage as
+      root, and the container's own uid could then never write its state file again - the
+      dashboard answers 500 on the first thing it tries to remember. The DataProtection key
+      ring a host run creates beside it belongs to that run in the same way.
+    -->
+    <Content Remove="appstate.json;data-protection/**" />
+    <None Remove="appstate.json;data-protection/**" />
+  </ItemGroup>
+
+</Project>

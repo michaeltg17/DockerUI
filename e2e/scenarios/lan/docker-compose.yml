@@ -1,22 +1,36 @@
-# The dashboard and five demo web services share a private /28 so the on-demand LAN scan has
-# a known subnet to probe. lan-demo is discovered and surfaced as a 'lan' card; lan-dedup
-# publishes the port the scenario's BaseUrl host (its own address) is probed on, so the scan
-# must skip it (the Docker flow already exposes it); lan-nas is already a manual shortcut
-# under its own name ('E2E NAS' -> http://172.30.0.5), so the scan must not add a second,
-# ip-named card for the same address; lan-titleless serves a page with no <title>, so its
-# card must be named by the page's first heading instead of the ip; lan-meta adds an
-# og:title meta to the same titleless+<h1> page, and a meta title outranks a heading, so
-# its card must take the meta content. The Shortcuts section also carries a scheme-less
-# url (hand-edited settings, which never pass the api's validation): the scan's
-# already-exposed check must survive it instead of faulting on the unparsable url. The
-# dashboard hides its own compose project, so only the scanned shortcuts (172.30.0.2,
-# 172.30.0.6 and 172.30.0.7), the scheme-less one, and the manual shortcut show up on the
-# grid.
+# The dashboard and nine demo web services share a private /28 so the on-demand LAN scan has
+# a known subnet to probe, and its addresses are pinned so the tests can name them. The range is
+# deliberately outside Docker's default address pool (172.17.0.0/16-172.31.0.0/16): every other
+# scenario lets Docker hand out a /16 for its default network, and one that lands on 172.30.0.0/16
+# would make this /28 an impossible pool - the scenario then fails at 'compose up' with
+# 'invalid pool request', which reads as a fixture bug and is a neighbour's address instead.
+#
+# Every service has one job in the list the scan answers with. lan-demo is a plain web service,
+# the row an ordinary 'Add' turns into a card; lan-dedup answers on the address and port the
+# dashboard is itself reached on, so its row must say a deployed app already covers that endpoint;
+# lan-nas is already a manual shortcut ('E2E NAS' -> http://10.140.0.5), so its row must name that
+# shortcut as the reason - and 'Add anyway' on it is how one address ends up with two cards;
+# lan-titleless serves a page with no <title>, so its card must be named by the page's first
+# heading instead of the ip; lan-meta adds an og:title meta to the same titleless+<h1> page, and a
+# meta title outranks a heading, so its card must take the meta content; lan-multi answers on two
+# probed ports from one address, so it must give two rows, the second named by its address and
+# port; lan-unlisted answers only on 3000, so a scan asked for one web port must miss it and one
+# asked for a range must find it - it is the difference between a list that is short and a list
+# that was cut short; lan-raw answers on TCP 445 and speaks no HTTP, so it belongs in the list's
+# 'no web page' section rather than being read as a service or dropped; lan-badcharset answers with
+# a Content-Type whose charset name .NET does not know ('charset=utf8', a real value services send
+# and browsers accept), so its card must be named by the title that page carries, not left
+# ip-named. lan-placeholder offers nothing but the words a server writes about itself - a page titled
+# '404 Not Found', an h1 of 'Welcome to nginx!', and an og:site_name that repeats its own address - so
+# its row must carry no page name and its card must be named by that address, the one name every
+# endpoint has. The Shortcuts section also carries a scheme-less url (hand-edited settings, which never
+# pass the api's validation): the check for an endpoint a card already opens must survive it instead
+# of faulting on the unparsable url.
 networks:
   lan_net:
     ipam:
       config:
-        - subnet: 172.30.0.0/28
+        - subnet: 10.140.0.0/28
 
 services:
   docker-ui:
@@ -27,9 +41,11 @@ services:
       - "5013:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      # Read-write: the LAN scan persists discovered shortcuts into this file.
+      # Read-write: what the operator chooses about a discovered card - hiding it, naming it,
+      # where it sits in the order - is an ordinary card setting and lands in this file. What
+      # the scan *observed* at an endpoint does not: that goes to the state directory.
       - ./appsettings.json:/app/appsettings.json
-      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # Cobertura sink: the coverage-collector entrypoint (the e2e-runtime target) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.
       - ./coverage:/app/coverage
     # The non-root dashboard reaches the socket through group access; ci.sh
@@ -42,9 +58,14 @@ services:
       - lan-nas
       - lan-titleless
       - lan-meta
+      - lan-badcharset
+      - lan-placeholder
+      - lan-raw
+      - lan-multi
+      - lan-unlisted
     networks:
       lan_net:
-        ipv4_address: 172.30.0.3
+        ipv4_address: 10.140.0.3
 
   # A minimal HTTP server on a fixed address; the LAN scan must discover it on port 80 and
   # enrich the card with its page title.
@@ -56,7 +77,7 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><title>E2E LAN Service</title></head><body>LAN demo</body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.2
+        ipv4_address: 10.140.0.2
 
   # A web service whose port is published to the host on the same address the scenario sets
   # as the dashboard BaseUrl, so (host, 8090) is a Docker-reachable address and the scan
@@ -71,7 +92,7 @@ services:
       - "8090:8090"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.4
+        ipv4_address: 10.140.0.4
 
   # A web service the user has already shortcutted by hand under its own name, so its address
   # is already one card away and the scan must skip it instead of adding an ip-named twin.
@@ -83,7 +104,7 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><title>E2E NAS Console</title></head><body>NAS demo</body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.5
+        ipv4_address: 10.140.0.5
 
   # A web service whose page carries no <title> (only an <h1> and a site-name meta), so the
   # scan must name its card by the page's best semantic fallback, not by the ip.
@@ -95,7 +116,7 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><meta property=\"og:site_name\" content=\"Printer Site\"></head><body><h1>E2E Titleless Printer</h1></body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.6
+        ipv4_address: 10.140.0.6
 
   # Same as lan-titleless but with an og:title meta: a meta title names the service better
   # than the page's heading does, so the card must take 'E2E Meta Panel', not the <h1>.
@@ -107,4 +128,77 @@ services:
       - "mkdir -p /www && echo '<!doctype html><html><head><meta property=\"og:title\" content=\"E2E Meta Panel\"></head><body><h1>Meta Panel Heading</h1></body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
     networks:
       lan_net:
-        ipv4_address: 172.30.0.7
+        ipv4_address: 10.140.0.7
+
+  # A web service whose page declares a charset name .NET does not know. 'charset=utf8' is what
+  # real services send and browsers accept it, but asking HttpClient for the page as a string fails
+  # on that one header - while the title and the favicon link sit in those same bytes, so a card
+  # that reads the bytes instead of trusting the name is still named and still has an icon. nginx
+  # because busybox httpd picks its own Content-type and cannot be told otherwise; 'charset utf8;'
+  # is the sloppiness under test. A real server's answer is what this needs: a raw-socket responder
+  # (busybox nc with a canned response) drops bodies when the scan arrives with several connections
+  # open at once, and the card it leaves ip-named would look like the bug rather than the fixture.
+  lan-badcharset:
+    image: nginx:alpine
+    container_name: e2e-lan-badcharset
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "printf 'charset utf8;\\n' > /etc/nginx/conf.d/badcharset.conf && echo '<!doctype html><html><head><title>E2E Sloppy Charset</title></head><body>Sloppy charset</body></html>' > /usr/share/nginx/html/index.html && exec nginx -g 'daemon off;'"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.8
+
+  # A page made only of the words a server writes about itself: the status page it opens with, the
+  # default page a fresh install serves, and an og:site_name that repeats the address. None of those
+  # names the service, so the scan must take no name from this page and the card must be named by the
+  # address - the name every endpoint has - rather than by '404 Not Found'.
+  lan-placeholder:
+    image: busybox:1.36
+    container_name: e2e-lan-placeholder
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "mkdir -p /www && echo '<!doctype html><html><head><title>404 Not Found</title><meta property=\"og:site_name\" content=\"10.140.0.9\"></head><body><h1>Welcome to nginx!</h1></body></html>' > /www/index.html && exec httpd -f -p 80 -h /www"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.9
+
+  # One machine, two web services on two probed ports. A host is not a service: the scan must
+  # add a card for each endpoint, and the second one carries its port in its name, the same
+  # way its url does.
+  # A machine that opens a port and speaks no HTTP on it: the row for it is an endpoint, not a web card.
+  # busybox's netcat accepts the connection and says nothing back, which is what a printer's raw socket
+  # or a database's port does. Whether a page can be read from an address is the line between the two
+  # halves of the scanner's list, and this is the side of it no web service can show.
+  lan-raw:
+    image: busybox:1.36
+    container_name: e2e-lan-raw
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do nc -l -p 445 >/dev/null </dev/null; done"]
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.12
+
+  lan-multi:
+    image: busybox:1.36
+    container_name: e2e-lan-multi
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "mkdir -p /www /www2 && echo '<!doctype html><html><head><title>E2E Multi Console</title></head><body>Multi console</body></html>' > /www/index.html && echo '<!doctype html><html><head><title>E2E Multi Admin</title></head><body>Multi admin</body></html>' > /www2/index.html && httpd -p 8090 -h /www2 && exec httpd -f -p 80 -h /www"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.10
+
+  # A service on a port that is in the program's built-in probe list but NOT in this scenario's
+  # 'Lan.Ports'. It exists to be missed: what the settings list is what gets probed, and a configured
+  # array used to be merged into the built-in one rather than replacing it, so any port of that list
+  # past the end of the declared one was probed anyway. Nothing else here would notice - every other
+  # service answers on a declared port - so this is the endpoint that tells the two apart.
+  lan-unlisted:
+    image: busybox:1.36
+    container_name: e2e-lan-unlisted
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "mkdir -p /www && echo '<!doctype html><html><head><title>E2E Undeclared Port</title></head><body>Undeclared</body></html>' > /www/index.html && exec httpd -f -p 3000 -h /www"
+    networks:
+      lan_net:
+        ipv4_address: 10.140.0.11

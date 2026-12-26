@@ -1,7 +1,7 @@
-using Api.Settings;
+using DockerUI.Api.Settings;
 using k8s;
 
-namespace Api.Features.Apps.Runtime
+namespace DockerUI.Api.Features.Apps.Runtime
 {
     /// <summary>
     /// Builds the Kubernetes client from the 'DockerUI:Kubernetes' settings: an explicit

@@ -1,25 +1,29 @@
-using Api.Exceptions;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Setup;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     internal sealed record SplitAppInput(IReadOnlyCollection<string>? Services);
 
     /// <summary>
-    /// Splits the given services out of a compose stack into their own cards named
-    /// 'project-service'. The split is persisted in 'DockerUI:AppSplits' and broadcast
-    /// to the UI. Splitting is a docker concept: kubernetes apps have no project and
-    /// 409 here (the UI hides the Split action for them).
+    /// POST /api/apps/split?app=&lt;stack key&gt; — splits the given services out of a compose
+    /// stack into cards of their own. The split is persisted in 'DockerUI:AppSplits' (under
+    /// the stack's card key, with the plain service names as its value) and broadcast to the
+    /// UI. Splitting is a docker concept: kubernetes apps have no project and 409 here (the
+    /// UI hides the Split action for them).
     /// </summary>
     internal static class SplitAppEndpoint
     {
         public static void Map(IEndpointRouteBuilder group)
         {
-            group.MapPost("/{name}/split", async (
-                string name,
+            group.MapPost("/split", async (
+                [FromQuery] string app,
                 SplitAppInput input,
                 AppService appService,
                 SettingsStore settingsStore,
@@ -27,13 +31,13 @@ namespace Api.Features.Apps.Endpoints
                 IAppStateMonitor monitor,
                 CancellationToken cancellationToken) =>
             {
-                AppNameValidator.Validate(name);
+                AppKeyValidator.Validate(app);
 
                 var settings = settingsStore.Current;
-                var targets = await appService.ResolveAppUnitsAsync(name, cancellationToken).ConfigureAwait(false);
+                var targets = await appService.ResolveAppUnitsAsync(app, cancellationToken).ConfigureAwait(false);
 
-                var project = await appService.GetAppProjectAsync(name, cancellationToken).ConfigureAwait(false)
-                    ?? throw new ConflictException($"The app '{name}' is not a compose stack and cannot be split.");
+                var project = await appService.GetAppProjectAsync(app, cancellationToken).ConfigureAwait(false)
+                    ?? throw new ConflictException($"The app '{app}' is not a compose stack and cannot be split.");
 
                 var services = input?.Services;
 
@@ -44,7 +48,8 @@ namespace Api.Features.Apps.Endpoints
                     .Select(unit => unit.Name)
                     .ToHashSet(StringComparer.Ordinal);
 
-                var alreadySplit = AppCatalog.GetConfiguredSplitServices(settings, project);
+                var stackKey = AppKey.DockerProject(project);
+                var alreadySplit = AppCatalog.GetConfiguredSplitServices(settings, stackKey);
 
                 foreach (var service in services.Distinct(StringComparer.Ordinal))
                 {
@@ -59,10 +64,19 @@ namespace Api.Features.Apps.Endpoints
                 }
 
                 string[] split = [.. alreadySplit, .. services.Where(service => !alreadySplit.Contains(service, StringComparer.Ordinal))];
-                settingsStore.SaveAppSplits(project, split);
+                settingsStore.SaveAppSplits(stackKey, split);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Give a stack's services cards of their own")
+                .WithDescription("""
+                    The body names the services to split out ({"services": ["api", "worker"]}); a body that
+                    names none takes the whole stack. The parts are then addressed as
+                    'Docker:<project>:<service>'. Splitting is a compose concept: a Kubernetes card has no
+                    project to split, and answers 409.
+                    """)
+                .Produces(StatusCodes.Status204NoContent)
+                .WithCardVerbProblems();
         }
     }
 }

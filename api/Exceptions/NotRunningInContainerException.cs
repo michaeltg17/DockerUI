@@ -1,4 +1,4 @@
-namespace Api.Exceptions
+namespace DockerUI.Api.Exceptions
 {
     /// <summary>Raised when an operation needs the dashboard's own container but the dashboard runs outside one.</summary>
     internal sealed class NotRunningInContainerException : DockerUIException

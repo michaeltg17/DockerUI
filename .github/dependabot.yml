@@ -1,0 +1,76 @@
+# What keeps this repository's own dependencies current, so that the pins in ci.yml and
+# beta.yml can stay exact.
+#
+# Every `uses:` in .github/workflows is hash-pinned (`<owner>/<repo>@<full sha> # vN`) and
+# no workflow is ref-pinned. That is what makes a CI run reproducible, and a pin nobody
+# moves is also a pin that rots without anyone deciding to let it. Dependabot's
+# `github-actions` ecosystem is the half that makes exact pinning affordable: it moves the
+# sha and the version comment together, so the convention stays true with nothing to
+# remember.
+#
+# Only the ecosystems this repository actually has, each pointed at the directory that holds
+# its manifests. An ecosystem with nothing here opens no pull requests and leaves a line
+# that reads like coverage; a missing one leaves its dependencies frozen and the first
+# person to notice is whoever builds after an advisory.
+version: 2
+updates:
+  # Both workflows and the composite action's own `uses:` (it pins github/codeql-action for
+  # its SARIF upload). The directory is the repository root: the workflow files are found by
+  # walking .github/, not by naming each file.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Nothing here is urgent enough to build the day it is published. Seven days is also what
+    # the workflow linter in ci.yml asks for (zizmor's `dependabot-cooldown`): a new action
+    # or base image that broke something has usually been taken down or reverted by then, and
+    # a full CI run of this repository is the expensive kind of second opinion.
+    cooldown:
+      default-days: 7
+
+  # The base images in the root Dockerfile (both of its targets) and in Dockerfile.ci
+  # (node, dotnet sdk and aspnet). `directory: /` is not sloppiness: the docker ecosystem
+  # searches the repository from that root, which is the only way the non-default file name
+  # is found.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  # The SPA and its build tooling (package.json + package-lock.json).
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  # The e2e browser-coverage remapper (v8-to-istanbul), a second manifest, not part of the
+  # UI's dependency tree.
+  - package-ecosystem: npm
+    directory: /e2e/coverage
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  # The API's and the e2e project's packages. Versions live in each solution's
+  # Directory.Packages.props (central package management, AGENTS.md), and the NuGet updater
+  # reads that file through the csproj in the directory it is given - so the directory here
+  # is the solution directory, and both solutions are named because each has its own
+  # PackageVersion list and its own transitive pins.
+  - package-ecosystem: nuget
+    directory: /api
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: nuget
+    directory: /e2e
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

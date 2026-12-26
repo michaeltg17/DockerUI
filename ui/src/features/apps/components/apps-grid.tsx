@@ -1,15 +1,16 @@
-import { useEffect, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState, type DragEvent } from 'react';
 
+import { duplicateTitleKeys } from '../card-key';
 import type { App } from '../types';
 
 import { AppCard } from './app-card';
 
 type AppsGridProps = {
   apps: App[];
-  /** Reports the first interaction with an app, clearing its 'new' tag. */
-  onInteractApp: (name: string) => void;
-  /** Persists a new full order of the visible app names. When absent, dragging is disabled. */
-  onReorder?: (names: string[]) => void;
+  /** Reports the first interaction with a card, clearing its 'new' tag. */
+  onInteractApp: (key: string) => void;
+  /** Persists a new full order of the visible card keys. When absent, dragging is disabled. */
+  onReorder?: (keys: string[]) => void;
 };
 
 export const AppsGrid = ({ apps, onInteractApp, onReorder }: AppsGridProps) => {
@@ -22,27 +23,33 @@ export const AppsGrid = ({ apps, onInteractApp, onReorder }: AppsGridProps) => {
     setDragOrder(null);
   }, [apps]);
 
+  // Two cards may legitimately show the same title (two projects named 'web',
+  // the same workload in two namespaces, a shortcut named after a stack). Only
+  // those cards get the key as a subtitle, so the common grid stays clean.
+  const ambiguous = useMemo(() => duplicateTitleKeys(apps), [apps]);
+
   const list = dragOrder ?? apps;
   const reorderEnabled = onReorder !== undefined;
 
+  // A card is dragged and addressed by its key: the only member that is unique.
   const handleDragStart = (
     event: DragEvent<HTMLButtonElement>,
-    name: string,
+    key: string,
   ) => {
     event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', name);
-    setDragged(name);
+    event.dataTransfer.setData('text/plain', key);
+    setDragged(key);
   };
 
-  const handleDragEnter = (name: string) => {
-    if (dragged === null || dragged === name) {
+  const handleDragEnter = (key: string) => {
+    if (dragged === null || dragged === key) {
       return;
     }
 
     setDragOrder((previous) => {
       const base = [...(previous ?? apps)];
-      const fromIndex = base.findIndex((app) => app.name === dragged);
-      const toIndex = base.findIndex((app) => app.name === name);
+      const fromIndex = base.findIndex((app) => app.key === dragged);
+      const toIndex = base.findIndex((app) => app.key === key);
 
       if (fromIndex === -1 || toIndex === -1) {
         return previous;
@@ -62,10 +69,10 @@ export const AppsGrid = ({ apps, onInteractApp, onReorder }: AppsGridProps) => {
       return;
     }
 
-    const names = (dragOrder ?? apps).map((app) => app.name);
+    const keys = (dragOrder ?? apps).map((app) => app.key);
 
-    if (names.some((name, index) => name !== apps[index]?.name)) {
-      onReorder(names);
+    if (keys.some((key, index) => key !== apps[index]?.key)) {
+      onReorder(keys);
     }
   };
 
@@ -80,15 +87,16 @@ export const AppsGrid = ({ apps, onInteractApp, onReorder }: AppsGridProps) => {
     >
       {list.map((app) => (
         <AppCard
-          key={app.name}
+          key={app.key}
           app={app}
           isNew={app.isNew}
-          onInteract={() => onInteractApp(app.name)}
+          showKeyHint={ambiguous.has(app.key)}
+          onInteract={() => onInteractApp(app.key)}
           draggable={reorderEnabled}
-          isDragging={dragged === app.name}
+          isDragging={dragged === app.key}
           dragActive={dragged !== null}
-          onDragStart={(event) => handleDragStart(event, app.name)}
-          onDragEnter={() => handleDragEnter(app.name)}
+          onDragStart={(event) => handleDragStart(event, app.key)}
+          onDragEnter={() => handleDragEnter(app.key)}
           onDragEnd={handleDragEnd}
         />
       ))}

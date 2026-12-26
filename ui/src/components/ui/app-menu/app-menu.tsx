@@ -125,6 +125,15 @@ export const AppMenu = ({
   );
 
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    // The trigger zone is what this wrapper renders, not what it nests. A dialog opened
+    // from inside it is portalled out to document.body, but React still bubbles that
+    // dialog's events through the *component* tree, so a right-click in the dialog used to
+    // reach this handler: the dashboard's menu opened behind a card's logs, a card's menu
+    // behind its own edit form. A surface that left the zone in the DOM has left it as a
+    // trigger as well - what a right-click means there is that surface's business, and the
+    // browser's own menu is a fair answer there.
+    if (!event.currentTarget.contains(event.target as Node | null)) return;
+
     // Nested menus (e.g. a card menu inside the dashboard menu) must not both open.
     event.preventDefault();
     event.stopPropagation();
@@ -210,7 +219,23 @@ export const AppMenu = ({
     };
   }, [isOpen, close, clearTimers]);
 
-  const renderMenuItem = (item: AppMenuItem) => {
+  // What could be drawn in an item's leading column at all: a spinner while its action runs, a
+  // check when it is the active choice, or its own icon.
+  const hasLeadingContent = (item: AppMenuItem) =>
+    item.icon !== undefined ||
+    item.selected === true ||
+    item.isLoading === true;
+
+  const columnContent = (item: AppMenuItem) =>
+    item.isLoading ? (
+      <Spinner size="sm" />
+    ) : item.selected ? (
+      <Check className="size-4" aria-hidden="true" />
+    ) : (
+      item.icon
+    );
+
+  const renderMenuItem = (item: AppMenuItem, showsIconColumn: boolean) => {
     const children = item.children;
     const hasChildren = children !== undefined;
 
@@ -252,17 +277,14 @@ export const AppMenu = ({
                 }
               : undefined
           }
-          className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+          className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50"
         >
-          <span className="flex w-4 shrink-0 items-center justify-center">
-            {item.isLoading ? (
-              <Spinner size="sm" />
-            ) : item.selected ? (
-              <Check className="size-4" aria-hidden="true" />
-            ) : (
-              item.icon
-            )}
-          </span>
+          {showsIconColumn && (
+            // The column every row of this list reserves, so their labels line up.
+            <span className="flex w-4 shrink-0 items-center justify-center">
+              {columnContent(item)}
+            </span>
+          )}
           <span className="truncate">{item.label}</span>
           {hasChildren && (
             <ChevronRight
@@ -287,11 +309,21 @@ export const AppMenu = ({
             onMouseEnter={clearTimers}
             onMouseLeave={scheduleSubmenuClose}
           >
-            {children.map(renderMenuItem)}
+            {renderMenuList(children)}
           </div>
         )}
       </Fragment>
     );
+  };
+
+  // The column belongs to the list, not to the row: every row of one list reserves it, so their
+  // labels line up, and a list with nothing to draw in it - a submenu of plain names, which is what
+  // Split opens while no service is split out - draws no column at all instead of an empty one in
+  // front of every label. The check that marks an already split service is drawn in that column, so
+  // once a service is out the list reserves it again and its rows stay lined up.
+  const renderMenuList = (list: AppMenuItem[]) => {
+    const showsIconColumn = list.some(hasLeadingContent);
+    return list.map((item) => renderMenuItem(item, showsIconColumn));
   };
 
   return (
@@ -310,7 +342,7 @@ export const AppMenu = ({
               !isReady && 'invisible',
             )}
           >
-            {items.map(renderMenuItem)}
+            {renderMenuList(items)}
           </div>,
           document.body,
         )}

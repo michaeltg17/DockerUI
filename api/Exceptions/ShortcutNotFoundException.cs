@@ -1,4 +1,4 @@
-namespace Api.Exceptions
+namespace DockerUI.Api.Exceptions
 {
     /// <summary>The shortcut with the given name does not exist.</summary>
     internal sealed class ShortcutNotFoundException(string name)

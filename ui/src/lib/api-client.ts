@@ -6,7 +6,8 @@ import Axios, {
 import { useNotifications } from '@/components/ui/notifications';
 
 // Requests flagged 'silentError' skip the global error toast; the caller handles
-// the (expected) failure itself, e.g. the dashboard restart dropping the socket.
+// the (expected) failure itself, e.g. starting a scan while one is already running,
+// or an icon suggestion whose honest answer is that there is none.
 declare module 'axios' {
   export interface AxiosRequestConfig {
     silentError?: boolean;

@@ -1,10 +1,10 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using Api.Settings;
+using DockerUI.Api.Settings;
 using Raffinert.FuzzySharp;
 
-namespace Api.Features.Apps.Icons
+namespace DockerUI.Api.Features.Apps.Icons
 {
     internal interface IAppIconCatalog
     {
@@ -12,9 +12,9 @@ namespace Api.Features.Apps.Icons
         bool TryGetIcon(string? image, [NotNullWhen(true)] out string? icon);
 
         /// <summary>
-        /// Tries to resolve an icon path from an app name: an exact match against the
-        /// normalized icon names first, then a fuzzy match (boundary prefix/suffix,
-        /// reordered words, or a small typo).
+        /// Tries to resolve an icon for the title a card carries (its display name). The catalog is keyed by
+        /// catalog app id, so this is a card name matched against app ids: the exact normalized form first,
+        /// then a similar one (boundary prefix/suffix, reordered words, or a small typo).
         /// </summary>
         bool TryGetIconForName(string? name, [NotNullWhen(true)] out string? icon);
     }
@@ -22,8 +22,8 @@ namespace Api.Features.Apps.Icons
     /// <summary>
     /// Resolves container images to app icons. Image lookup first tries the full
     /// normalized image name, then the last path segment (so 'postgres' also matches
-    /// 'docker.io/library/postgres:16'). Name lookup matches the app name against the
-    /// normalized icon names. Later mappings override earlier ones.
+    /// 'docker.io/library/postgres:16'). Name lookup matches a card's display name against
+    /// the catalog's app ids. Later mappings override earlier ones.
     /// </summary>
     internal sealed partial class AppIconCatalog : IAppIconCatalog
     {

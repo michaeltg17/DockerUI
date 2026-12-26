@@ -1,0 +1,277 @@
+name: beta
+
+# On-demand pre-release builds, so a change can be tested on a real deployment before it is
+# merged. Two ways to start one:
+#
+#   git push origin dev:beta            - the branch path. Works from any branch, and works
+#                                         even before this file exists on the default branch
+#                                         (push triggers are evaluated from the pushed
+#                                         commit's own workflows).
+#   gh workflow run beta.yml --ref dev  - the dispatch path. Available once this file is on
+#                                         the default branch: GitHub only offers
+#                                         workflow_dispatch for a file found there.
+#
+# Either publishes the image ghcr.io/michaeltg17/docker-ui:<csproj-version>-beta.N and a
+# GitHub PRERELEASE named v<csproj-version>-beta.N whose notes are that commit's pull
+# request Changes section. A deployment opts in by pinning that tag in its compose file -
+# `latest` and the version tags keep pointing at main, and prereleases never appear in
+# releases/latest.
+#
+# The number is RESERVED BEFORE ANY BUILD: beta-meta creates the bare git tag
+# v<base>-beta.N first, and the image is built with exactly that version passed to the
+# Dockerfile's VERSION build arg, so the image tag, the assembly version and the release
+# tag can never disagree. Creating the ref is also the authoritative free-name probe:
+# GitHub reserves deleted releases' tag names forever ("immutable release") and enforces
+# it as a pre-receive rule, so ref creation fails on a burned name (invisible when
+# listing tags) and the loop takes the next number. A draft cannot reserve anything -
+# GitHub defers tag creation and name validation to publish. The release is then created
+# ON that tag in one call.
+#
+# A FAILED run leaves its reserved tag behind (it does show up in /tags, so the next
+# run's number steps past it naturally); deleting such a tag burns the name, which the
+# reserve loop handles.
+#
+# Beta-tag deletion policy: never delete a beta tag of the CURRENT or NEXT version -
+# deleting burns the name forever and later runs must skip it. Only prereleases of
+# versions strictly older than the newest STABLE release are safe to delete.
+on:
+  workflow_dispatch:
+  # The branch `beta` means "publish this commit as a beta": pushing another branch's tip
+  # to it (`git push origin dev:beta`) is how a beta is made while this file is not yet on
+  # the default branch, and it is a short, honest command at any later point too. It is a
+  # trigger, not a line of work: it only ever points at whatever was last published (always
+  # equal to the branch it was pushed from), and deleting it with the release's betas burns
+  # nothing - unlike the tags, whose deletion policy is above.
+  push:
+    branches: [beta]
+
+concurrency:
+  group: beta-${{ github.ref }}
+  cancel-in-progress: false   # never kill a half-published release
+
+permissions:
+  contents: read
+
+jobs:
+  beta-meta:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'beta' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write   # reserves the tag by creating it
+    outputs:
+      version: ${{ steps.reserve.outputs.version }}
+      tag: ${{ steps.reserve.outputs.tag }}
+    steps:
+      - name: Checkout code
+        # Nothing in this job talks to a git remote: the gate and the tag reservation are
+        # both API calls with GH_TOKEN, and the tag is created with `gh api git/refs`, not
+        # pushed.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Refuse to beta a commit the checks have not passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Two conditions, both read from the commit's check-runs (one API call, then jq -
+          # jq is on the runner and in Dockerfile.ci, and the old release step already used it):
+          #
+          # 1. the `build` job must have SUCCEEDED. It is the job that builds both solutions
+          #    warning-free and runs the whole e2e suite through ci.sh, so it is the only check
+          #    that can say "this code works". A job's check-run name IS its job name
+          #    ("build"), verified against the API. --paginate: this repository has
+          #    third-party checks on every commit, more than one page.
+          # 2. NO check-run on the commit may have failed. A red check is somebody telling us
+          #    something is wrong - GitGuardian (a secret in the diff) or the SonarCloud
+          #    quality gate among them - and publishing a beta past it would mean shipping the
+          #    thing the check was complaining about. The answer to a red third-party check is
+          #    to fix it or mark it a false positive at the source, not to skip it here. (The
+          #    argon2 test vectors that once turned GitGuardian red are tagged false positives,
+          #    and the check now reports "no secrets uncovered" - which is what makes this
+          #    condition fair rather than theoretical.)
+          #
+          # A still-running job surfaces as "pending" and fails condition 1, which is the right
+          # answer: do not publish a build nobody has tested yet.
+          CHECKS=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
+            --paginate --jq '[.check_runs[] | {name: .name, conclusion: (.conclusion // "pending")}]')
+          # One answer for the build job even if two runs report a "build" check (a push run and
+          # a PR run on the same commit): success only when every one of them succeeded, and the
+          # first non-success name otherwise, so the message says what is still wrong.
+          BUILD=$(jq -r '[.[] | select(.name == "build") | .conclusion] as $b
+            | if ($b | length) == 0 then ""
+              elif ($b | all(. == "success")) then "success"
+              else ($b | map(select(. != "success")) | first) end' <<<"$CHECKS")
+          FAILED=$(jq -r '[.[] | select(.conclusion == "failure") | .name] | unique | join(", ")' <<<"$CHECKS")
+
+          if [ -z "$BUILD" ]; then
+            echo "::error::No CI run for ${GITHUB_SHA} at all — push the commit and let CI finish first."
+            exit 1
+          fi
+          if [ "$BUILD" != "success" ]; then
+            echo "::error::The build job on this commit is '${BUILD}' — not publishing a beta from it."
+            exit 1
+          fi
+          if [ -n "$FAILED" ]; then
+            echo "::error::Checks failing on this commit: ${FAILED} — fix them (or mark the finding a false positive at the source) before betaing it."
+            exit 1
+          fi
+          echo "CI is green on ${GITHUB_SHA} (build success, no failing checks) — proceeding." \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Reserve the beta number (create the git tag before any build)
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BASE=$(grep -oPm1 '(?<=<Version>)[^<]+' api/DockerUI.Api.csproj)
+          # Start from the live tags: a previous run's reserved tag IS listed, so a failed
+          # run's number is already out of the way. Names burned by DELETED releases stay
+          # reserved and are invisible here - the ref creation below is what catches those.
+          N=$(gh api "repos/${GITHUB_REPOSITORY}/tags" --paginate \
+              --jq '.[].name' | sed -n "s/^v${BASE}-beta\.\([0-9]\+\).*/\1/p" \
+            | sort -n | tail -1)
+          # 10# on purpose: bash reads a leading 0 as octal, so a tag someone wrote
+          # v0.1.0-beta.09 would make $((09 + 1)) a hard error instead of 10.
+          N=$(( 10#${N:-0} + 1 ))
+          ERR=$(mktemp)
+          for _ in $(seq 1 15); do
+            TAG="v${BASE}-beta.${N}"
+            if gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}" >/dev/null 2>"$ERR"; then
+              echo "version=${BASE}-beta.${N}" >> "$GITHUB_OUTPUT"
+              echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+              echo "reserved **${TAG}** at ${GITHUB_SHA} - the image builds as ${BASE}-beta.${N}" \
+                >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if grep -qiE "immutable|already exists|restricted|reference cannot be created|reference update failed" "$ERR"; then
+              echo "tag ${TAG} is taken (burned or held) - taking the next number" >&2
+              N=$((N + 1))
+              continue
+            fi
+            cat "$ERR" >&2
+            exit 1
+          done
+          echo "::error::no free beta tag after 15 attempts starting at ${BASE}-beta.${N}" >&2
+          exit 1
+
+  beta-image:
+    needs: beta-meta
+    # Pinned, for the reason stated in ci.yml: 'ubuntu-latest' moves between Ubuntu releases
+    # (it became 26.04 on 2026-10-19) and the Docker Engine on this runner builds the image.
+    runs-on: ubuntu-26.04
+    permissions:
+      # A job's `permissions` block REPLACES the workflow-level one, so the checkout's
+      # contents:read has to be repeated here — the same pair the release job carries for
+      # the same reason. Omit it and the checkout step fails with "Resource not accessible
+      # by integration", which reads like a token bug and is a missing line.
+      contents: read
+      packages: write
+    outputs:
+      # The pushed image's manifest digest. Step outputs stop at the job boundary, so the
+      # publish job reaches it through this - it is what makes "this release page, these
+      # bytes" a statement anyone can check later.
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - name: Checkout code
+        # The build context and nothing else: the image goes to GHCR through the registry
+        # login, not over git.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Metadata for the beta image
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/docker-ui
+          tags: |
+            type=raw,value=${{ needs.beta-meta.outputs.version }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same Dockerfile and same build cache scope as the release job - a beta verifies
+      # the bytes that would ship, which is the whole point of publishing one. The only
+      # difference is the version override: it is EXACTLY the reserved tag's version, so
+      # `docker image inspect` and the release page agree.
+      - name: Build and push the beta image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          # The shipped target, named exactly as the release job names it: a beta is only a
+          # beta of the bytes that would ship.
+          target: runtime
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.beta-meta.outputs.version }}
+          cache-from: type=gha,scope=docker-ui-production
+          cache-to: type=gha,mode=max,scope=docker-ui-production
+
+  beta-publish:
+    needs: [beta-meta, beta-image]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        # No credential: the prerelease is published with `gh release create --target`, which
+        # is an API call, not a push - and the notes action that fills it is referenced by
+        # `$` below, so it needs nothing from this checkout either.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Notes from the open PR's Changes section
+        id: notes
+        # The self-repository reference and why it is the right form: see ci.yml's release job.
+        uses: $/.github/actions/release-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          sha: ${{ github.sha }}
+          pull: |
+            ```
+            docker pull ghcr.io/michaeltg17/docker-ui:${{ needs.beta-meta.outputs.version }}
+            # the exact bytes, if you want them to stay exact:
+            docker pull ghcr.io/michaeltg17/docker-ui@${{ needs.beta-image.outputs.digest }}
+            ```
+
+            Set that tag in the deployment's compose file, then check it in the app: the
+            dashboard menu shows `Version ${{ needs.beta-meta.outputs.version }}`.
+          header: |
+            **Pre-release for testing — not a release.** Built from `${{ github.ref_name }}@${{ github.sha }}`.
+
+            `latest` and the version tags keep pointing at `main`; this tag is built from the
+            branch this workflow ran on. Docs: https://github.com/michaeltg17/DockerUI/wiki
+
+      - name: Publish the reserved prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.beta-meta.outputs.tag }}
+          VERSION: ${{ needs.beta-meta.outputs.version }}
+          # Why the path is passed as data: see ci.yml's release job.
+          NOTES_FILE: ${{ steps.notes.outputs.notes }}
+        run: |
+          # beta-meta created this exact tag and the image was built carrying exactly this
+          # version; gh reuses the existing ref (--target is then a no-op).
+          # Titled with the tag, not the PR title: in the Releases list a prerelease is chosen
+          # by its version, and the compose pin has to be readable straight off it.
+          gh release create "$TAG" \
+            --prerelease \
+            --target "${GITHUB_SHA}" \
+            --title "$TAG" \
+            --notes-file "${NOTES_FILE}"
+          echo "beta **${TAG}** published — image \`docker-ui:${VERSION}\` from ${GITHUB_SHA}" \
+            >> "$GITHUB_STEP_SUMMARY"

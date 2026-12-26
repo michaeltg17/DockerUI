@@ -4,11 +4,11 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using System.Net;
 using System.Text.Json;
-using Api.Exceptions;
-using Api.Extensions;
-using Api.Settings;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Extensions;
+using DockerUI.Api.Settings;
 
-namespace Api.Setup
+namespace DockerUI.Api.Setup
 {
     internal static class ExceptionHandlerConfigurator
     {

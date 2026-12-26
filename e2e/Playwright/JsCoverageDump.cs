@@ -5,12 +5,13 @@ using E2E.Environments;
 namespace E2E.Playwright;
 
 /// <summary>
-/// Writes the JavaScript coverage reports one e2e session collected (the
-/// driver's Page-channel 'stopJSCoverage' answers, { entries: [ ScriptCoverage,
-/// ... ] }) to 'e2e/coverage/&lt;scenario&gt;/context-&lt;n&gt;.v8.json', flattened
-/// into a single { result: [ ScriptCoverage, ... ] } payload. The e2e suite's
-/// convert step (e2e/coverage/convert.mjs) merges every dump of a scenario and
-/// remaps it to ui/src through the e2e image's source maps.
+/// Writes the JavaScript coverage reports one browser session collected (the driver's
+/// Page-channel 'stopJSCoverage' answers, { entries: [ ScriptCoverage, ... ] }) to a dump
+/// under that scenario's 'e2e/coverage' directory: one file per session, numbered per
+/// scenario in the order its sessions ran ('context-1.v8.json', 'context-2.v8.json'),
+/// each holding a single { result: [ ScriptCoverage, ... ] } payload. The suite's convert
+/// step (e2e/coverage/convert.mjs) merges every '*.v8.json' dump of a scenario and remaps
+/// it to ui/src through the e2e image's source maps.
 /// </summary>
 internal static class JsCoverageDump
 {

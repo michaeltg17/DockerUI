@@ -1,4 +1,4 @@
-namespace Api.Exceptions
+namespace DockerUI.Api.Exceptions
 {
     /// <summary>
     /// Thrown when a requested resource does not exist (404). Subclasses build the

@@ -1,8 +1,9 @@
-using Api.Exceptions;
-using Api.Features.Apps;
-using Api.Features.Apps.Runtime;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Setup;
 
-namespace Api.Features.Self
+namespace DockerUI.Api.Features.Self
 {
     internal static class StopSelfEndpoint
     {
@@ -19,7 +20,13 @@ namespace Api.Features.Self
                 await runtime.StopAsync(targets, cancellationToken).ConfigureAwait(false);
 
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Stop the dashboard itself")
+                .WithDescription("The container answers nothing afterwards, so bringing it back is the " +
+                    "deployment's doing - there is deliberately no matching start, because a stopped dashboard " +
+                    "has no api left to ask.")
+                .Produces(StatusCodes.Status204NoContent)
+                .WithSelfVerbProblems();
         }
     }
 }

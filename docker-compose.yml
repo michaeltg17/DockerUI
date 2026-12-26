@@ -18,10 +18,32 @@ services:
       # is a boot error: the dashboard refuses to start). The dashboard
       # rewrites the file in place as uid 1000, so the file must be owned by
       # uid 1000 (chown 1000:1000 appsettings.json if your host user is not).
-      # There is no password by default; set one from the dashboard's
-      # right-click menu (it writes the hash into this file) or add
-      # 'DockerUI:Auth:AdminPasswordHash' here.
+      # The packaged settings are 'DockerUI:Auth:Mode: "Open"', so out of the
+      # box the dashboard asks for no password. It keeps no password of its own
+      # and never writes one: to put a password in front of it, set 'Mode' to
+      # 'Password' in appsettings.json and mount the credential here. That file
+      # holds the Argon2id hash, never the password, and the image writes one for
+      # you - it reads the password from stdin, so it stays out of your shell
+      # history, and what you store can then live in any secret store:
+      #   docker run --rm -i ghcr.io/michaeltg17/docker-ui --hash-password \
+      #     > dashboard-hash.txt
+      # - ./dashboard-hash.txt:/run/secrets/dashboard-hash:ro
+      # ... with 'DockerUI:Auth:PasswordHashFile': '/run/secrets/dashboard-hash'.
+      # The mount is read-only on purpose: changing the password is editing
+      # that file and restarting the container. See the wiki, Configuration →
+      # Authentication.
       # - ./appsettings.json:/app/appsettings.json
+      # Optional: the directory the dashboard keeps its own files in - the key ring
+      # that signs a session cookie, and the key credential fingerprints are computed
+      # with. Set 'DockerUI:DataPath' to '/var/lib/dockerui' in appsettings.json and
+      # mount a volume there: a sign-in then survives an update, instead of every
+      # recreate silently signing everyone out. The image creates and owns that path
+      # on purpose - an empty volume mounted at a directory the image never had comes
+      # up root-owned, and the dashboard (uid 1000) could write nothing into it; it
+      # would say so at boot, naming the path. The setting is the settings file's key
+      # or the DockerUI__DataPath variable, never both: it decides which mount the
+      # state lands in, and that belongs next to the mount.
+      # - dockerui-state:/var/lib/dockerui
     # The non-root dashboard reaches the daemon socket through the group
     # granted here (the image ships no socket groups of its own). The
     # default of 0 covers Docker Desktop's root:root socket; if your host's

@@ -2,42 +2,27 @@ using Microsoft.Playwright;
 
 namespace E2E.Playwright;
 
-/// <summary>AppsPage part: the app edit dialog (name, icon, url).</summary>
+/// <summary>
+/// AppsPage part: opening the card edit dialog. The form - its fields, its icon tile, its colours, and
+/// what saving it means - is <see cref="EditAppDialog"/>.
+/// </summary>
 public sealed partial class AppsPage
 {
-    /// <summary>The app edit dialog, addressed by its accessible name ('Edit {name}').</summary>
-    public ILocator EditAppDialog(string name) => Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = $"Edit {name}", Exact = true });
-
-    /// <summary>Opens the app edit dialog from the given app's card menu and waits for it.</summary>
-    public async Task OpenEditDialogAsync(string displayName, int timeoutMs = StateChangeTimeoutMs)
+    /// <summary>
+    /// Opens the edit form from the given card's menu and returns it once it is open.
+    /// </summary>
+    /// <remarks>
+    /// Which form a card's 'Edit' opens is the card's own business: a shortcut has
+    /// <see cref="OpenAddEditShortcutDialogAsync"/>, a card with a runtime has this one. Both panels carry
+    /// the title 'Edit {what the grid shows}', so a caller chooses by the kind of card it right-clicked.
+    /// </remarks>
+    public async Task<EditAppDialog> OpenEditDialogAsync(string displayName, int timeoutMs = StateChangeTimeoutMs)
     {
         var menu = await OpenCardMenuAsync(displayName);
         await MenuItem(menu, "Edit").ClickAsync();
-        await EditAppDialog(displayName).WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs });
-    }
 
-    /// <summary>
-    /// Opens the icon picker inside the edit dialog, selects the first available icon,
-    /// and returns its path so the caller can assert the card uses it afterwards.
-    /// </summary>
-    public async Task<string> PickFirstIconAsync(ILocator dialog)
-    {
-        ArgumentNullException.ThrowIfNull(dialog);
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true }).ClickAsync();
-        var picker = Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync();
-
-        var firstIcon = picker.Locator(".grid.overflow-auto").Locator("img").Nth(0);
-        var src = await firstIcon.GetAttributeAsync("src");
-        await firstIcon.ClickAsync();
-        return src ?? string.Empty;
-    }
-
-    /// <summary>Saves the edit dialog and waits for it to close.</summary>
-    public static async Task SaveEditAsync(ILocator dialog, int timeoutMs = StateChangeTimeoutMs)
-    {
-        ArgumentNullException.ThrowIfNull(dialog);
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = timeoutMs });
+        var dialog = new EditAppDialog(EditAppDialog.Of(Page, displayName));
+        await dialog.Root.WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs });
+        return dialog;
     }
 }

@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Logo } from '@/components/ui/logo';
 import { getErrorMessage } from '@/lib/api-client';
 
-import { PasswordResetDialog } from './password-reset-dialog';
+import { PasswordSourceDialog } from './password-source-dialog';
 import { useAuth } from './use-auth';
 
 /**
@@ -48,7 +48,8 @@ export const LoginPage = () => {
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center gap-3">
           <Logo className="size-12 text-muted-foreground" />
-          <h1 className="text-lg font-semibold">{document.title}</h1>
+          {/* The product name, the same one index.html puts in the document title. */}
+          <h1 className="text-lg font-semibold">Docker UI</h1>
           <p className="text-center text-sm text-muted-foreground">
             Enter the dashboard password to continue.
           </p>
@@ -91,12 +92,12 @@ export const LoginPage = () => {
               onClick={() => setForgotOpen(true)}
               className="text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
             >
-              Forgot password?
+              What is the password?
             </button>
           </div>
         </form>
 
-        <PasswordResetDialog
+        <PasswordSourceDialog
           open={forgotOpen}
           onClose={() => setForgotOpen(false)}
         />

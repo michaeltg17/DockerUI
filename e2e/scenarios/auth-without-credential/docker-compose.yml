@@ -1,0 +1,23 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-auth-without-credential
+    ports:
+      - "5020:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # No credential mount anywhere, and that is the fixture: 'Auth:Mode: "Password"'
+      # with nothing supplied must fail the boot naming the key it wants instead of
+      # quietly falling back to an open dashboard. A settings file that still names the
+      # credential setting this build removed reaches the same place: that key is not read,
+      # so nothing is supplied, and the message says what to write instead of translating
+      # something nobody asked for.
+      - ./appsettings.json:/app/appsettings.json
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). A boot this
+      # build refuses still ran under the collector, and the code that refused it is exactly what
+      # this scenario exercises - without the mount that report dies with the container.
+      - ./coverage:/app/coverage
+    environment:
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

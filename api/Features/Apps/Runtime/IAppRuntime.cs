@@ -1,9 +1,9 @@
-using Api.Domain;
-using Api.Features.Apps.Icons;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Settings;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Apps.Runtime;
+namespace DockerUI.Api.Features.Apps.Runtime;
 
 /// <summary>
 /// One actionable unit of a runtime app. In Docker an app is made up of its containers
@@ -40,21 +40,19 @@ internal interface IAppRuntime
     /// <param name="baseUrl">The dashboard's base url, used to resolve app urls.</param>
     /// <param name="settings">The current settings (per-app overrides and the 'DockerUI:Icons' catalog), when available.</param>
     /// <param name="logger">Logs backend-specific warnings (e.g. invalid url overrides).</param>
-    /// <param name="missingColorHue">Resolves the hue for an app whose settings carry no color yet.</param>
     /// <param name="iconCatalog">The built-in icon catalog.</param>
-    /// <param name="selfApp">The app the dashboard runs in this backend, so it can be hidden by default.</param>
+    /// <param name="selfKey">The card key of the app the dashboard runs in this backend, so it can be hidden by default.</param>
     /// <param name="cancellationToken">Cancels the build.</param>
     Task<(IReadOnlyList<AppDto> Visible, IReadOnlyList<AppDto> Hidden)> BuildAppsAsync(
         Uri? baseUrl,
         DockerUISettings? settings,
         ILogger logger,
-        Func<string, int> missingColorHue,
         IAppIconCatalog iconCatalog,
-        string? selfApp,
+        string? selfKey,
         CancellationToken cancellationToken);
 
-    /// <summary>The runtime units making up the given app (hidden or not), or an empty list if it doesn't exist.</summary>
-    Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken);
+    /// <summary>The runtime units making up the card the given key names (hidden or not), or an empty list if it doesn't exist.</summary>
+    Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appKey, DockerUISettings? settings, CancellationToken cancellationToken);
 
     /// <summary>Starts the given units, skipping the ones already running.</summary>
     Task StartAsync(IReadOnlyList<RuntimeUnit> targets, CancellationToken cancellationToken);
@@ -68,15 +66,19 @@ internal interface IAppRuntime
     /// <summary>The recent log tail of each unit, in the given order.</summary>
     Task<IReadOnlyList<(RuntimeUnit Unit, string Output)>> ReadLogsAsync(IReadOnlyList<RuntimeUnit> targets, CancellationToken cancellationToken);
 
-    /// <summary>The app the dashboard runs in this backend (for self-hiding and the self endpoints), or null when it does not.</summary>
+    /// <summary>
+    /// The card key of the app the dashboard runs in this backend (its own card), or null when it does not.
+    /// It is what keeps that card out of both app lists, and it is what the two self verbs act on: they
+    /// resolve it themselves, because no list a client reads names that card.
+    /// </summary>
     Task<string?> GetSelfAppAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// The compose project the given app belongs to (a stack, or a split part of one), or
-    /// null when the app has none: standalone docker containers have no project, and
-    /// kubernetes apps do not group by project at all (split/join stay docker-only).
+    /// The compose project the card the given key names belongs to (a stack, or a split part
+    /// of one), or null when the app has none: standalone docker containers have no project,
+    /// and kubernetes apps do not group by project at all (split/join stay docker-only).
     /// </summary>
-    Task<string?> GetAppProjectAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken);
+    Task<string?> GetAppProjectAsync(string appKey, DockerUISettings? settings, CancellationToken cancellationToken);
 
     /// <summary>
     /// The recent log tail of the app the dashboard runs in, for the 'api/logs' endpoint,

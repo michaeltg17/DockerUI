@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/dialog';
 import { SearchBar } from '@/components/ui/search-bar';
 
+import { filterApps } from '../filter-apps';
 import { useHiddenApps, useSetAppVisibility } from '../hooks/use-apps';
 import type { App } from '../types';
 
@@ -19,7 +20,7 @@ type HiddenAppsDialogProps = {
 // not dimmed: dimming and then snapping back is the flash that read as a
 // strange animation, and the card is removed as soon as the request settles.
 const cardClasses =
-  'group flex size-full flex-col items-center gap-3 rounded-2xl p-4 transition-colors hover:bg-accent hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
+  'group flex size-full flex-col items-center gap-3 rounded-2xl p-4 transition-colors hover:bg-accent hover:shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none';
 
 export const HiddenAppsDialog = ({ open, onClose }: HiddenAppsDialogProps) => {
   if (!open) return null;
@@ -41,15 +42,15 @@ const HiddenAppsDialogContent = ({ onClose }: { onClose: () => void }) => {
     searchRef.current?.focus();
   }, []);
 
-  const hiddenApps = useMemo(() => {
-    const apps = data ?? [];
-    const query = search.trim().toLowerCase();
-    if (query.length === 0) return apps;
-    return apps.filter((app) => app.name.toLowerCase().includes(query));
-  }, [data, search]);
+  // The same matching the grid uses: title, runtime name or card key, so a card
+  // that shares its title with another one can still be found here.
+  const hiddenApps = useMemo(
+    () => filterApps(data ?? [], search),
+    [data, search],
+  );
 
   const showApp = (app: App) => {
-    void setVisibility.mutate({ name: app.name, hidden: false });
+    void setVisibility.mutate({ key: app.key, hidden: false });
   };
 
   return (
@@ -84,11 +85,11 @@ const HiddenAppsDialogContent = ({ onClose }: { onClose: () => void }) => {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
             {hiddenApps.map((app) => (
               <button
-                key={app.name}
+                key={app.key}
                 type="button"
                 onClick={() => showApp(app)}
                 disabled={setVisibility.isPending}
-                aria-label={`Show ${app.name}`}
+                aria-label={`Show ${app.displayName}`}
                 className={cardClasses}
               >
                 <div className="relative">

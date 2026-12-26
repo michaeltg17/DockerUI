@@ -143,6 +143,22 @@ repo/
 it just may not reach past its public surface. Anything a test needs that production code does not need (a CLI
 invoker, a path resolver, a pseudo-terminal harness, a fixture builder) lives in `tests/`, not in `src/`.
 
+**Local (DockerUI).** The directories are `api/`, `ui/`, `e2e/` rather than `src/` and `tests/`, and there are
+two products rather than one. The reason is the shape of this product: a .NET API that serves a built SPA, plus a
+suite that is not part of the shipped artifact - and those directory names are what the Dockerfile stages, `ci.sh`,
+the coverage report paths, the wiki and the release's version grep all say. A rename is a large diff that changes
+no behaviour, so it is not done. The rest of the tree above is the shape this repository uses: `.gitattributes`,
+`global.json` and `Directory.Build.props` at the repository root, each found by a walk up from the project (§6
+records what was measured about that lookup), and one `Directory.Packages.props` per solution instead of one at the
+root - each is the manifest of one restore graph, and `.github/dependabot.yml` points a NuGet ecosystem at each
+solution directory, which is the thing that keeps both lists current. What that costs, stated rather than hidden:
+one id (`Serilog`) appears in both files with the same value, so raising it is two edits, and that is the one part
+of "one source of truth per number" this shape does not give.
+
+`e2e/` reaches the product only over HTTP and through a browser: it holds no project reference to the API
+assembly. §4 allows the test project to reference the product and only forbids reaching past its public surface;
+not referencing it at all is §2's rule with one way fewer to break it, and it is why a helper the suite needs
+(a compose runner, a page object, a settings-file reader) lives in `e2e/` and nowhere else.
 ## 5. `Directory.Build.props` — required
 
 The compiler and analyzer stance for the whole tree, in one file, so no csproj carries its own version of it:
@@ -172,6 +188,18 @@ Two rules about it:
   compiles, and CI compiles from scratch. Any claim that a tree is warning-free, and any verification step that
   says `dotnet build`, must say `-t:Rebuild` (or `dotnet clean` first).
 
+**Local (DockerUI).** One root file now; before these specs were adopted, `api/Directory.Build.props` and
+`e2e/Directory.Build.props` carried the same list of properties apart from one, which is exactly the drift this
+section exists to prevent. Measured that the walk-up lookup really serves both projects:
+`dotnet msbuild <csproj> -getProperty:DirectoryBuildPropsPath` names the root file from `api/` and from `e2e/`,
+and both solutions build at 0 warnings with `-t:Rebuild` after the merge (a clean restore of the e2e solution with
+the product's transitive-pinning property on reports no advisory, so the shared stance costs nothing there).
+
+On the second rule: the `-t:Rebuild` form is written into the `Commands` section of `AGENTS.md`, and the
+warning-free claim in this repository's commit messages is asked that way. `ci.sh` does not pass the flag and does
+not need to - its container compiles a checkout nothing has built, so every project compiles and every analyzer
+speaks. The other half of that story stays where it is written in `AGENTS.md`: the Sonar S-rules come from
+analyzers that only `sonarscanner begin` injects, so no plain local build shows them, forced rebuild or not.
 ## 6. `Directory.Packages.props` — required (central package management)
 
 Package versions live here and nowhere else; a csproj never carries a `Version=` attribute:

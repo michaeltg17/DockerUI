@@ -1,4 +1,14 @@
 <Project>
+	<!--
+		The compiler and analyzer stance for the whole tree, in one file (specs/dotnet.md §5), so no csproj and
+		no second copy carries its own version of it. It is read by walking up from each project, which is why
+		it sits at the repository root like global.json does: the API project and the e2e project are two
+		compilations with the same stance - nullable reference types on, every analyzer on, every warning an
+		error - and the only property that ever differed between them is the transitive pinning below, which
+		the product needs for one dependency (YamlDotNet, see api/Directory.Packages.props) and the suite has
+		never needed. Measured: a clean restore of the e2e solution with that property on reports nothing, so
+		it costs nothing to state it once.
+	-->
 	<PropertyGroup>
 		<TargetFramework>net11.0</TargetFramework>
 		<Nullable>enable</Nullable>

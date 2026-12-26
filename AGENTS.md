@@ -21,8 +21,14 @@ here is narrowed or dropped *in that file*, with one line saying why.
   `ci.sh`, copied to the stage root by the image's `api-build` stage. The version is a floor and `rollForward` is
   `latestFeature`, because every leg that compiles C# runs on the floating `sdk:11.0` image and this machine may
   hold another patch; what the pin guarantees is the loud refusal, not the exact compiler.
-- `api/` — the .NET solution (`DockerUI.slnx`) and its build config
-  (`Directory.Build.props`, `Directory.Packages.props`); the
+- **`Directory.Build.props` at the repository root** is the compiler and analyzer stance for both projects
+  (`specs/dotnet.md` §5): nullable on, every analyzer on, every warning an error. MSBuild finds it by walking up
+  from each project, so one file at the root governs `api/DockerUI.Api.csproj` and `e2e/E2E.csproj` alike -
+  verified with `dotnet msbuild <csproj> -getProperty:DirectoryBuildPropsPath`, which names the root file for both.
+  It replaces two files that were the same list of properties apart from one. A project's own csproj never carries
+  a compiler or analyzer property.
+- `api/` — the .NET solution (`DockerUI.slnx`) and its package versions
+  (`Directory.Packages.props`); the
   single `DockerUI.Api` project (csproj) sits in the same folder.
 - `DockerUI.Api` — ASP.NET Core minimal API. Feature-based: `Features/Apps`
   (endpoints incl. split/join of stack services into their own cards,
@@ -177,10 +183,12 @@ these things relate are in `## Conventions`; the table of which name changes whe
   the frame that survives it. A search (#240) filters the same text, so it works over a
   terminal unchanged.
 - Central package management: add package versions in the solution's
-  `Directory.Packages.props` (`api/` for the API, `e2e/` for tests),
+  `Directory.Packages.props` (`api/` for the API, `e2e/` for tests — one list per restore graph, which is
+  also what `.github/dependabot.yml` points a NuGet ecosystem at; `Serilog` is the one id in both, at the
+  same version, so raising it is two edits),
   references in csproj files. A *transitive* version is raised the same way — a
-  `PackageVersion` entry plus `CentralPackageTransitivePinningEnabled` in
-  `Directory.Build.props` — because a fresh restore audits the whole graph and
+  `PackageVersion` entry, with `CentralPackageTransitivePinningEnabled` already on for both projects in the
+  root `Directory.Build.props` — because a fresh restore audits the whole graph and
   `TreatWarningsAsErrors` turns a published advisory into NU1903, a build error
   (YamlDotNet, GHSA-r5w3-c3gf-w53h, is `KubernetesClient`'s, pinned to the patched
   release; no `KubernetesClient` version ships that YamlDotNet yet, so bumping it is
@@ -416,6 +424,10 @@ these things relate are in `## Conventions`; the table of which name changes whe
 ```bash
 # API
 dotnet run --project api/DockerUI.Api.csproj   # dev on :5000
+# The warning-free claim, asked the way CI earns it: analyzers speak when a project compiles, so an
+# up-to-date tree reports "0 Warning(s)" whatever its state. -t:Rebuild (or dotnet clean first) is the
+# only local command that reports the real count.
+dotnet build api/DockerUI.slnx -c Release -t:Rebuild
 
 # UI (from ui/)
 npm install
@@ -428,7 +440,7 @@ npm run build                               # tsc + vite build (base=/)
 docker compose up -d --build                # http://localhost:5000
 
 # E2E (Docker Desktop must be running)
-dotnet build e2e/DockerUIE2E.slnx
+dotnet build e2e/DockerUIE2E.slnx -t:Rebuild
 dotnet e2e/bin/Debug/net11.0/E2E.dll
 # Builds the DockerUI image once, then brings up the basic/settings/error/
 # lan/readonly-settings/kubernetes scenarios, the auth scenarios

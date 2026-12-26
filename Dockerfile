@@ -57,7 +57,11 @@ COPY .editorconfig ./
 # project folder, so the file has to be at the stage root - and that is why it lives at the
 # repository root rather than under api/ (which is also where ci.sh runs the build from).
 COPY global.json ./
-COPY api/Directory.Build.props api/Directory.Packages.props api/
+# The compiler/analyzer stance is one file at the repository root (specs/dotnet.md §5), and MSBuild
+# finds it by walking up from the project - so it lands at the stage root like .editorconfig and
+# global.json do. The PackageVersion list stays in api/: it is this solution's dependency graph.
+COPY Directory.Build.props ./
+COPY api/Directory.Packages.props api/
 COPY api/DockerUI.Api.csproj api/
 RUN dotnet restore api/DockerUI.Api.csproj
 COPY api/ ./api/

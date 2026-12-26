@@ -53,9 +53,10 @@ WORKDIR /src
 # at (.github/workflows/beta.yml).
 ARG VERSION=
 COPY .editorconfig ./
-# global.json must sit in the stage root (the SDK resolves it from the working
-# directory upwards, never into the project folder).
-COPY api/global.json ./
+# The SDK pin. The SDK resolves global.json from the working directory upwards, never into the
+# project folder, so the file has to be at the stage root - and that is why it lives at the
+# repository root rather than under api/ (which is also where ci.sh runs the build from).
+COPY global.json ./
 COPY api/Directory.Build.props api/Directory.Packages.props api/
 COPY api/DockerUI.Api.csproj api/
 RUN dotnet restore api/DockerUI.Api.csproj

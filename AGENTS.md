@@ -13,8 +13,16 @@ here is narrowed or dropped *in that file*, with one line saying why.
 
 ## Layout
 
-- `api/` — the .NET solution (`DockerUI.slnx`) and its build/SDK config
-  (`Directory.Build.props`, `Directory.Packages.props`, `global.json`); the
+- **`global.json` at the repository root** is the SDK every build of this repository uses, and it is the only
+  `global.json` in the tree: the test-runner setting that used to sit under `api/` lives here now, because the SDK
+  reads both by walking up from the *current working directory* and never from the project file's folder (measured:
+  with an impossible version in `api/global.json` a root-invoked build ignores it, and with that file gone the same
+  build started inside `api/` names the root file). The pin lives where the build is invoked - the checkout root for
+  `ci.sh`, copied to the stage root by the image's `api-build` stage. The version is a floor and `rollForward` is
+  `latestFeature`, because every leg that compiles C# runs on the floating `sdk:11.0` image and this machine may
+  hold another patch; what the pin guarantees is the loud refusal, not the exact compiler.
+- `api/` — the .NET solution (`DockerUI.slnx`) and its build config
+  (`Directory.Build.props`, `Directory.Packages.props`); the
   single `DockerUI.Api` project (csproj) sits in the same folder.
 - `DockerUI.Api` — ASP.NET Core minimal API. Feature-based: `Features/Apps`
   (endpoints incl. split/join of stack services into their own cards,

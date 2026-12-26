@@ -182,3 +182,20 @@ Package versions live here and nowhere else; a csproj never carries a `Version=`
 One source of truth per number, same family as pinning the SDK in `global.json` with
 `"rollForward": "disable"`: a version bump is one edit in one commit, and a machine missing that SDK fails
 loudly instead of quietly compiling with a compiler no other leg of the build uses.
+
+**Local (DockerUI), the SDK pin.** The pin exists (`11.0.100`) but rolls forward with `latestFeature`, not
+`disable`, and it asks for the *floor* rather than the exact compiler. Measured reason, on one day in December
+2026: this machine has three SDKs installed (9.0.200, 10.0.405, 11.0.101), while every leg that compiles C# - the
+`api-build` and `coverage-tool` stages of `Dockerfile` and the whole of `Dockerfile.ci` - runs on the floating
+`mcr.microsoft.com/dotnet/sdk:11.0` tag, which then held 11.0.100 (`dotnet --version` inside that image). One
+exact number cannot name both, and that tag moves on its own schedule, so a `disable` pin would be a second
+number to keep honest: the thing this rule exists to prevent. What the rule is for is kept in full - a machine or
+an image with no 11.0 SDK stops with "A compatible .NET SDK was not found", naming the file (measured with a
+`99.0.100` request, both on this machine and inside the image).
+
+The file sits at the repository root because that is where those builds are invoked: the SDK resolves
+`global.json` from the *current working directory* upwards, not from the project file's folder. So a file under
+`api/` pinned only a build started inside `api/` (measured: a root-invoked build ignores it, even with an
+impossible version in it), and the image stage had to `COPY` it to its stage root to get the effect at all. With
+the pin at the root, a build started inside `api/` is still covered - measured, it names the root file - and the
+test-runner setting the old file carried moved with it, since the same walk-up lookup reads that.

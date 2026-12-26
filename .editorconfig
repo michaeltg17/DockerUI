@@ -11,9 +11,6 @@ dotnet_analyzer_diagnostic.category-Style.severity = warning
 # info level, which the build ignores; promote them to warning so the build reports them
 dotnet_analyzer_diagnostic.severity = warning
 
-# CA1515: Consider making public types internal
-dotnet_diagnostic.CA1515.severity = none
-
 # CA1707: Underscores in identifiers - xUnit convention uses underscores for test names
 dotnet_diagnostic.CA1707.severity = none
 
@@ -49,3 +46,13 @@ dotnet_diagnostic.IDE0036.severity = none
 
 # CA1720: Identifier contains type name (e.g., Guid Guid, Type Type)
 dotnet_diagnostic.CA1720.severity = none
+
+# CA1515: Consider making public types internal - kept on for the API (the four types it named are
+# internal) and off only for the e2e project, whose public surface is decided by its runner: xUnit1000
+# refuses an internal test class (measured in a scratch project: "Test classes must be public"), and C#
+# then requires every fixture and page-object type a public test class takes or returns to be public as
+# well (CS0051/CS0053, reported the first time they were made internal). The 82 findings are all in
+# e2e/Environments and e2e/Playwright; the 39 test classes are not among them - the analyzer itself
+# leaves those alone.
+[e2e/**.cs]
+dotnet_diagnostic.CA1515.severity = none

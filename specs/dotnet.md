@@ -29,6 +29,19 @@ either rule back** — the analyzer still treats the type as not externally visi
 removes both finding families, and the argument for untestable null-guards on internal types disappears rather
 than being exempted.
 
+**Local (DockerUI).** CA1515 is on for the API assembly: it named four types (`AppKey.DockerTargetKind`,
+`AppKey.DockerTarget`, `AppKey.KubernetesTarget`, `Hue`) and they are `internal`. `AppKey` itself was already
+internal - a card-key grammar is an implementation detail, not a contract - which is the outcome this section
+asks for. The analyzer is a floor, not the rule: it named four of that assembly's public types, and §1's own
+question (which of the rest sit on no endpoint, no settings section and no host surface?) stays open work here.
+
+The test project is the one place this tree does not follow §1, and its runner decides the surface: `xUnit1000`
+refuses an internal test class ("Test classes must be public", measured in a scratch project), and C# then
+requires every fixture and page-object type a public test class names in a constructor or member to be public
+too (`CS0051`/`CS0053`, reported the first time they were made internal). So CA1515 is off for `e2e/**.cs`, with
+that reason written where the exemption is. Nothing about §2 changes: the suite still holds no unit tests of
+internals and no `InternalsVisibleTo` anywhere in the tree.
+
 ## 2. Tests are e2e: no mocks, no unit tests of internals, no `InternalsVisibleTo`
 
 Behaviour is asserted **only** through the surfaces in §1 — a real process, real argv, real stdio JSON-RPC or

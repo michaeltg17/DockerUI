@@ -1,6 +1,6 @@
 ﻿namespace DockerUI.Api.Domain.ValueObjects
 {
-    public readonly record struct Hue
+    internal readonly record struct Hue
     {
         public int Value { get; }
 

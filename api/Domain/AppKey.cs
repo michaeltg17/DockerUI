@@ -83,7 +83,7 @@ namespace DockerUI.Api.Domain
         const int DefaultHttpsPort = 443;
 
         /// <summary>The kind of docker card a docker key names.</summary>
-        public enum DockerTargetKind
+        internal enum DockerTargetKind
         {
             /// <summary>A compose stack: every container carrying the project's label.</summary>
             Stack,
@@ -96,10 +96,10 @@ namespace DockerUI.Api.Domain
         }
 
         /// <summary>What a docker card key refers to: the project (with its service, for a split part) or the container.</summary>
-        public readonly record struct DockerTarget(DockerTargetKind Kind, string? Project, string? Service, string? Container);
+        internal readonly record struct DockerTarget(DockerTargetKind Kind, string? Project, string? Service, string? Container);
 
         /// <summary>A kubernetes card key: the workload or pod, with the namespace it lives in.</summary>
-        public readonly record struct KubernetesTarget(string Namespace, string Kind, string Name);
+        internal readonly record struct KubernetesTarget(string Namespace, string Kind, string Name);
 
         /// <summary>The key of a compose stack.</summary>
         public static string DockerProject(string project) => Compose(AppSource.Docker, project);
@@ -178,7 +178,7 @@ namespace DockerUI.Api.Domain
         }
 
         /// <summary>What a <c>Docker:</c> key refers to; false for any other source or a malformed key.</summary>
-        public static bool TryDockerTarget(string? value, out DockerTarget target)
+        internal static bool TryDockerTarget(string? value, out DockerTarget target)
         {
             target = default;
 
@@ -216,7 +216,7 @@ namespace DockerUI.Api.Domain
         }
 
         /// <summary>What a <c>Kubernetes:</c> key refers to; false for any other source or a malformed key.</summary>
-        public static bool TryKubernetesTarget(string? value, out KubernetesTarget target)
+        internal static bool TryKubernetesTarget(string? value, out KubernetesTarget target)
         {
             target = default;
 

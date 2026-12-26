@@ -1,7 +1,7 @@
 # Docker UI
 
 A self-hosted dashboard for Docker Compose stacks: one card per stack with
-live state, plus start/stop/restart. .NET 10 minimal API (serves the React
+live state, plus start/stop/restart. .NET 11 minimal API (serves the React
 SPA) + Vite/React/TypeScript frontend, communicating with the Docker daemon
 through its socket.
 

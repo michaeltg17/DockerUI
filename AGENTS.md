@@ -395,7 +395,8 @@ these things relate are in `## Conventions`; the table of which name changes whe
   `Then` says what has to be true, so a reader who only reads the comments knows what the test
   guards (#287). A bare `// Given` is an **existence claim** — what the method relies on — never
   "these lines create state": an arrangement no real test may skip is built by a helper
-  (`CardStateTests.SetTransitioningAsync`) or asserted by an earlier `When`/`Then`. Several
+  (`CardStateTests.WaitUntilCardStateAsync` polls the app list until a card reports the state, and its
+   timeout names the state that never arrived) or asserted by an earlier `When`/`Then`. Several
   act-and-answer rounds are several `When`/`Then` pairs in execution order, and a `finally` that
   only puts the dashboard back is not a phase.
 - TypeScript: strict mode, kebab-case files/folders, LF line endings, `@/`

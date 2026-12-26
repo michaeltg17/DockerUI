@@ -125,6 +125,22 @@ Why the rule is written out here instead of pointed at an example file: a conven
 re-invented per file — the first attempt at this one copied a reference it misread, and the very next commit
 invented a second dialect. The example above is the reference.
 
+**Local (DockerUI).** Two things here differ, and both are decisions about this suite rather than slips. The
+spelling carries a space after the slashes and a colon on both phase markers - `// Given`, `// When: <what is
+asked>`, `// Then: <what that answer must be>`: 964 marker lines across 39 of the 41 files under `e2e/Tests/`
+already say it that way, and renaming them is a diff that buys nothing. And one test body may carry several When/Then
+pairs where the rule above allows one `//When` - a scenario asked of one long-lived dashboard often needs two
+act-and-answer rounds around an arrangement that costs minutes to build (a kind cluster, a scenario's settings
+file), and splitting those rounds into two tests would rebuild the arrangement and lose the claim that the second
+observation belongs to the first.
+
+What the section is for is held. A second `// When:` marks a second round against the same state, never an
+unrelated action; every independently checked claim still starts its own `// Then:`; no marker decorates a probe
+or repeats the method name. A bare `// Given` names an existence claim - what the test relies on - rather than
+setup code, which is why an arrangement no test may skip belongs in a helper and not behind a marker -
+`CardStateTests.WaitUntilCardStateAsync` is that shape: it polls the app list until a card reports the state,
+and its timeout names the state that never arrived. The rules and their reasons live in `AGENTS.md` §Code
+standards, which is where this suite's rules are kept.
 ## 4. Layout: `src/` and `tests/`
 
 ```

@@ -35,10 +35,12 @@ public sealed class StatePathRingUnwritableScenarioTests(StatePathRingUnwritable
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the boot whose key ring cannot be written is waited for
         await environment.WaitUntilDashboardStateAsync("exited", cancellationToken: cancellationToken);
 
         var logs = await environment.GetDashboardLogTextAsync(cancellationToken);
 
+        // Then: the refusal names the ring, what it holds and the uid that needs it
         logs.Should().Contain($"The session key ring directory '{KeyRingDirectory}' is not writable",
                 "because the state directory next to it is writable, so a message about the state " +
                 "directory would send the operator to the wrong mount")

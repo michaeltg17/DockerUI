@@ -54,12 +54,15 @@ public sealed class UnmappedRouteTests(BasicEnvironment environment) : IAsyncLif
     [InlineData("API/Does-Not-Exist", "/API/Does-Not-Exist")]
     public async Task A_path_under_the_api_prefix_is_answered_as_a_missing_resource(string path, string expectedPath)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a path under the api prefix is asked for
         using var response = await client.GetUnmappedRouteAsync(path, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer is a 404 problem document naming that path
         problem.Status.Should().Be((int)HttpStatusCode.NotFound,
             $"because '{path}' is not an endpoint of this API, whatever the page would do with it");
         problem.ContentType.Should().Be("application/problem+json",
@@ -78,11 +81,14 @@ public sealed class UnmappedRouteTests(BasicEnvironment environment) : IAsyncLif
     [Fact]
     public async Task A_path_the_page_owns_is_still_answered_with_the_page()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a path the page owns is asked for
         using var response = await client.GetUnmappedRouteAsync("some/deep/page/route", cancellationToken);
 
+        // Then: the page document is served, as a deep link needs
         response.StatusCode.Should().Be(HttpStatusCode.OK, "because the SPA resolves its own routes");
         response.Content.Headers.ContentType?.MediaType
             .Should().Be("text/html", "because this is the document, not a problem");
@@ -101,12 +107,15 @@ public sealed class UnmappedRouteTests(BasicEnvironment environment) : IAsyncLif
     [Fact]
     public async Task A_real_route_asked_with_the_wrong_verb_is_answered_as_a_route_that_is_not_there()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a real route is asked with a verb it does not take
         using var response = await client.GetUnmappedRouteAsync("api/apps/start", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: it is answered as a route that is not there
         problem.Status.Should().Be((int)HttpStatusCode.NotFound, "because no endpoint answers GET here, whatever POST does");
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be("The API route '/api/apps/start' was not found.");

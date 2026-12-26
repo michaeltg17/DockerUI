@@ -42,6 +42,7 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task A_newly_detected_docker_app_carries_a_new_tag_until_the_first_interaction()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
 
         // A crashed previous run may have left the stack up: it must be absent when the
@@ -63,6 +64,7 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
         // stack shows up as 'Docker:new-stack' once it is observed.
         await WaitUntilBaselineExcludesAsync($"Docker:{NewStackName}", cancellationToken);
 
+        // Then: the baseline tags none of the cards it already sees
         // The baseline covers every app the dashboard already sees, so none of them is
         // tagged.
         (await apps.NewTag("web-stack").CountAsync())
@@ -70,22 +72,28 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            // When: a stack the dashboard has never seen is brought up
             // A stack the scenario did not bring up is detected after the baseline and
             // shows the 'new' tag (which lands a render after the card itself).
             await DockerCli.EnsureSucceededAsync(NewStackDirectory, ["compose", "up", "-d"], cancellationToken);
             await apps.WaitForAppAsync(NewStackName);
+            // Then: its card carries the new tag
             await apps.NewTag(NewStackName).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
 
+            // Then: the tag survives a reload
             // The tag persists across reloads until the first interaction...
             await apps.Page.ReloadAsync();
             await apps.WaitForAppAsync(NewStackName);
             await apps.NewTag(NewStackName).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
 
+            // When: the first interaction with that card happens
             // ...and the first interaction with the card clears it.
             var menu = await apps.OpenCardMenuAsync(NewStackName);
             await AppsPage.MenuItem(menu, "View logs").ClickAsync();
+            // Then: the tag is gone
             await apps.NewTag(NewStackName).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
+            // Then: the card stays remembered on a later visit
             // The app stays remembered on later visits.
             await apps.ClickDialogBackdropAsync();
             await apps.Page.ReloadAsync();
@@ -102,6 +110,7 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task A_shortcut_added_after_the_baseline_carries_the_same_tag()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         const string name = "E2E New Tag Shortcut";
         const string cardKey = "Shortcut:E2E New Tag Shortcut";
@@ -125,25 +134,30 @@ public sealed class NewAppTagScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            // When: a shortcut is added through its dialog
             // A shortcut added through its dialog is a card that just appeared, and it is tagged like
             // one: the same cue for a link someone typed as for a stack that was just deployed.
             var dialog = await apps.OpenAddEditShortcutDialogAsync();
             await dialog.FillAsync(name, "https://example.com/new");
             await dialog.SubmitAsync();
 
+            // Then: its card carries the same new tag
             await apps.WaitForAppAsync(name);
             await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
             (await apps.NewTag(name).IsVisibleAsync())
                 .Should().BeTrue("because a shortcut that was not in the baseline is tagged as new");
 
+            // Then: the tag survives a reload
             // The tag persists across reloads until the first interaction with the card...
             await apps.Page.ReloadAsync();
             await apps.WaitForAppAsync(name);
             await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
 
+            // When: the card's Edit is opened
             // ...and any action in the card's menu is that interaction: Edit opens the dialog, and the
             // tag is gone behind it.
             await apps.OpenEditDialogAsync(name);
+            // Then: the tag is gone behind the dialog
             await apps.NewTag(name).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
             (await apps.NewTag(name).CountAsync())
                 .Should().Be(0, "because opening the card's dialog is the first interaction that clears the tag");

@@ -365,6 +365,17 @@ these things relate are in `## Conventions`; the table of which name changes whe
   variables.
 - Both solutions build warning-free (`AnalysisMode=AllEnabledByDefault` +
   `TreatWarningsAsErrors`), so new code must not add analyzer warnings.
+- E2E C#: a test method's body is one **Given/When/Then sequence**, marked at the phase boundary:
+  a bare `// Given`, then `// When: <what is asked>` and `// Then: <what that answer must be>` —
+  one line each, its own line, lowercase, no trailing period, inside the block they mark. The text
+  names this scenario's things (`the warm stack`, `the state file`, `the covered row`), and a
+  `Then` states the failure the method exists to catch: the method name says what was asked, the
+  `Then` says what has to be true, so a reader who only reads the comments knows what the test
+  guards (#287). A bare `// Given` is an **existence claim** — what the method relies on — never
+  "these lines create state": an arrangement no real test may skip is built by a helper
+  (`CardStateTests.SetTransitioningAsync`) or asserted by an earlier `When`/`Then`. Several
+  act-and-answer rounds are several `When`/`Then` pairs in execution order, and a `finally` that
+  only puts the dashboard back is not a phase.
 - TypeScript: strict mode, kebab-case files/folders, LF line endings, `@/`
   alias to `ui/src`. Tailwind is configured **in CSS**: the theme (the shadcn-style
   colour tokens, the `xs` breakpoint, the two animations the dashboard draws) are

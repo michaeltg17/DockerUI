@@ -30,11 +30,13 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
     [Fact]
     public async Task Hidden_apps_are_not_shown()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("alpha");
 
+        // Then: the two cards the settings hide are not on the page
         // The card key here is the compose project name as the daemon reports it, which is the
         // scenario's directory name lower-cased: a settings entry that does not spell the key the
         // runtime uses hides nothing, and the assertion below would pass for the wrong reason.
@@ -45,6 +47,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
     [Fact]
     public async Task Order_setting_controls_card_order()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -54,6 +57,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
 
         var expectedOrder = new[] { "beta", "alpha", "custom", "gamma" };
 
+        // Then: the cards appear in the order the settings pinned
         // The dashboard also lists any compose project on the machine, so assert the relative
         // order of this scenario's apps rather than the full list.
         var names = await apps.Page.Locator("main h3").AllTextContentsAsync();
@@ -64,6 +68,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
     [Fact]
     public async Task Icons_resolve_from_settings_label_and_catalog()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -73,6 +78,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
         await apps.WaitForAppAsync("custom");
         await apps.WaitForAppAsync("beta");
 
+        // Then: each card's icon comes from the source that owns it, and the one with none falls back to its initials
         // 'alpha' runs nginx, which the Icons setting maps to an icon file.
         (await apps.CardIconImage("alpha").GetAttributeAsync("src")).Should().Be("/icons/nginx-proxy-manager.svg");
 
@@ -96,15 +102,18 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
     [Fact]
     public async Task A_name_left_in_the_settings_file_does_nothing()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: the page title is the product name, not the value left in the file
         // The title comes from the served document, not from the settings file: the API no longer
         // rewrites it, so a name nobody can set cannot change it.
         (await apps.Page.TitleAsync()).Should().Be("Docker UI",
             "because the product name is what the built document carries, and no setting reaches it");
 
+        // Then: and the settings response does not echo it either
         using var client = new ScenarioApiClient(environment);
         var settings = await client.GetSettingsAsync(TestContext.Current.CancellationToken);
         settings.TryGetProperty("name", out _).Should().BeFalse(
@@ -114,13 +123,16 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
     [Fact]
     public async Task Url_override_is_used_when_opening_app()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("custom", AppsPage.RunningState);
 
+        // When: the card is clicked
         var openedPage = await apps.Page.RunAndWaitForPopupAsync(() => apps.Card("custom").ClickAsync());
 
+        // Then: the page that opens is the url the settings override names
         await openedPage.WaitForLoadStateAsync();
         openedPage.Url.Should().StartWith("http://localhost:8082", "because the settings override 'custom''s url");
         await openedPage.CloseAsync();
@@ -129,13 +141,17 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
     [Fact]
     public async Task Icon_hues_are_derived_and_never_written_back_to_settings()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new HttpClient();
 
+        // When: the app list is asked for every card's hue
         var cards = await GetApiIconHuesAsync(client, environment.BaseUrl, cancellationToken);
+        // Then: every card reports a hue in range
         cards.Should().NotBeEmpty();
         cards.Values.Should().OnlyContain(card => card.Hue >= 0 && card.Hue <= MaxIconHue);
 
+        // Then: the configured card answers with its configured hue and every other with the derived one
         // 'Docker:custom' is the one card whose hue the scenario configures; every other card's
         // is what AppCatalog.IconHue derives from the source and card key the API itself reports,
         // so a client could compute the same colors without asking for them.
@@ -145,6 +161,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
         foreach (var (key, (source, hue)) in cards.Where(card => card.Key != ConfiguredCard))
             hue.Should().Be(DerivedIconHue(source, key), $"because {key}'s hue comes from its identity, not from a stored or random value");
 
+        // Then: the same cards keep the same hue across the monitor's own polls
         // A steady dashboard rewrites nothing, so the same cards keep the same colors across
         // the monitor's own polls (the scenario polls every 2 s). Other compose projects on the
         // host appear and disappear while the suite runs, so only the shared cards are compared.
@@ -157,6 +174,7 @@ public sealed class SettingsScenarioTests(SettingsEnvironment environment, Brows
         foreach (var key in seenTwice)
             repeated[key].Hue.Should().Be(cards[key].Hue, $"because {key}'s hue is derived, so it never changes between polls");
 
+        // Then: and the settings file holds none of them
         // And the settings file stays free of them: the monitor writes its per-app state ('new'
         // flags) into the same 'Apps' section, so a persisted hue would show up here too.
         using var document = await environment.ReadSettingsDocumentAsync(cancellationToken);

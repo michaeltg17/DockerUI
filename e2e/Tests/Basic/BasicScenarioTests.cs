@@ -34,10 +34,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Shows_search_box()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: the search box is on the page when it loads
         await apps.SearchBox.WaitForAsync();
         (await apps.SearchBox.IsVisibleAsync()).Should().BeTrue("because the search box must be visible on load");
     }
@@ -45,11 +47,13 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Search_bar_is_centered_in_the_header()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.SearchBox.WaitForAsync();
 
+        // When: the box's position and the viewport width are measured
         var box = await apps.SearchBox.BoundingBoxAsync()
             ?? throw new InvalidOperationException("The search box has no bounding box.");
 
@@ -57,6 +61,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         double searchCenter = box.X + (box.Width / 2.0);
         double expectedCenter = viewportWidth / 2.0;
 
+        // Then: the bar sits in the middle of the header
         searchCenter
             .Should()
             .BeApproximately(expectedCenter, 4, "because the search bar is centered in the header");
@@ -65,6 +70,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Maxing_a_dialog_scrollbar_does_not_scroll_the_page_behind()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
 
@@ -79,6 +85,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         (await panel.EvaluateAsync<long>("element => element.scrollHeight - element.clientHeight")).Should()
             .BeGreaterThan(0, "because the test needs a scrollable panel behind the dialog");
 
+        // When: the icon picker is opened, its scrollbar maxed, and the wheel turned inside it
         // The icon picker is a dialog with its own tall scrollbar.
         var dialog = await apps.OpenEditDialogAsync("web-stack");
         var picker = await dialog.OpenIconPickerAsync();
@@ -96,6 +103,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var panelScrollBefore = await panel.EvaluateAsync<long>("element => element.scrollTop");
         await page.Mouse.WheelAsync(0, 400);
         await page.Mouse.WheelAsync(0, 400);
+        // Then: the panel behind does not move
         (await panel.EvaluateAsync<long>("element => element.scrollTop")).Should()
             .Be(panelScrollBefore, "because the dialog's scrollbar is maxed and its scroll must not chain to the page");
     }
@@ -103,6 +111,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task The_apps_panel_scrollbar_hugs_the_window_edge_and_only_appears_on_overflow()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
 
@@ -115,10 +124,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the panel's box and computed style are read
         var panel = page.Locator("main");
         var panelBox = await panel.BoundingBoxAsync();
         panelBox.Should().NotBeNull();
 
+        // Then: the panel spans the window, so its scrollbar hugs the window edge
         // The scroll container spans the whole window: its scrollbar sits at the
         // window's right edge, not inside the centered content column.
         panelBox.X.Should().Be(0f, "because the scroll container starts at the window's left edge");
@@ -126,6 +137,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .BeGreaterThan(windowWidth - 1f, "because the scroll container spans the window, so its scrollbar hugs its right edge")
             .And.BeLessThanOrEqualTo(windowWidth, "because it must not overflow the window");
 
+        // Then: the panel, not the page, is the scroll container
         // The panel, not the page, is the scroll container: it overflows at this
         // height while the document itself never does.
         (await panel.EvaluateAsync<long>("element => element.scrollHeight - element.clientHeight")).Should()
@@ -133,10 +145,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         (await page.EvaluateAsync<long>("() => document.documentElement.scrollHeight - document.documentElement.clientHeight")).Should()
             .Be(0, "because the page itself must not scroll");
 
+        // Then: the scrollbar appears only when the panel overflows
         // The scrollbar only appears when the panel overflows (auto, not scroll).
         (await panel.EvaluateAsync<string>("element => getComputedStyle(element).overflowY")).Should()
             .Be("auto", "because the scrollbar must only appear when a row of apps doesn't fit");
 
+        // Then: its chrome follows the dashboard theme
         // The scrollbar chrome follows the dashboard theme instead of the
         // browser's always-light default: a themed thumb color and a track that
         // fades into the background.
@@ -144,10 +158,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         scrollbarColor.Should().Contain("rgb(", "because the thumb color comes from the theme tokens");
         scrollbarColor.Should().Contain("rgba(0, 0, 0, 0)", "because the track fades into the page background");
 
+        // When: the window is made tall enough that every row fits
         // The breathing room under the last row is a margin, which browsers leave
         // out of a scroll container's overflow: with every row fully visible, the
         // panel must not be scrollable at all (no scrollbar for padding alone).
         await page.SetViewportSizeAsync(windowWidth, 1200);
+        // Then: the bottom margin alone raises no scrollbar
         (await panel.EvaluateAsync<long>("element => element.scrollHeight - element.clientHeight")).Should()
             .BeLessThanOrEqualTo(0, "because every row fits at this height, so the bottom margin alone must not raise a scrollbar");
     }
@@ -161,6 +177,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task A_card_scrolled_to_the_top_stops_below_the_bar_rather_than_behind_it()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
 
@@ -175,10 +192,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var barBox = await bar.BoundingBoxAsync();
         barBox.Should().NotBeNull();
 
+        // Then: the bar is sticky inside the panel it is pinned to
         // The bar belongs to the panel it is pinned to: that is what puts a scrolled card behind it.
         (await bar.EvaluateAsync<string>("element => getComputedStyle(element).position")).Should()
             .Be("sticky", "because the bar stays at the top of the panel it scrolls with");
 
+        // Given
         var names = await apps.CardNamesAsync();
         names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
         var lastCard = apps.Card(names[^1]);
@@ -186,11 +205,14 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         beforeBox.Should().NotBeNull();
         beforeBox.Y.Should().BeGreaterThan(windowHeight, "because this test needs a card that starts below the fold");
 
+        // When: the browser scrolls that card to the top of the panel
         // The same scroll the browser makes itself when that card is tabbed to or found in-page.
         await lastCard.EvaluateAsync("element => element.scrollIntoView({ block: 'start' });");
+        // Then: the panel had to scroll for it
         (await apps.Main.EvaluateAsync<long>("element => element.scrollTop")).Should()
             .BeGreaterThan(0, "because that card was below the fold, so the panel had to scroll for it");
 
+        // Then: and the card stops below the bar, not behind it
         var afterBox = await lastCard.BoundingBoxAsync();
         afterBox.Should().NotBeNull();
         afterBox.Y.Should()
@@ -201,34 +223,44 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Search_filters_cards_by_name()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: a term that matches one card is typed
         await apps.SearchBox.FillAsync("web");
+        // Then: only that card is left
         (await apps.Card("web-stack").CountAsync()).Should().Be(1);
         (await apps.Card("solo-stack").CountAsync()).Should().Be(0);
 
+        // When: a term that matches nothing is typed
         await apps.SearchBox.FillAsync("zz-no-match");
+        // Then: the page says there are no matches
         await apps.NoMatchesMessage("zz-no-match").WaitForAsync();
 
+        // When: the box is cleared
         await apps.SearchBox.FillAsync(string.Empty);
+        // Then: every card is back
         await apps.WaitForAppAsync("solo-stack");
     }
 
     [Fact]
     public async Task Production_page_emits_no_signalr_traces_to_the_console()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
         var apps = new AppsPage(page);
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the page is left to finish its SignalR handshake
         // The SignalR handshake happens on page load; give it time to fully complete.
         await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
 
+        // Then: the console holds no SignalR traces
         var consoleTexts = (await page.ConsoleMessagesAsync())
             .Select(message => message.Text)
             .ToList();
@@ -246,6 +278,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Dragging_a_card_reorders_the_grid_and_persists_it()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -267,13 +300,16 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var first = names[0];
         var second = names[1];
 
+        // When: the first card is dragged onto the second
         await apps.DragCardAsync(first, second);
 
+        // Then: the grid reorders, with the dragged card in the hovered slot
         // The dragged card takes the hovered card's slot; the rest keep their relative order.
         var expected = new List<string> { second, first };
         expected.AddRange(names.Skip(2));
         await apps.WaitForCardOrderAsync(expected);
 
+        // Then: the new order is written to the settings file
         // The new order is persisted in the scenario's appsettings, which the dashboard bind-mounts.
         var expectedKeys = new List<string> { listed[1].Key, listed[0].Key };
         expectedKeys.AddRange(listed.Skip(2).Select(app => app.Key));
@@ -315,6 +351,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             await Task.Delay(200, cancellationToken);
         }
 
+        // Then: the order survives a reload
         // The order survives a reload.
         await apps.Page.ReloadAsync();
         await apps.WaitForAppAsync("web-stack");
@@ -348,6 +385,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Dragging_a_card_shows_the_drop_position_indicator()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -356,15 +394,19 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var names = await apps.CardNamesAsync();
         names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
 
+        // When: a card is picked up and the drag held in flight
         // Playwright's DragToAsync runs the whole gesture at once, so the mid-drag
         // indicator is exercised with raw drag events that keep the drag in flight.
         await apps.BeginCardDragAsync(names[0]);
 
+        // Then: the drop-position indicator appears
         await apps.DropIndicator.WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
+        // When: the drag ends
         await apps.EndCardDragAsync(names[0]);
 
+        // Then: the indicator is gone
         await apps.DropIndicator.WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
     }

@@ -39,20 +39,25 @@ public sealed class RateLimitedSignInScenarioTests(AuthRateLimitedEnvironment en
     [Fact]
     public async Task Attempts_past_the_limit_are_refused_before_the_password_is_checked()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
         var loginUrl = new Uri(environment.BaseUrl, "api/auth/login");
 
+        // When: the allowed number of attempts is spent on wrong passwords
         // The budget is spent on wrong passwords: what is being counted is the attempt, and a wrong
         // one also keeps the refused calls below from looking like successful sign-ins.
         for (var attempt = 1; attempt <= AllowedAttempts; attempt++)
         {
             using var within = await PostJsonAsync(api, loginUrl, WrongPassword, cancellationToken);
+            // Then: each of them is refused as a wrong password, not as a rate limit
             within.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"because attempt {attempt} is inside the {AllowedAttempts} the settings allow");
         }
 
+        // When: one attempt more is made
         using var rejected = await PostJsonAsync(api, loginUrl, WrongPassword, cancellationToken);
+        // Then: it is refused before the password is checked, as a problem document that says to wait
         rejected.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, $"because attempt {AllowedAttempts + 1} is past the limit");
 
         rejected.Content.Headers.ContentType?.MediaType
@@ -62,6 +67,7 @@ public sealed class RateLimitedSignInScenarioTests(AuthRateLimitedEnvironment en
         document.RootElement.GetProperty("detail").GetString()
             .Should().Be(RejectionDetail, "because the message says to wait, which is the one thing the caller can do with it");
 
+        // Then: the correct password is refused too while the window is full
         // The limit is on the route, not on the answer: the correct password is refused too while the
         // window is full, which is what makes the cost of a brute force bounded rather than priced.
         using var rightPassword = await PostJsonAsync(api, loginUrl, Password, cancellationToken);

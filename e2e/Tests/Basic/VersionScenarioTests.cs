@@ -32,13 +32,16 @@ public sealed class VersionScenarioTests(BasicEnvironment environment, BrowserFi
     [Fact]
     public async Task The_dashboard_reports_its_build_version_in_the_api_and_the_menu()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the settings endpoint is asked which build it is
         using var client = new HttpClient();
         var settingsJson = await client.GetStringAsync(
             new Uri(environment.BaseUrl, "api/settings"),
             cancellationToken);
 
+        // Then: it names a real version, in the shape the release flow produces
         using var document = JsonDocument.Parse(settingsJson);
         var version = document.RootElement.GetProperty("version").GetString();
 
@@ -51,14 +54,17 @@ public sealed class VersionScenarioTests(BasicEnvironment environment, BrowserFi
         // this is a version the release flow would refuse to tag, so the shape is asserted here.
         version.Should().MatchRegex("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$");
 
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = new AppsPage(await context.NewPageAsync());
         await page.LoadAsync(environment.BaseUrl);
         await page.WaitForAppAsync("web-stack");
 
+        // When: the dashboard menu is opened
         // The same string, in the menu: a person testing a beta pin reads it off the screen
         // instead of running `docker image inspect`.
         var menu = await page.OpenDashboardMenuAsync();
+        // Then: the menu shows the same version the api reported
         (await AppsPage.MenuItem(menu, $"Version {version}").CountAsync())
             .Should().Be(1, $"because the dashboard shows the version the API reports ({version})");
     }

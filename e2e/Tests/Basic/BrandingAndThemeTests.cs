@@ -30,10 +30,12 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task Uses_the_logo_as_favicon_in_light_and_dark_variants()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: the page declares a favicon for each color scheme, and a fallback
         // The head declares one SVG favicon per color scheme, so the tab icon always
         // contrasts with the browser's theme.
         (await apps.FaviconLightLink.CountAsync()).Should().Be(1, "because the dashboard declares a favicon for light-themed browsers");
@@ -48,6 +50,7 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
         var light = await FetchFaviconAsync(client, environment.BaseUrl, "favicon.svg", cancellationToken);
         var dark = await FetchFaviconAsync(client, environment.BaseUrl, "favicon-dark.svg", cancellationToken);
 
+        // Then: both variants are the project's logo
         // Both variants are the project's grid logo.
         light.Should().Contain(
             "<rect x=\"8\" y=\"2.8\" width=\"8\" height=\"2.4\" />",
@@ -56,6 +59,7 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
             "<rect x=\"8\" y=\"2.8\" width=\"8\" height=\"2.4\" />",
             "because the favicon is the project's grid logo");
 
+        // Then: each one uses the foreground of the theme it is for
         // Each variant uses the app's foreground for its theme, so the mark contrasts
         // the tab strip in both browser themes.
         light.Should().Contain("fill=\"#0f172a\"", "because the light variant uses the light theme's foreground");
@@ -68,6 +72,7 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
     public async Task Requests_the_favicon_matching_the_browsers_color_scheme(
         ColorScheme colorScheme, string expectedFavicon, string otherFavicon)
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment, colorScheme);
         var page = await context.NewPageAsync();
 
@@ -91,17 +96,20 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
         var requested = new RequestRecorder();
         page.Request += (_, request) => requested.Record(request.Url);
 
+        // When: the page is loaded in that browser
         var apps = new AppsPage(page);
         await apps.LoadAsync(environment.BaseUrl);
         (await page.EvaluateAsync<bool>("() => matchMedia('(prefers-color-scheme: dark)').matches"))
             .Should()
             .Be(colorScheme == ColorScheme.Dark, "because the context emulates the given color scheme");
 
+        // Then: the browser asks for the favicon of its own scheme
         await requested.WaitForAsync(
             expectedFavicon,
             TimeSpan.FromSeconds(30),
             TestContext.Current.CancellationToken);
 
+        // Then: and never asks for the other variant
         // Give the browser a moment to fetch further candidates, then make sure the
         // other variant was not requested.
         await Task.Delay(2000, TestContext.Current.CancellationToken);
@@ -118,11 +126,13 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task Page_title_is_the_product_name()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // Then: the document title is the product name, and no setting rewrites it
         (await apps.Page.TitleAsync()).Should().Be("Docker UI",
             "because the document the dashboard serves carries the product name and no setting rewrites it");
     }
@@ -130,17 +140,22 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task Theme_selection_applies_and_persists_across_reload()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: a theme is chosen from the dashboard menu
         var menu = await apps.OpenDashboardMenuAsync();
         var themeMenu = await apps.OpenGroupSubmenuAsync(menu, "Theme");
         await AppsPage.MenuItem(themeMenu, "Dark blue").ClickAsync();
+        // Then: the page applies it
         (await apps.Page.Locator("html[data-theme='dark-blue']").CountAsync()).Should().Be(1);
 
+        // When: the page is reloaded
         await apps.Page.ReloadAsync();
+        // Then: the theme that was chosen is still applied
         await apps.WaitForAppAsync("web-stack");
         (await apps.Page.Locator("html[data-theme='dark-blue']").CountAsync()).Should().Be(1);
     }
@@ -150,20 +165,26 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
     {
         // With a dark OS scheme, 'system' resolves to the dark theme and the
         // preference persists across reloads.
+        // Given
         await using var darkContext = await browser.NewContextAsync(environment, ColorScheme.Dark);
         var darkApps = new AppsPage(await darkContext.NewPageAsync());
         await darkApps.LoadAsync(environment.BaseUrl);
         await darkApps.WaitForAppAsync("web-stack");
 
+        // When: System is chosen in the theme menu
         var menu = await darkApps.OpenDashboardMenuAsync();
         var themeMenu = await darkApps.OpenGroupSubmenuAsync(menu, "Theme");
         await AppsPage.MenuItem(themeMenu, "System").ClickAsync();
+        // Then: a dark scheme resolves to the dark theme
         (await darkApps.Page.Locator("html[data-theme='dark']").CountAsync()).Should().Be(1);
 
+        // When: that page is reloaded
         await darkApps.Page.ReloadAsync();
         await darkApps.WaitForAppAsync("web-stack");
+        // Then: it still resolves to the dark theme
         (await darkApps.Page.Locator("html[data-theme='dark']").CountAsync()).Should().Be(1);
 
+        // When: the same preference is opened in a light-scheme browser
         // With a light OS scheme, the same 'system' preference resolves to light.
         await using var lightContext = await browser.NewContextAsync(environment, ColorScheme.Light);
         var lightApps = new AppsPage(await lightContext.NewPageAsync());
@@ -173,21 +194,25 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
         var lightMenu = await lightApps.OpenDashboardMenuAsync();
         var lightThemeMenu = await lightApps.OpenGroupSubmenuAsync(lightMenu, "Theme");
         await AppsPage.MenuItem(lightThemeMenu, "System").ClickAsync();
+        // Then: it resolves to the light theme instead
         (await lightApps.Page.Locator("html[data-theme='light']").CountAsync()).Should().Be(1);
     }
 
     [Fact]
     public async Task Docker_theme_applies_the_gradient_header()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the Docker theme is chosen
         var menu = await apps.OpenDashboardMenuAsync();
         var themeMenu = await apps.OpenGroupSubmenuAsync(menu, "Theme");
         await AppsPage.MenuItem(themeMenu, "Docker").ClickAsync();
 
+        // Then: the header is drawn with the Docker gradient
         (await apps.Page.Locator("html[data-theme='docker']").CountAsync()).Should().Be(1);
         (await apps.Page
                .Locator("header")
@@ -201,11 +226,13 @@ public sealed class BrandingAndThemeTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task Docker_theme_search_field_uses_the_docker_blue()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // Then: the Docker theme's search field carries the Docker blue
         var backgroundColor = await apps.Page.EvaluateAsync<string>(
             "() => { for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch (e) { continue; } for (const rule of rules) { if (rule.selectorText && rule.selectorText.includes('docker') && rule.selectorText.includes('search')) return rule.style.backgroundColor; } } return ''; }");
 

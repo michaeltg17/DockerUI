@@ -36,11 +36,14 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [Fact]
     public async Task Reading_the_scan_does_not_start_one()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: the scan's own state is asked for
         var snapshot = await client.GetLanScanAsync(cancellationToken);
 
+        // Then: it answers idle, with no range and no rows
         snapshot.GetProperty("stage").GetString().Should().Be("idle",
             "because nothing has asked this dashboard to look at its network yet");
         snapshot.GetProperty("options").ValueKind.Should().Be(JsonValueKind.Null,
@@ -59,18 +62,22 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [InlineData("10.140.0")]
     public async Task A_subnet_that_is_not_a_CIDR_range_is_answered_with_the_shape_that_is(string subnet)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a scan is started with that subnet
         using var response = await client.StartLanScanAsync($$"""{ "subnet": "{{subnet}}" }""", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer repeats the range and shows the form a valid one takes
         problem.Status.Should().Be(400);
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be(
             $"The subnet '{subnet}' is not a valid CIDR range, e.g. '{ExampleSubnet}'.");
         problem.Instance.Should().Be("/api/lan/scan");
 
+        // Then: and no scan started
         await NothingStartedAsync(client, subnet, cancellationToken);
     }
 
@@ -81,17 +88,21 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [Fact]
     public async Task A_subnet_wider_than_this_build_sweeps_names_the_limit()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a scan is started with that range
         using var response = await client.StartLanScanAsync("""{ "subnet": "10.0.0.0/4" }""", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer names the widest range this build will sweep
         problem.Status.Should().Be(400);
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be(
             $"The subnet '10.0.0.0/4' is wider than /{WidestPrefix}; name a smaller range.");
 
+        // Then: and no scan started
         await NothingStartedAsync(client, "10.0.0.0/4", cancellationToken);
     }
 
@@ -105,33 +116,41 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [InlineData("""{ "ports": { "from": 80, "to": 70000 } }""", "last")]
     public async Task A_port_outside_the_range_a_probe_could_use_names_that_bound(string body, string whichBound)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a scan is started with that port range
         using var response = await client.StartLanScanAsync(body, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer repeats the bound that was broken
         problem.Status.Should().Be(400);
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be($"The {whichBound} port of a scan must be between {LowestPort} and {HighestPort}.",
             "because the answer repeats the bound the caller broke, so its own numbers can be corrected");
 
+        // Then: and no scan started
         await NothingStartedAsync(client, null, cancellationToken);
     }
 
     [Fact]
     public async Task A_port_range_that_runs_backwards_says_so()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a scan is started with that port range
         using var response = await client.StartLanScanAsync("""{ "ports": { "from": 8080, "to": 80 } }""", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer says the range runs backwards
         problem.Status.Should().Be(400);
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be("The first port of a scan cannot be above its last.");
 
+        // Then: and no scan started
         await NothingStartedAsync(client, null, cancellationToken);
     }
 
@@ -145,17 +164,21 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [InlineData("Shortcut:E2E NAS")]
     public async Task Rescanning_a_card_the_scan_never_found_is_a_404_about_that_card(string cardKey)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: that card is asked to be re-read
         using var response = await client.RescanLanCardAsync(cardKey, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the 404 is about the card, not about the network
         problem.Status.Should().Be(404);
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be($"The app '{cardKey}' was not found.");
         problem.Instance.Should().Be("/api/lan/rescan");
 
+        // Then: and the state file gained no record
         var state = await environment.ReadAppStateAsync(cancellationToken);
 
         if (state is null)
@@ -169,12 +192,15 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [Fact]
     public async Task A_card_key_that_cannot_name_a_card_is_refused_before_the_network_is_asked()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a card re-read is asked with a bare app name
         using var response = await client.RescanLanCardAsync("web-stack", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: it is refused as a key that cannot exist, before the network is asked
         problem.Status.Should().Be(400, "because 'web-stack' is an app name, and a discovered card is keyed by its endpoint");
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Contain("not a card key");
@@ -183,32 +209,39 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
     [Fact]
     public async Task Stopping_a_scan_that_is_not_running_answers_the_state_and_is_not_an_error()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a scan is asked to be stopped while none is running
         // 'Stop' is a button in the dialog, and a person can press it after the scan finished on its own.
         // The honest answer is the state as it stands, not an error for having asked.
         using var response = await client.CancelLanScanAsync(cancellationToken);
+        // Then: the answer is the state as it stands, not an error for having asked
         response.IsSuccessStatusCode.Should().BeTrue("because a scan that is not running has nothing to stop");
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         document.RootElement.GetProperty("stage").GetString().Should().Be("idle",
             "because the answer is the same snapshot the dialog is already showing");
 
+        // Then: and no scan started
         await NothingStartedAsync(client, null, cancellationToken);
     }
 
     [Fact]
     public async Task Asking_for_a_card_from_a_row_no_scan_found_adds_nothing()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a card is asked for from a row no scan ever found
         // The keys of a scan live only in the process, so a second submit - or a hand-written one - names
         // rows that are not there. That is not a caller's mistake to punish: nothing is added, and the
         // answer says which rows became cards, which is none of them.
         using var response = await client.AddLanCardsAsync(
             """{"keys":["Lan:10.99.99.99:8080"],"hidden":false}""", cancellationToken);
+        // Then: the request is accepted and names no card it made
         response.IsSuccessStatusCode.Should().BeTrue(
             "because a repeated submit is harmless rather than wrong");
 
@@ -216,6 +249,7 @@ public sealed class LanApiTests(LanEnvironment environment) : IClassFixture<LanE
         document.RootElement.GetProperty("keys").GetArrayLength().Should().Be(0,
             "because the answer lists the rows that became cards");
 
+        // Then: and the state file gained no record
         var state = await environment.ReadAppStateAsync(cancellationToken);
 
         if (state is null)

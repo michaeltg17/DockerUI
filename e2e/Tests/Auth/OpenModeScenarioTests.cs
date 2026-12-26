@@ -35,11 +35,14 @@ public sealed class OpenModeScenarioTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task An_open_dashboard_answers_its_api_without_a_session()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
 
+        // When: the app list and the status endpoint are asked without a session
         using var apps = await api.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
+        // Then: an open dashboard answers both
         apps.StatusCode.Should().Be(HttpStatusCode.OK, "because an open dashboard has no session to ask for");
 
         using var response = await api.GetAsync(new Uri(environment.BaseUrl, "api/auth/me"), cancellationToken);
@@ -47,6 +50,7 @@ public sealed class OpenModeScenarioTests(BasicEnvironment environment, BrowserF
 
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
 
+        // Then: the status says the mode is open and holds no credential
         using var document = JsonDocument.Parse(body);
         document.RootElement.GetProperty("mode").GetString().Should().Be("open");
 
@@ -58,13 +62,16 @@ public sealed class OpenModeScenarioTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task A_sign_in_request_on_an_open_dashboard_issues_no_session_because_there_is_nothing_to_verify()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
 
+        // When: a sign-in is posted with an arbitrary password
         using var content = new StringContent("{\"password\":\"anything-at-all\"}", System.Text.Encoding.UTF8, "application/json");
         using var login = await api.PostAsync(new Uri(environment.BaseUrl, "api/auth/login"), content, cancellationToken);
 
+        // Then: it is accepted and no session cookie is issued
         login.StatusCode.Should().Be(HttpStatusCode.OK, "because open mode has no credential to fail against");
         (login.Headers.Contains("Set-Cookie") && login.Headers.GetValues("Set-Cookie").Any(value => value.Contains("dockerui.auth", StringComparison.Ordinal)))
             .Should().BeFalse("because a session would need a credential to be tied to");
@@ -73,21 +80,26 @@ public sealed class OpenModeScenarioTests(BasicEnvironment environment, BrowserF
     [Fact]
     public async Task An_open_dashboard_opens_straight_to_the_app_list()
     {
+        // When: a browser opens the site
         await using var context = await browser.NewContextAsync(environment);
         var page = new AppsPage(await context.NewPageAsync());
         await page.LoadAsync(environment.BaseUrl);
 
+        // Then: the app list is reached with no login gate in front of it
         // The wait is part of the assertion, not decoration: a count taken straight after
         // navigation races React's first render and reads zero rows either way. Reaching the
         // app list *is* the claim - an open dashboard has no login gate in front of it.
         await page.WaitForSignedInAsync();
 
+        // Then: there is no login form on the page
         (await page.LoginPasswordBox.CountAsync())
             .Should().Be(0, "because an open dashboard shows no login form");
 
+        // When: the authentication card is opened
         // The menu still reports how it authenticates: 'open' is a mode an operator chose, and the
         // card is where a dashboard that should have a credential says how to turn one on.
         var dialog = await page.OpenAuthenticationDialogAsync();
+        // Then: it states the mode the settings chose and how a password would be turned on
         (await dialog.TextAsync())
             .Should().Contain("open to anyone", "because the card states the mode the settings chose")
             .And.Contain("Restart the container", "because turning a password on is a deployment action, not an in-dashboard one");

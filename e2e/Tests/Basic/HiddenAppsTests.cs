@@ -33,26 +33,34 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Hiding_an_app_moves_it_to_the_hidden_apps_dialog()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the card is hidden from its own menu
         // Hiding from the app's own menu removes its card from the dashboard.
         await apps.HideAppAsync("web-stack");
+        // Then: the card leaves the grid
         (await apps.Card("web-stack").CountAsync()).Should().Be(0, "because the app was hidden");
 
+        // When: the hidden-apps dialog is opened
         // The dashboard menu's "View hidden apps" then lists it.
+        // Then: the dialog lists the hidden card
         var dialog = await apps.OpenHiddenAppsDialogAsync();
         await dialog.Root.WaitForAsync();
         await dialog.Root
             .GetByText("web-stack", new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync();
 
+        // When: the card is shown from the dialog
         // Showing it from the dialog brings the card back to the dashboard.
+        // Then: the card is back on the dashboard
         await dialog.ShowAppAsync("web-stack");
         await apps.WaitForAppAsync("web-stack");
 
+        // Then: and the hidden override is gone from the settings file
         // Showing it again drops the 'Hidden' override entirely: false is the default,
         // so the settings file stays free of redundant entries. Poll because the
         // container's write is only visible to the host once file sharing catches up.
@@ -83,19 +91,25 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Hiding_a_shortcut_moves_it_to_the_hidden_apps_dialog()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: a shortcut is added
         const string name = "E2E Eta";
         await apps.CreateShortcutAsync(name, "https://example.com/eta");
+        // Then: its card appears on the grid
         await apps.WaitForAppAsync(name);
 
+        // When: the shortcut is hidden from its own menu
         // Hiding from the shortcut's own menu removes its card from the dashboard.
         await apps.HideAppAsync(name);
+        // Then: its card leaves the grid
         (await apps.Card(name).CountAsync()).Should().Be(0, "because the shortcut was hidden");
 
+        // Then: the hidden flag is stored as a per-card setting under the shortcut's key
         // Hiding is the same kind of choice whatever made the card, so it is stored as a per-card
         // setting under the shortcut's card key - not on the shortcut record, which keeps only the
         // link a person typed.
@@ -114,13 +128,16 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
             stored.GetProperty("Hidden").GetBoolean().Should().BeTrue();
         }
 
+        // When: the hidden-apps dialog is opened
         // The dashboard menu's "View hidden apps" then lists it.
+        // Then: the dialog lists the shortcut
         var dialog = await apps.OpenHiddenAppsDialogAsync();
         await dialog.Root.WaitForAsync();
         await dialog.Root
             .GetByText(name, new LocatorGetByTextOptions { Exact = true })
             .WaitForAsync();
 
+        // When: the shortcut is shown again
         // Showing it from the dialog brings the card back to the dashboard.
         await dialog.ShowAppAsync(name);
 
@@ -128,6 +145,7 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
         await apps.ClickDialogBackdropAsync();
         await dialog.WaitClosedAsync();
 
+        // Then: its card is back on the dashboard
         await apps.WaitForAppAsync(name);
         await apps.DeleteShortcutAsync(name);
     }
@@ -135,6 +153,7 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Hidden_apps_dialog_keeps_its_size_when_an_app_is_reshown()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -147,11 +166,13 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
         var showButton = dialog.ShowButton("solo-stack");
         await showButton.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // When: the dialog's only entry is shown again
         // Reshowing the app empties the list, but the dialog must keep the size it opened with.
         var heightBefore = await DialogHeightAsync(dialog.Root);
         await dialog.ShowAppAsync("solo-stack");
         await showButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // Then: the dialog keeps the size it opened with
         (await DialogHeightAsync(dialog.Root)).Should()
             .Be(heightBefore, "because the hidden apps dialog keeps the size it opened with");
 
@@ -161,6 +182,7 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Reshowing_a_hidden_app_does_not_flash_the_cards()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -182,8 +204,10 @@ public sealed class HiddenAppsTests(BasicEnvironment environment, BrowserFixture
             await route.ContinueAsync();
         });
 
+        // When: the show button is clicked
         await showButton.ClickAsync();
 
+        // Then: the card stays at full opacity while the request is in flight
         // Sample the card's computed opacity while it is still on screen.
         var opacities = new List<string>();
         var deadline = DateTime.UtcNow.AddMilliseconds(AppsPage.StateChangeTimeoutMs);

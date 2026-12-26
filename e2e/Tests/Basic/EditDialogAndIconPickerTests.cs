@@ -41,6 +41,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task Edit_dialog_changes_an_apps_name_icon_and_url()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -51,6 +52,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         var originalIcon = await GetAppIconAsync("web-stack", TestContext.Current.CancellationToken);
         originalIcon.Should().NotBeNull("because web-stack's images have built-in icons");
 
+        // When: a name, an icon and a url are filled into the card's form and saved
         // Change the display name, icon, and url from the app's own menu.
         var dialog = await apps.OpenEditDialogAsync("web-stack");
         await dialog.NameField
@@ -60,6 +62,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             .FillAsync("example.org");
         await dialog.SaveAsync();
 
+        // Then: the card carries the title and icon that were chosen
         // The card now shows the display name and the chosen icon; the project name is gone.
         await apps.Card("web-stack").WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
@@ -67,6 +70,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         (await apps.CardInState("My Stack", AppsPage.RunningState).CountAsync()).Should().Be(1);
         (await apps.CardIconImage("My Stack").GetAttributeAsync("src")).Should().Be(icon);
 
+        // Then: the api resolves the card's url to what was typed
         // The url override is resolved by the API.
         using var client = new ScenarioApiClient(environment);
         var appList = await client.GetAppsAsync(TestContext.Current.CancellationToken);
@@ -74,6 +78,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             .Single(app => app.GetProperty("name").GetString() == "web-stack");
         renamed.GetProperty("url").GetString().Should().Be("https://example.org");
 
+        // Then: name, icon and url are stored as overrides under the card key
         // The three answers the card now gives are all its own settings: the name, the icon and
         // the url are stored as overrides, under the card key.
         var stored = await WaitForAppEntryAsync(
@@ -83,6 +88,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         stored.Value.GetProperty("Icon").GetString().Should().Be(icon);
         stored.Value.GetProperty("Url").GetString().Should().Be("https://example.org");
 
+        // When: the form is opened again with every field cleared
         // Restore the card by taking back what was set: an empty name and url and 'Auto' in the
         // picker are removals, not values, so nothing of this test survives in the settings file.
         var restore = await apps.OpenEditDialogAsync("My Stack");
@@ -93,6 +99,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             .FillAsync("");
         await restore.SaveAsync();
 
+        // Then: the card is back to what its images resolve and the file holds no entry
         // The card shows the icon its own images resolve again, and the settings file holds no
         // entry for it: an untouched form writes no override.
         await apps.WaitForAppAsync("web-stack");
@@ -109,6 +116,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task Edit_dialog_tells_no_icon_apart_from_the_auto_icon()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -121,6 +129,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         var autoIcon = await GetAppIconAsync("web-stack", cancellationToken);
         autoIcon.Should().NotBeNull("because web-stack's images have built-in icons");
 
+        // Then: while nothing is set the api reports no override and a resolved icon
         // The api says both what a card shows and what its operator set: with nothing set, the
         // override is null, which is the answer the edit dialog has to start from.
         var card = await GetAppDtoAsync("web-stack", cancellationToken);
@@ -128,6 +137,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             .Should().BeTrue("because 'no override' and 'no icon' are different answers the api has to tell apart");
         iconOverride.ValueKind.Should().Be(JsonValueKind.Null, "because the card follows its images while nothing is set");
 
+        // When: None is chosen in the icon picker and the form saved
         // 'None' is the operator's own answer, so it stays a setting of its own: it hides the
         // resolved icon and writes an explicit empty one, which is not the same as auto.
         var dialog = await apps.OpenEditDialogAsync("web-stack");
@@ -138,28 +148,34 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             .ClickAsync();
         await dialog.SaveAsync();
 
+        // Then: the card drops the icon and the api reports none
         // The card drops the image (falling back to its initials tile) and the API reports no icon.
         await apps.CardIconImage("web-stack").WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
         (await GetAppIconAsync("web-stack", cancellationToken)).Should().BeNull();
 
+        // Then: the file keeps an explicit empty icon
         var entry = await WaitForAppEntryAsync(
             "Docker:web-stack", entry => entry?.TryGetProperty("Icon", out _) == true,
             "the explicit no-icon was written", cancellationToken);
         entry!.Value.GetProperty("Icon").GetString()
             .Should().Be(string.Empty, "because an explicit no-icon is kept apart from a card that follows its runtime");
 
+        // When: the picker is opened again
         // Reopening the picker shows which of the two the card holds: 'None' is marked, 'Auto' is not.
         var again = await apps.OpenEditDialogAsync("web-stack");
         var againPicker = await again.OpenIconPickerAsync();
+        // Then: it shows the explicit no-icon, not Auto
         (await againPicker.IsStateMarkedAsync("Auto")).Should().BeFalse();
         (await againPicker.IsStateMarkedAsync("None")).Should().BeTrue();
 
+        // When: Auto is chosen there and the form saved
         // 'Auto' removes that setting instead of pinning the icon it would suggest: the member is
         // gone from the file and the card follows its images again.
         await againPicker.ChooseStateAsync("Auto");
         await again.SaveAsync();
 
+        // Then: the setting is gone and the card follows its images again
         await apps.CardIconImage("web-stack").WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
         (await apps.CardIconImage("web-stack").GetAttributeAsync("src"))
@@ -173,6 +189,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task Shortcut_icon_picker_filters_by_name_and_selects_an_icon()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -182,23 +199,29 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         var picker = await dialog.OpenIconPickerAsync();
 
         const string name = "E2E Picked Icon";
+        // When: a term is typed into the picker's search
         await picker.SearchAsync("adguard");
 
+        // Then: only the icons that match are offered
         var icon = picker.IconTile("/icons/adguard-home.svg");
         await icon.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         (await icon.CountAsync()).Should().Be(1, "because 'adguard' only matches the adguard-home icon");
         (await picker.IconGrid.Locator("img").CountAsync()).Should().Be(1, "because the search filters the icon grid");
 
+        // When: one of them is chosen
         await icon.ClickAsync();
         await picker.WaitClosedAsync();
 
+        // Then: the dialog previews the icon that was chosen
         (await dialog.PreviewImage("/icons/adguard-home.svg").CountAsync())
             .Should().Be(1, "because the chosen icon is previewed next to the name and url fields");
 
+        // When: the shortcut is created with it
         await dialog.FillAsync(name: name, url: "https://example.com/picked");
         await dialog.SubmitAsync();
         await apps.WaitForAppAsync(name);
 
+        // Then: the card it made carries that icon
         (await apps.CardIconImage(name).CountAsync())
             .Should().Be(1, "because the shortcut was created with its picked icon");
 
@@ -208,6 +231,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task Shortcut_icon_picker_auto_picks_the_icon_matching_the_name()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -215,18 +239,22 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
 
         var dialog = await apps.OpenAddEditShortcutDialogAsync();
 
+        // When: a name the catalog knows is typed into the form
         // The picker offers the choice automatically: it asks the api to resolve the
         // icon from the shortcut's name, exactly as app cards resolve theirs.
         await dialog.NameField.FillAsync("AdGuard");
 
+        // Then: the Auto button offers the icon that name matches
         var picker = await dialog.OpenIconPickerAsync();
         await picker.AutoButton
             .Locator("img[src='/icons/adguard-home.svg']")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // When: Auto is chosen
         await picker.AutoButton.ClickAsync();
         await picker.WaitClosedAsync();
 
+        // Then: the dialog previews that icon
         (await dialog.PreviewImage("/icons/adguard-home.svg").CountAsync())
             .Should().Be(1, "because the auto pick previews the matched icon in the dialog");
 
@@ -236,6 +264,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task App_icon_picker_auto_applies_the_icon_resolved_from_the_apps_images()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -261,15 +290,18 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         var dialog = await apps.OpenEditDialogAsync("web-stack");
         var picker = await dialog.OpenIconPickerAsync();
 
+        // Then: the Auto button carries the icon the container images resolve, and is marked
         // The picker resolves an icon from the card's images too, and offers it on the Auto button -
         // which is marked, because following the runtime is this card's current answer.
         await picker.AutoButton.Locator("img").WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         (await picker.IsStateMarkedAsync("Auto"))
             .Should().BeTrue("because nothing overrides this card's icon");
 
+        // When: Auto is chosen
         await picker.AutoButton.ClickAsync();
         await picker.WaitClosedAsync();
 
+        // Then: the dialog previews what the card already shows
         (await dialog.PreviewImage(cardIcon!).CountAsync())
             .Should().Be(1, "because Auto leaves no icon set, so the dialog shows what the card already shows");
 
@@ -279,6 +311,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task Icon_picker_keeps_its_size_while_the_search_filters_icons()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -291,6 +324,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         // make the dialog shrink.
         var heightBefore = await DialogHeightAsync(picker.Root);
 
+        // When: a term is typed into the picker's search
         await picker.SearchAsync("adguard");
 
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -302,6 +336,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
             await Task.Delay(100, cancellationToken);
         }
 
+        // Then: the picker is the size it opened with, though far fewer icons show
         (await DialogHeightAsync(picker.Root)).Should()
             .Be(heightBefore, "because the icon picker keeps the size it opened with");
 
@@ -314,6 +349,7 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
     [Fact]
     public async Task Stack_names_resolve_icons_from_the_catalog()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -321,10 +357,12 @@ public sealed class EditDialogAndIconPickerTests(BasicEnvironment environment, B
         await apps.WaitForAppAsync("wavelog");
         await apps.WaitForAppAsync("adguard");
 
+        // Then: a name the catalog has answers with that icon
         // 'wavelog' matches its icon file name exactly.
         (await apps.CardIconImage("wavelog").GetAttributeAsync("src"))
             .Should().Be("/icons/wavelog.svg");
 
+        // Then: a name close to one answers with the icon of that entry
         // 'adguard' has no icon of its own, so it fuzzy-matches the 'adguard-home' icon.
         (await apps.CardIconImage("adguard").GetAttributeAsync("src"))
             .Should().Be("/icons/adguard-home.svg");

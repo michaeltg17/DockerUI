@@ -45,6 +45,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task A_new_shortcut_keeps_the_color_chosen_in_the_dialog()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         const string name = "E2E Chosen Color";
 
@@ -53,9 +54,11 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync(StackName);
 
+        // When: the shortcut form is opened and filled
         var dialog = await apps.OpenAddEditShortcutDialogAsync();
         await dialog.FillAsync(name, "https://example.com/color");
 
+        // Then: the dialog shows the chosen color as the card's answer
         // The dialog says what the card will be: the swatch that is picked is marked as the card's
         // answer, and the tile above the fields wears that same color.
         await dialog.HuePicker.ChooseAsync(ChosenHue);
@@ -66,21 +69,25 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         var previewPaint = await dialog.PreviewPaintAsync();
         previewPaint.Should().NotBeNullOrWhiteSpace("because the preview tile is a painted tile");
 
+        // When: the form is submitted
         await dialog.SubmitAsync();
         await apps.WaitForAppAsync(name);
 
         try
         {
+            // Then: the card in the grid wears that color
             (await apps.CardColorAsync(name))
                 .Should().Be(ChosenHue, "because the card in the grid is the color the dialog showed");
             (await apps.CardPaintAsync(name))
                 .Should().Be(previewPaint, "because the card renders the same color the preview tile rendered");
 
+            // Then: the api reports it as the card's color and as its override
             using var client = new HttpClient();
             var (worn, storedOverride) = (await GetCardsAsync(client, cancellationToken))[ShortcutKey(name)];
             worn.Should().Be(ChosenHue, "because the api reports the chosen color for the card");
             storedOverride.Should().Be(ChosenHue, "because a chosen color is the operator's own setting");
 
+            // Then: the settings file stores the chosen hue with the card
             var entry = await WaitForAppEntryAsync(
                 ShortcutKey(name),
                 entry => entry?.TryGetProperty("Color", out _) == true,
@@ -98,6 +105,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task A_new_shortcut_starts_in_a_color_no_other_card_wears()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         const string name = "E2E Distinct Color";
 
@@ -112,19 +120,23 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         var wornByOthers = (await GetCardsAsync(client, cancellationToken)).Values.Select(card => card.Color).ToArray();
         wornByOthers.Should().NotBeEmpty("because the scenario's own cards are on the grid");
 
+        // When: the shortcut form is opened with no color chosen
         var dialog = await apps.OpenAddEditShortcutDialogAsync();
         await dialog.FillAsync(name, "https://example.com/distinct");
 
+        // Then: the dialog opens with a color no other card wears
         var suggested = await dialog.PreviewColorAsync();
         suggested.Should().NotBeNull("because the dialog opens with a color, not with a neutral tile");
         wornByOthers.Should().NotContain(suggested!.Value,
             "because the color a new card starts in is chosen away from every color already worn");
 
+        // When: the form is submitted
         await dialog.SubmitAsync();
         await apps.WaitForAppAsync(name);
 
         try
         {
+            // Then: the card is created with that color, unchanged
             (await apps.CardColorAsync(name))
                 .Should().Be(suggested.Value, "because the card is created with the color the dialog showed, unchanged");
         }
@@ -141,6 +153,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         const string name = "E2E Derived Color";
         const string key = "Shortcut:E2E Derived Color";
 
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -154,12 +167,15 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            // Then: the card has no color entry of its own
             await WaitForAppEntryAsync(key, entry => entry is null || !entry.Value.TryGetProperty("Color", out _),
                 "the card has no color of its own", cancellationToken);
 
+            // Then: the api reports a derived hue and no override
             var (derived, wornOverride) = (await GetCardsAsync(client, cancellationToken))[key];
             wornOverride.Should().BeNull("because while nothing is set the card has no color of its own");
 
+            // Then: the card wears the derived color
             (await apps.CardColorAsync(name))
                 .Should().Be(derived, "because the card wears the color the dashboard derives from its identity");
             var derivedPaint = await apps.CardPaintAsync(name);
@@ -167,44 +183,57 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
 
             // The form starts from what was set, not from what the card shows, so it opens on 'Auto' -
             // and an untouched save writes nothing, which is what stops a derived hue becoming stored.
+            // When: the card's own form is opened
             var dialog = await apps.OpenAddEditShortcutDialogAsync(name);
+            // Then: it opens on Auto
             (await dialog.HuePicker.MarkedHueAsync())
                 .Should().BeNull("because 'Auto' is marked while the card has no color of its own");
 
+            // When: a color is chosen and the form submitted
             await dialog.HuePicker.ChooseAsync(ChosenHue);
+            // Then: the preview wears the color the card would take
             (await dialog.PreviewColorAsync())
                 .Should().Be(ChosenHue, "because the tile previews the color the card would take");
             await dialog.SubmitAsync();
 
+            // Then: the api records the chosen color as the operator's setting
             await WaitUntilCardColorAsync(client, key, ChosenHue, cancellationToken);
             (await GetCardsAsync(client, cancellationToken))[key].ColorOverride
                 .Should().Be(ChosenHue, "because the color picked in the dialog is the operator's setting");
 
+            // Then: the card wears the chosen color instead of the derived one
             (await apps.CardColorAsync(name))
                 .Should().Be(ChosenHue, "because a chosen color wins over the derived one");
             (await apps.CardPaintAsync(name)).Should().NotBe(derivedPaint,
                 "because a chosen color changes what the card actually renders");
+            // Then: the chosen hue is stored with the card
             var stored = await WaitForAppEntryAsync(key, entry => entry?.TryGetProperty("Color", out _) == true,
                 "the chosen color was stored", cancellationToken);
             stored!.Value.GetProperty("Color").GetInt32().Should().Be(ChosenHue);
 
+            // When: the form is opened again
             // Reopening the dialog shows which answer the card holds, and 'Auto' is the way back: the
             // member is gone from the file and the card wears its derived color again.
             var again = await apps.OpenAddEditShortcutDialogAsync(name);
+            // Then: it prefills the color that was set
             (await again.HuePicker.MarkedHueAsync())
                 .Should().Be(ChosenHue, "because the dialog prefills from the color that was set, not from a neutral one");
 
+            // When: Auto is chosen and the form submitted
             await again.HuePicker.ChooseAutoAsync();
             await again.SubmitAsync();
 
+            // Then: the override is removed, not replaced by the derived hue
             await WaitUntilCardColorAsync(client, key, derived, cancellationToken);
             (await GetCardsAsync(client, cancellationToken))[key].ColorOverride
                 .Should().BeNull("because 'Auto' removed the override, it did not store the derived hue");
 
+            // Then: the card renders its derived color again
             (await apps.CardColorAsync(name))
                 .Should().Be(derived, "because the card is back to the color its identity derives");
             (await apps.CardPaintAsync(name)).Should().Be(derivedPaint,
                 "because taking the color back renders the derived color, the same pixels as before");
+            // Then: and the color member is gone from the settings file
             await WaitForAppEntryAsync(key, entry => entry is null || !entry.Value.TryGetProperty("Color", out _),
                 "the color member was removed from the settings", cancellationToken);
         }
@@ -223,6 +252,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         const string oldKey = "Shortcut:E2E Renamed Away";
         const string newKey = "Shortcut:E2E Renamed To";
 
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -230,6 +260,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
 
         // A color chosen for the card, and a card the operator hid: both are settings of the card, and a
         // shortcut's card key is its name, so renaming it is the test of where those settings live.
+        // When: a shortcut is created with a chosen color and then hidden
         var dialog = await apps.OpenAddEditShortcutDialogAsync();
         await dialog.FillAsync(oldName, "https://example.com/rename");
         await dialog.HuePicker.ChooseAsync(ChosenHue);
@@ -241,10 +272,12 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
         await apps.Card(oldName).WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
         using var client = new HttpClient();
+        // When: that shortcut is renamed
         await RenameShortcutAsync(client, oldName, newName, cancellationToken);
 
         try
         {
+            // Then: both settings are filed under the new key
             // Both settings are filed under the new key and nothing is left under the old one: the
             // renamed card is still hidden, and it still wears the color that was chosen for it.
             var entry = await WaitForAppEntryAsync(
@@ -255,6 +288,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
             entry!.Value.GetProperty("Color").GetInt32()
                 .Should().Be(ChosenHue, "because the chosen color belongs to the card, not to its old name");
 
+            // Then: nothing is left under the old one
             using (var document = await environment.ReadSettingsDocumentAsync(cancellationToken))
                 ScenarioSettingsJson
                     .Records(document.RootElement, "Apps")
@@ -262,6 +296,7 @@ public sealed class CardColorScenarioTests(BasicEnvironment environment, Browser
                         record.GetProperty(ScenarioSettingsJson.KeyMember).GetString() == oldKey,
                         "because the entry moved rather than being copied and left behind");
 
+            // Then: the hidden card is listed with the color that was chosen for it
             using var hidden = await client.GetAsync(new Uri(environment.BaseUrl, "api/apps/hidden"), cancellationToken);
             hidden.EnsureSuccessStatusCode();
             using var hiddenDocument = JsonDocument.Parse(await hidden.Content.ReadAsStringAsync(cancellationToken));

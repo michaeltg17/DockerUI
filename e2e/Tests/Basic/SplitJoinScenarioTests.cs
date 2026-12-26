@@ -43,6 +43,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task Splitting_a_service_shows_it_as_its_own_card()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -53,10 +54,12 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+            // When: one service of the stack is split out
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+            // Then: the part is its own card, named for the service and pointed at its port
             // The part card shows the service name, is linked to the service's published
             // port, and remembers the stack it was split from...
             using var client = new ScenarioApiClient(environment);
@@ -67,12 +70,14 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             nginx.GetProperty("splitFrom").GetString().Should().Be("Docker:web-stack", "because the part remembers the stack it was split from");
             nginx.GetProperty("url").GetString().Should().Be("http://localhost:8081", "because the part links to the service's published port");
 
+            // Then: the stack card keeps only the services that were not split
             // ...and the stack card keeps only the remaining services (redis publishes no port).
             var stack = FindApp(appList, "Docker:web-stack");
             stack.GetProperty("url").GetString().Should().BeNull("because the remaining service (redis) publishes no port");
             ServiceNames(stack).Should().BeEquivalentTo(OnlyRedis);
             SplitServices(stack).Should().BeEquivalentTo(OnlyNginx);
 
+            // Then: and the split is written to the settings file
             // The split is persisted in the scenario's appsettings (bind-mounted into the dashboard).
             await WaitForSplitStoredAsync(OnlyNginx, cancellationToken);
         }
@@ -85,6 +90,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task Stopping_a_part_stops_only_its_containers()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -97,11 +103,13 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
 
+            // When: the part card is stopped from its own menu
             // Stopping the part stops only its own containers...
             var menu = await apps.OpenCardMenuAsync("nginx");
             await AppsPage.MenuItem(menu, "Stop").ClickAsync();
             await apps.WaitForStateAsync("nginx", AppsPage.StoppedState);
 
+            // Then: the stack and its remaining service keep running
             // ...while the stack keeps running with its remaining service.
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
@@ -119,6 +127,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task Joining_a_part_merges_it_back_into_the_stack()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -135,16 +144,19 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await AppsPage.MenuItem(menu, "Stop").ClickAsync();
             await apps.WaitForStateAsync("nginx", AppsPage.StoppedState);
 
+            // When: that part is joined back
             // Joining removes the part card and brings the stack card back.
             await apps.JoinPartAsync("nginx");
             await apps.WaitForAppAsync("web-stack");
 
+            // Then: no container was started or stopped by the join
             // Joining is pure reorganization: it does not start or stop containers.
             (await IsContainerRunningAsync("web-stack-nginx-1", cancellationToken))
                 .Should().BeFalse("because joining does not start the service's container");
             (await IsContainerRunningAsync("web-stack-redis-1", cancellationToken))
                 .Should().BeTrue("because joining does not stop the remaining service's container");
 
+            // Then: the stack card lists both services again, with no split left
             // The stack is whole again in the API: both services on the card, no split left.
             using var client = new ScenarioApiClient(environment);
             var appList = await client.GetAppsAsync(cancellationToken);
@@ -153,6 +165,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             SplitServices(stack).Should().BeEmpty("because every service is back on the stack");
             stack.GetProperty("splitFrom").GetString().Should().BeNull("because a whole stack has no part to join");
 
+            // Then: and the split entry is gone from the settings file
             await WaitForSplitRemovedAsync(cancellationToken);
         }
         finally
@@ -164,6 +177,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task Splitting_every_service_hides_the_stack_card()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -173,19 +187,23 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
         {
             await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
+            // When: every service of the stack is split out
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
             await apps.SplitServiceAsync("web-stack", "redis");
             await apps.WaitForStateAsync("redis", AppsPage.RunningState);
 
+            // Then: the stack card has nothing left to show and is gone
             // With every service split out, the stack card has nothing left to show.
             await apps.Card("web-stack").WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
 
+            // When: one part is joined back
             // Joining one part brings the stack card back with just the joined service.
             await apps.JoinPartAsync("nginx");
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+            // Then: the stack holds the joined service and the other part stays its own card
             using var client = new ScenarioApiClient(environment);
             var appList = await client.GetAppsAsync(cancellationToken);
             var stack = FindApp(appList, "Docker:web-stack");
@@ -195,6 +213,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             var redis = FindApp(appList, "Docker:web-stack:redis");
             redis.GetProperty("splitFrom").GetString().Should().Be("Docker:web-stack", "because the other part is still its own card");
 
+            // Then: the settings file keeps only the other service as split
             await WaitForSplitStoredAsync(OnlyRedis, cancellationToken);
         }
         finally
@@ -206,6 +225,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task The_card_menus_offer_split_and_join_where_it_makes_sense()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -218,6 +238,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await apps.SplitServiceAsync("web-stack", "nginx");
             await apps.WaitForStateAsync("nginx", AppsPage.RunningState);
 
+            // Then: the part's menu offers Join and no Split
             // The part's menu offers Join (and no Split: a part has nothing left to split).
             var partMenu = await apps.OpenCardMenuAsync("nginx");
             (await AppsPage.MenuItem(partMenu, AppsPage.JoinLabel).CountAsync())
@@ -225,6 +246,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             (await AppsPage.MenuItem(partMenu, AppsPage.SplitLabel).CountAsync())
                 .Should().Be(0, "because a part has nothing left to split");
 
+            // Then: the stack's Split submenu lists the remaining service plain and the split one checked
             // The stack's Split submenu lists the remaining services (actionable, no icon)
             // and the already split ones (checked, informational). The menu renders the app list the
             // page holds, so each entry is waited for before it is counted - and the split the checked
@@ -243,6 +265,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "nginx", marked: true);
             (await nginxItem.Locator("svg").CountAsync()).Should().Be(1, "because the split service is marked with a check");
 
+            // Then: and a single-service stack offers no Split at all
             // A single-service stack offers no Split at all: splitting the only service
             // would leave nothing.
             var soloMenu = await apps.OpenCardMenuAsync("solo-stack");
@@ -273,6 +296,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
         // sub-pixel rounding is not.
         const double AlignmentTolerancePx = 1;
 
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -283,19 +307,23 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             await StartUnsplitAsync(apps, cancellationToken);
             await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+            // When: a card menu whose every row draws an icon is opened
             // The card menu is the control: every one of its rows draws an icon, so all of its labels
             // start after that column.
             var menu = await apps.OpenCardMenuAsync("web-stack");
             var stopInset = await AppsPage.LabelInsetAsync(menu, "Stop");
+            // Then: its rows start their labels at one offset
             (await AppsPage.LabelInsetAsync(menu, AppsPage.SplitLabel))
                 .Should().BeApproximately(stopInset, AlignmentTolerancePx,
                     "because the rows of one menu line their labels up");
 
+            // When: its Split submenu is opened with nothing split out
             // Nothing split out: the submenu draws no icon and no check, so it draws no column.
             var splitSubmenu = await apps.OpenGroupSubmenuAsync(menu, AppsPage.SplitLabel);
             await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "nginx", marked: false);
             await AppsPage.WaitForSplitMarkAsync(splitSubmenu, "redis", marked: false);
 
+            // Then: no column is reserved there and its labels start at the menu's own padding
             var nginxInset = await AppsPage.LabelInsetAsync(splitSubmenu, "nginx");
             (await AppsPage.LabelInsetAsync(splitSubmenu, "redis"))
                 .Should().BeApproximately(nginxInset, AlignmentTolerancePx,
@@ -304,6 +332,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
                 .Should().BeGreaterThanOrEqualTo(IconColumnWidthPx,
                     "because a list that draws nothing in front of its rows draws no column there");
 
+            // When: a service is split out from that submenu, so one row draws a check
             // One service split out through that same open submenu — it is already waiting with both
             // entries unmarked, which is the precondition SplitServiceAsync would have re-established.
             // A check now marks that row, so the column comes back: for every row of that list, at the
@@ -316,6 +345,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             var markedSubmenu = await apps.OpenGroupSubmenuAsync(markedMenu, AppsPage.SplitLabel);
             await AppsPage.WaitForSplitMarkAsync(markedSubmenu, "nginx", marked: true);
 
+            // Then: the column is reserved for every row, at the offset the card menu already uses
             var markedInset = await AppsPage.LabelInsetAsync(markedSubmenu, "nginx");
             (await AppsPage.LabelInsetAsync(markedSubmenu, "redis"))
                 .Should().BeApproximately(markedInset, AlignmentTolerancePx,
@@ -342,6 +372,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
     [Fact]
     public async Task A_split_entry_that_names_no_card_is_dropped_from_the_settings()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         const string StaleService = "removed-service";
         const string AbsentStackKey = "Docker:removed-stack";
@@ -349,6 +380,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
 
         try
         {
+            // When: the settings file is written with one stale service and one entry for an absent stack
             // Written by hand, because nothing in the interface leaves this behind: one service the compose
             // file still has and one it no longer has - what editing a compose file leaves in the file -
             // next to the entry of a stack that is simply not deployed.
@@ -370,12 +402,14 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
             var wroteFixtureAt = DateTimeOffset.UtcNow;
             await environment.WriteSettingsAsync(settings.ToJsonString() + Environment.NewLine, cancellationToken);
 
+            // Then: the file is rewritten to name only the service that has a card
             // The next builds of the app list are what know what exists, and the monitor polls one every
             // PollIntervalSeconds (2s in this scenario). A service missing from a single build is only
             // remembered, not removed, so this asks for the file to read exactly the live service: it
             // starts as [nginx, removed-service], so an unpruned file never passes it.
             await WaitForSplitStoredAsync(OnlyNginx, cancellationToken, wroteFixtureAt);
 
+            // Then: the entry of a stack that is not deployed is left alone
             using (var document = await environment.ReadSettingsDocumentAsync(cancellationToken))
             {
                 ScenarioSettingsJson.Records(document.RootElement, "AppSplits")
@@ -384,6 +418,7 @@ public sealed class SplitJoinScenarioTests(BasicEnvironment environment, Browser
                         "because a stack that is not deployed keeps the split it was given, like it keeps its color");
             }
 
+            // Then: the live half of that entry still describes its card, and the stale name has none
             using var client = new ScenarioApiClient(environment);
             var appList = await client.GetAppsAsync(cancellationToken);
 

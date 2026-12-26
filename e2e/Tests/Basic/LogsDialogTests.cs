@@ -52,15 +52,18 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task Dashboard_menu_logs_option_shows_the_dashboard_logs()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the dashboard menu's View logs is used
         var menu = await apps.OpenDashboardMenuAsync();
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
         var dialog = await apps.OpenLogsDialogAsync("Docker UI logs");
 
+        // Then: the dialog shows the real container log, reached with the search a person would use
         // The ASP.NET Core host always logs its listen address at startup, so the read must contain it.
         // A terminal only paints the rows of its viewport, so a line that old is not on the screen by
         // itself - the search is how a person reaches it, and the answer it gives is what is asserted.
@@ -73,11 +76,13 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task Logs_dialog_refresh_button_sits_left_of_close_and_rereads_the_logs()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the dashboard's own logs are opened
         var menu = await apps.OpenDashboardMenuAsync();
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
         var dialog = await apps.OpenLogsDialogAsync("Docker UI logs");
@@ -86,6 +91,7 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         // bottom-pinned, so that line is on the screen whatever else the log has grown by.
         var newestLine = LogsDialog.NewestShownLine(await dialog.WaitForViewTextAsync());
 
+        // Then: the refresh button sits in the header, to the left of close
         // Both buttons live in the dialog header; the refresh one is to the left of close.
         var refresh = dialog.RefreshButton;
         var refreshBox = await refresh.BoundingBoxAsync();
@@ -95,14 +101,17 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         refreshBox!.Y.Should().Be(closeBox!.Y, "because both sit in the dialog header");
         refreshBox.X.Should().BeLessThan(closeBox.X, "because the refresh button is to the left of the close button");
 
+        // When: that refresh button is clicked
         // Re-reading the logs while the dialog is open succeeds and keeps showing them.
         await refresh.ClickAsync();
+        // Then: the same newest line is still on the screen
         await dialog.WaitForViewTextAsync(newestLine);
     }
 
     [Fact]
     public async Task Searching_the_logs_leaves_only_the_lines_that_contain_the_term()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -117,26 +126,32 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         // shows. That is the line clearing the term has to bring back.
         var newestLine = LogsDialog.NewestShownLine(await dialog.WaitForViewTextAsync());
 
+        // When: a term is typed into the search field
         await dialog.SearchAsync("Content root path");
 
+        // Then: only the lines containing that term are left
         // The answer is read as text rather than as a locator on the screen: a search's answer is short,
         // so everything it kept is on screen, and the claim is about what the filter left out.
         var answer = await dialog.WaitForViewTextAsync("Content root path");
         answer.Should().Contain("Content root path", "because the lines the term names stay");
         answer.Should().NotContain("Now listening on", "because the line beside it does not contain the term, so it is not part of the answer");
 
+        // Then: and the answer says how many lines it kept
         // The count is what makes "one line" a result rather than a broken filter.
         (await dialog.MatchCount.First.IsVisibleAsync())
             .Should().BeTrue("because a term answers how many of the lines it kept");
 
+        // When: the term is cleared
         // Clearing it is not a new read: the whole read is rendered again, newest line included.
         await dialog.SearchAsync(string.Empty);
+        // Then: the whole read is shown again, newest line included
         await dialog.WaitForViewTextAsync(newestLine);
     }
 
     [Fact]
     public async Task A_logs_search_names_the_unit_whose_lines_matched()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -152,12 +167,15 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         var dialog = await apps.OpenLogsDialogAsync("web-stack logs");
         await dialog.WaitForViewTextAsync();
 
+        // When: a term belonging to one unit is typed
         await dialog.SearchAsync("redis");
 
+        // Then: the answer keeps the heading of the unit its lines came from and drops the other's
         var answer = await dialog.WaitForViewTextAsync("=== redis ===");
         answer.Should().Contain("=== redis ===", "because an answer keeps the heading of the unit its lines came from");
         answer.Should().NotContain("=== nginx ===", "because the nginx unit's lines do not contain the term, so its section is not part of the answer");
 
+        // Then: and says how many lines it kept
         (await dialog.MatchCount.First.IsVisibleAsync())
             .Should().BeTrue("because the answer says how many lines it kept, which is what an empty section means");
     }
@@ -165,6 +183,7 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task A_logs_term_no_line_contains_says_so_and_clearing_brings_the_read_back()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -175,8 +194,10 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         var dialog = await OpenDashboardLogsAsync(apps);
         var newestLine = LogsDialog.NewestShownLine(await dialog.WaitForViewTextAsync());
 
+        // When: a term no line contains is typed
         await dialog.SearchAsync(term);
 
+        // Then: an empty answer says it is empty and names the term
         // An empty answer says it is empty and names the term it is about, rather than showing
         // an empty panel that reads like the logs went away.
         var saysSo = await WaitForMatchesAsync(dialog.NoLineContainsMessage(term), HasAny, "because an empty answer says so and names the term");
@@ -184,13 +205,16 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         saysSo.Should().BeGreaterThan(0, "because an empty answer names the term it did not find");
         terminal.Should().Be(0, "because a read filtered to nothing shows no terminal at all, rather than an empty one");
 
+        // When: the term is cleared
         await dialog.SearchAsync(string.Empty);
+        // Then: the read is shown again in full
         await dialog.WaitForViewTextAsync(newestLine);
     }
 
     [Fact]
     public async Task A_container_that_redraws_one_line_shows_the_frame_that_survived()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -200,24 +224,29 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         // a newline, then exits. To the log API that is one line of a few hundred kilobytes; to a terminal
         // it is one line showing the last frame. Anything else is the failure the issue measured: 198k dead
         // frames on screen, or a tab that never paints.
+        // When: that container's logs are opened
         var cardMenu = await apps.OpenCardMenuAsync("ticker-stack");
         await AppsPage.MenuItem(cardMenu, "View logs").ClickAsync();
 
         var dialog = await apps.OpenLogsDialogAsync("ticker-stack logs");
 
+        // Then: one frame of the redraw run is on the screen, and it is the newest
         var shown = await dialog.WaitForViewTextAsync("tick-");
 
         var frames = TickerFrames().Matches(shown);
         frames.Should().HaveCount(1, "because every frame of a redraw run but the last one is overwritten in place, exactly as a TTY shows them");
         frames[0].Value.Should().Be("tick-19999", "because the newest frame is the one a redraw run leaves on the screen");
 
+        // Then: the answer states that older output was dropped
         // The read is byte-bounded, and the answer says so rather than reading like the whole log.
         await dialog.TrimmedNotice
             .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // When: a term is typed into that dialog
         // A dialog that is usable answers a search: the point of the terminal is that a huge log
         // stops freezing the page, and the field of #240 works over it unchanged.
         await dialog.SearchAsync("tick-19999");
+        // Then: the search works over a terminal as over any other text
         (await dialog.MatchCount.First.IsVisibleAsync())
             .Should().BeTrue("because the search filters the same text a terminal is rendering");
     }
@@ -225,14 +254,17 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task A_log_read_is_bounded_by_bytes_and_keeps_its_newest_output()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: that finished container's log is read from the api
         // 'tail=500' bounds lines, and a line has no size: ticker-stack's tail of 500 lines is one
         // line of ~290 KB. So the byte bound is what makes the answer small, and it has to keep the
         // newest bytes, because those are the frames a terminal would be showing.
         var read = await client.GetAppLogsAsync("Docker:ticker-stack", cancellationToken);
 
+        // Then: the answer is the newest bytes, bounded, and says it was trimmed
         var logs = read.GetProperty("logs").GetString() ?? string.Empty;
 
         logs.Length.Should().BeGreaterThan(0, "because a finished container's log is still its log");
@@ -321,16 +353,19 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task Context_menu_shows_the_stack_logs()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+        // When: a stack card's View logs is used
         var menu = await apps.OpenCardMenuAsync("web-stack");
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
 
         var dialog = await apps.OpenLogsDialogAsync("web-stack logs");
 
+        // Then: the read the dialog renders names each unit of the stack
         // web-stack runs two units (the nginx and redis services); the read the dialog renders heads each
         // unit by its name (the compose service name). Asking for those headings by term is what puts
         // them on the screen: a terminal paints only its viewport, and the first unit's heading is above
@@ -346,16 +381,19 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task Single_container_app_logs_show_no_container_header()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
 
+        // When: a single-container card's View logs is used
         var menu = await apps.OpenCardMenuAsync("restart-stack");
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
 
         var dialog = await apps.OpenLogsDialogAsync("restart-stack logs");
 
+        // Then: that read carries no unit heading at all
         // restart-stack runs a single container and the dialog title already names the app, so its read
         // carries no per-container section header at all: the term that matches every heading the api
         // writes ('=== <unit> ===') answers with nothing.
@@ -370,6 +408,7 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task Logs_dialog_shows_empty_state_when_no_container_logged_anything()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -378,11 +417,13 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
         // writes a log line, even though one container is stopped.
         await apps.WaitForStateAsync("partial-stack", AppsPage.RunningState);
 
+        // When: that stack's View logs is used
         var menu = await apps.OpenCardMenuAsync("partial-stack");
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
 
         var dialog = await apps.OpenLogsDialogAsync("partial-stack logs");
 
+        // Then: the dialog shows its empty state rather than an empty log area
         // With no log content the dialog shows its empty state instead of an empty log area
         // or bare (multi-container) section headers.
         var emptyState = dialog.EmptyLogsMessage;
@@ -393,6 +434,7 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
     [Fact]
     public async Task View_logs_dialog_starts_scrolled_to_the_recent_logs()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -451,10 +493,12 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
                 await Task.Delay(500, cancellationToken);
             }
 
+            // When: that stack's View logs is used
             var menu = await apps.OpenCardMenuAsync("web-stack");
             await AppsPage.MenuItem(menu, "View logs").ClickAsync();
 
             var dialog = await apps.OpenLogsDialogAsync("web-stack logs");
+            // Then: the dialog opens at the newest line, showing less than the read holds
             // A terminal, not a scroll div, renders the read now (#241), so "the dialog starts at the
             // recent logs" is a claim about which part of the read is on the screen: the newest line is
             // there, and the screen holds far fewer lines than the read has - the same overflow this test
@@ -467,6 +511,7 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
                 "because the generated lines are more than the screen holds, so the view cannot be showing the whole read");
             shown.Should().Contain(newest, "because the dialog opens at the most recent logs, not at the top of the read");
 
+            // When: the dialog is closed and opened again
             // Reopening shows the cached logs immediately, so the dialog must still
             // open at the most recent lines rather than at the top of the read.
             await apps.ClickDialogBackdropAsync();
@@ -481,6 +526,7 @@ public sealed partial class LogsDialogTests(BasicEnvironment environment, Browse
             await AppsPage.MenuItem(reopenedMenu, "View logs").ClickAsync();
             await dialog.Root.WaitForAsync();
 
+            // Then: the reopened dialog is at the newest end of the cached read too
             // The cached answer is the same read, and a terminal opens at its end: that is the same
             // claim as staying pinned to the most recent lines, made about the view instead of a scroll offset.
             var shownAgain = await dialog.WaitForViewTextAsync(newest);

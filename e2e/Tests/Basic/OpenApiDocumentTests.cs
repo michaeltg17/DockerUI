@@ -108,10 +108,13 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
     [Fact]
     public async Task The_document_describes_every_route_a_client_can_call()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
+        // When: the description this build gives of its own api is fetched
         var document = await client.GetOpenApiDocumentAsync(cancellationToken);
 
+        // Then: the document names exactly the routes a client may call, and each says what it answers
         var described = DescribedCalls(document);
         var names = described.Select(call => call.Operation).ToArray();
 
@@ -128,6 +131,7 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
                 $"because {operation} has an answer a client has to be able to expect");
         }
 
+        // Then: only the two calls whose callers cannot sign in are answered without a session
         var unguarded = names.Where(name => !HasSessionRequirement(document, name)).ToArray();
         unguarded.Should().BeEquivalentTo(AnonymousOperations,
             "because every call is closed by the same rule as the dashboard, and the exceptions are the calls whose callers cannot sign in");
@@ -136,10 +140,13 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
     [Fact]
     public async Task The_document_addresses_a_card_by_a_query_value_and_never_by_a_path_segment()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
+        // When: the same document is read
         var document = await client.GetOpenApiDocumentAsync(cancellationToken);
 
+        // Then: no url in it is templated
         // A card key contains ':', and a shortcut name may contain '/' or '#', so no key survives being a path
         // segment - that is why the API takes keys as query values. The document is where that rule becomes
         // visible to a client, so a templated path in it is the rule being broken.
@@ -147,6 +154,7 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
             .Should().NotContain(name => name.Contains('{', StringComparison.Ordinal),
                 "because a card is named in a query value, never in a path segment");
 
+        // Then: every card verb names the card with a required query value
         foreach (var operation in CardVerbOperations)
         {
             var parameters = Parameters(OperationDefinition(document, operation)).ToArray();
@@ -165,10 +173,13 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
     [Fact]
     public async Task The_document_names_what_a_suggestion_is_asked_about()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
+        // When: the same document is read
         var document = await client.GetOpenApiDocumentAsync(cancellationToken);
 
+        // Then: a suggestion is asked about a card title or a container image, by those two names
         // This is the one operation whose input is read out of the request by hand, so nothing in the routing
         // makes the document agree with it. The names have to match the endpoint's own constants, and they have
         // to say which of the two things a caller is holding: on an icons route a bare 'name' or 'image' reads as
@@ -192,11 +203,14 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
     [Fact]
     public async Task The_document_names_the_build_that_serves_it_and_the_session_that_guards_it()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
+        // When: the document and the settings answer are both asked for
         using var client = new ScenarioApiClient(environment);
         var document = await client.GetOpenApiDocumentAsync(cancellationToken);
         var settings = await client.GetSettingsAsync(cancellationToken);
 
+        // Then: the document names the build that serves it, with the version the menu shows
         var info = document.GetProperty("info");
         info.GetProperty("title").GetString().Should().Be("Docker UI");
 
@@ -206,6 +220,7 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
             .Should().Be(settings.GetProperty("version").GetString(),
                 "because a client and a person reading the menu are told the same thing about this build");
 
+        // Then: the three rules no url can tell a caller are written in the document
         // What a caller has to know before its first call: how a card is named, what a refusal looks like, and
         // how a setting is written.
         var description = info.GetProperty("description").GetString();
@@ -215,6 +230,7 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
         description.Should().Contain("merge patch",
             "because a card's settings verb patches: a client that sends the whole object erases what it left out");
 
+        // Then: the session cookie is named as what every later call must send
         var scheme = document.GetProperty("components").GetProperty("securitySchemes").GetProperty("session");
         scheme.GetProperty("type").GetString().Should().Be("apiKey");
         scheme.GetProperty("in").GetString().Should().Be("cookie");
@@ -232,16 +248,20 @@ public sealed class OpenApiDocumentTests(BasicEnvironment environment) : IAsyncL
     [Fact]
     public async Task The_document_names_the_card_states_and_says_a_stop_is_not_one_of_them()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
+        // When: the same document is read
         var document = await client.GetOpenApiDocumentAsync(cancellationToken);
 
+        // Then: the schema names the three card states
         document.GetProperty("components").GetProperty("schemas")
             .GetProperty("AppState").GetProperty("enum")
             .EnumerateArray().Select(value => value.GetString()).ToArray()
             .Should().Equal(["running", "transitioning", "stopped"],
                 "because a card's state is the roll-up of its units in this reading, and a client switches on these strings");
 
+        // Then: and the app-list description says a stop inside its grace is not one of them
         OperationDefinition(document, "GET /api/apps").GetProperty("description").GetString()
             .Should().Contain("stop grace",
                 "because the state a client is most likely to invent is one this build cannot answer - a stopping app looks like a running one to anyone that did not ask");

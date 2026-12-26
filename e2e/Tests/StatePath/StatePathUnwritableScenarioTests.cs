@@ -21,10 +21,12 @@ public sealed class StatePathUnwritableScenarioTests(StatePathUnwritableEnvironm
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the boot whose state directory cannot be written is waited for
         await environment.WaitUntilDashboardStateAsync("exited", cancellationToken: cancellationToken);
 
         var logs = await environment.GetDashboardLogTextAsync(cancellationToken);
 
+        // Then: the refusal names the path, the setting, what would be lost and the fix
         logs.Should().Contain("The state directory '/state' ('DockerUI:DataPath') is not writable",
                 "because the path and the setting that chose it are both needed to fix this")
             .And.Contain("the session keys and the app state are written there",

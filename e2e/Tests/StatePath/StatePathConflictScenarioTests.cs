@@ -21,10 +21,12 @@ public sealed class StatePathConflictScenarioTests(StatePathConflictEnvironment 
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the boot that names a state directory twice is waited for
         await environment.WaitUntilDashboardStateAsync("exited", cancellationToken: cancellationToken);
 
         var logs = await environment.GetDashboardLogTextAsync(cancellationToken);
 
+        // Then: the refusal names both places and what they were deciding
         logs.Should().Contain("The 'DataPath' setting is set in the settings file and as an environment variable",
                 "because the ambiguity, not either value, is the fault")
             .And.Contain("DockerUI__DataPath",

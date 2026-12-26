@@ -50,6 +50,7 @@ public sealed class SessionGateTests(BasicEnvironment environment, BrowserFixtur
     [Fact]
     public async Task Reloading_the_page_keeps_the_top_bar_while_the_session_is_being_checked()
     {
+        // Given
         // How long the session check stays open. The assertions run inside it; the product asks nothing
         // of anyone, this is only the time the test needs to read the page.
         const int SessionCheckDelayMs = 3_000;
@@ -73,8 +74,10 @@ public sealed class SessionGateTests(BasicEnvironment environment, BrowserFixtur
             sessionCheckAnswered = true;
         });
 
+        // When: the page is reloaded while the session check is held open
         await apps.ReloadCommitAsync();
 
+        // Then: the page keeps its top bar, sampled rather than waited for
         // Sampled, not waited for: a page that renders nothing until the check answers would satisfy a
         // wait a few seconds later and still have blinked.
         var sampleStartedAt = DateTime.UtcNow;
@@ -87,9 +90,11 @@ public sealed class SessionGateTests(BasicEnvironment environment, BrowserFixtur
             await Task.Delay(SampleIntervalMs, cancellationToken);
         }
 
+        // Then: the check really was held open and the page was read inside that window
         sessionCheckAnswered.Should().BeTrue("because the session check really was held open");
         sightings.Should().NotBeEmpty("because the page was read while the check was open");
 
+        // Then: the bar comes back before the check answers, and stays
         // The document swap itself is a moment with no top bar on it, so the claim is the two things
         // a person can see: how long the bar takes to come back, and that it does not go away again.
         var firstSeenIndex = sightings.FindIndex(sighting => sighting.Seen);
@@ -102,6 +107,7 @@ public sealed class SessionGateTests(BasicEnvironment environment, BrowserFixtur
             sighting => sighting.Seen,
             "because the top bar does not disappear again once the page has it");
 
+        // Then: the check's answer still owns the panel below the bar
         // The check's answer is still what owns the panel: the cards arrive when it does.
         await apps.WaitForAppAsync("web-stack");
         (await apps.SearchBox.CountAsync())
@@ -117,6 +123,7 @@ public sealed class SessionGateTests(BasicEnvironment environment, BrowserFixtur
     [Fact]
     public async Task While_the_session_is_being_checked_the_panel_does_not_blame_the_daemon()
     {
+        // Given
         // Long enough to read the page inside: the check is one local round-trip, and nothing in the
         // product is asked to be slow.
         const int SessionCheckDelayMs = 2_000;
@@ -148,10 +155,12 @@ public sealed class SessionGateTests(BasicEnvironment environment, BrowserFixtur
         await apps.SearchBox.WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // Then: the panel does not blame the daemon while the sign-in is unknown
         (await apps.LoadError.CountAsync())
             .Should().Be(0,
                 "because the apps request failed while the session was unknown, and that is not an answer about the daemon");
 
+        // Then: once the session answers, the panel answers too
         // The other half of the guard: it must not become a permanent loading state. Once the session has
         // answered, the panel answers too - and either answer is honest. The failed read is one of them; the
         // other is a list the hub pushed while we were asking, which is a real read of a live daemon (the

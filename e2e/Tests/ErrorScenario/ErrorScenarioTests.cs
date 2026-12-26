@@ -17,10 +17,12 @@ public sealed class ErrorScenarioTests(ErrorEnvironment environment, BrowserFixt
     [Fact]
     public async Task Shows_error_state_when_daemon_unreachable()
     {
+        // When: a browser opens the dashboard whose socket is not there
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: the error state is shown, with a retry offered
         await apps.LoadError.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         await apps.RetryButton.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs, State = WaitForSelectorState.Visible });
         (await apps.RetryButton.IsVisibleAsync())
@@ -30,16 +32,19 @@ public sealed class ErrorScenarioTests(ErrorEnvironment environment, BrowserFixt
     [Fact]
     public async Task Logs_dialog_shows_error_when_daemon_unreachable()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.LoadError.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // When: the dashboard logs are opened
         var menu = await apps.OpenDashboardMenuAsync();
         await AppsPage.MenuItem(menu, "View logs").ClickAsync();
 
         var dialog = await apps.OpenLogsDialogAsync("Docker UI logs");
 
+        // Then: the dialog says the daemon could not be reached
         var daemonError = dialog.Root.GetByText("Could not reach the Docker daemon");
         await daemonError.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
         (await daemonError.IsVisibleAsync())
@@ -49,11 +54,13 @@ public sealed class ErrorScenarioTests(ErrorEnvironment environment, BrowserFixt
     [Fact]
     public async Task Retry_refetches_and_stays_in_error_state()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.LoadError.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // When: the retry button is clicked
         // The click is dispatched before React unmounts the error state for the
         // refetch, so arm the request waiter first; it only matches requests
         // fired from now on, proving the click triggered a new fetch.
@@ -64,6 +71,7 @@ public sealed class ErrorScenarioTests(ErrorEnvironment environment, BrowserFixt
         await apps.RetryButton.ClickAsync();
         await refetch;
 
+        // Then: the error state comes back after the refetch
         // The refetch fails against the unreachable daemon, so the error state
         // and the Retry button must be re-established. The regression this
         // guards against is the apps cache wrongly settling on 'success' with
@@ -76,11 +84,13 @@ public sealed class ErrorScenarioTests(ErrorEnvironment environment, BrowserFixt
         var cancellationToken = TestContext.Current.CancellationToken;
         for (var attempt = 0; attempt < 5; attempt++)
         {
+            // Then: the dashboard never settles on the empty-apps message
             (await apps.EmptyDashboardMessage.IsVisibleAsync())
                 .Should().BeFalse("because a failed refetch must not settle the dashboard on the empty-apps state");
             await Task.Delay(400, cancellationToken);
         }
 
+        // Then: the error state is still up
         (await apps.LoadError.IsVisibleAsync())
             .Should().BeTrue("because a refetch against an unreachable daemon keeps the error state up");
     }

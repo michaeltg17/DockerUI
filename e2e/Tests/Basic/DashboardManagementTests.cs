@@ -38,15 +38,18 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     [Fact]
     public async Task Dashboard_stack_is_hidden_by_default()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // Then: the dashboard's own stack is not on the grid
         // The scenario runs the dashboard from the 'basic' compose project, which has no
         // per-app settings; it must be hidden without any configuration.
         (await apps.Card("basic").CountAsync()).Should().Be(0, "because the dashboard's own stack is hidden by default");
 
+        // Then: and it is not offered as a hidden card either
         // And it is not offered as a hidden card either: an ordinary hidden card can be shown again, this one
         // cannot, so it is in neither list - which is why the api has two verbs that name no card at all.
         using var client = new ScenarioApiClient(environment);
@@ -59,13 +62,16 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     [Fact]
     public async Task Dashboard_menu_offers_the_dashboard_actions()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the dashboard menu is opened
         var menu = await apps.OpenDashboardMenuAsync();
 
+        // Then: it offers the dashboard's own actions
         string[] expectedItems =
             ["Add shortcut", "LAN Scanner", "View logs", "View hidden apps", "Theme", "Authentication"];
 
@@ -75,6 +81,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
                 .Should().Be(1, $"because the dashboard menu offers '{label}'");
         }
 
+        // Then: and none of the items this build removed
         // The two items this build removed. Named because a menu is the only place a person looks for an
         // action, and an item that leads to nothing is worse than no item at all.
         foreach (var label in new[] { "Rename", "Restart" })
@@ -83,10 +90,12 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
                 .Should().Be(0, $"because the dashboard menu no longer offers '{label}'");
         }
 
+        // When: the theme submenu is opened
         // The theme options are grouped under the 'Theme' item's submenu.
         var themeMenu = await apps.OpenGroupSubmenuAsync(menu, "Theme");
         string[] themeOptions = ["System", "Light", "Dark", "Dark blue", "Docker"];
 
+        // Then: it offers every theme option
         foreach (var label in themeOptions)
         {
             (await AppsPage.MenuItem(themeMenu, label).CountAsync())
@@ -97,32 +106,39 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     [Fact]
     public async Task The_LAN_Scanner_starts_empty_and_a_scan_writes_no_subnet_down()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the LAN scanner is opened
         // This scenario sets no 'DockerUI:Lan:Subnet', so the dialog opens with an empty field: a scan is
         // asked for, not configured, and nobody's idea of a home network is quietly assumed.
         var scan = await apps.OpenLanScannerAsync();
+        // Then: the subnet field opens empty
         (await scan.SubnetField.InputValueAsync())
             .Should().BeEmpty("because nothing is saved to prefill, and no hidden default belongs in a field a person reads");
 
+        // When: a scan is started with an empty subnet
         // The empty field is the api's default subnet - one default, stated in both places it is read. The
         // scan is stopped where it stands: what is checked here is what a scan changes, which is nothing.
         await scan.StartScanAsync(string.Empty);
         await scan.Status.GetByText("Looking for hosts")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // Then: the run asks for the default subnet
         using var client = new ScenarioApiClient(environment);
         var snapshot = await client.GetLanScanAsync(TestContext.Current.CancellationToken);
         snapshot.GetProperty("options").GetProperty("subnet").GetString()
             .Should().Be("192.168.1.0/24", "because an empty field means the default subnet the dialog names");
 
+        // When: the scan is stopped where it stands
         await scan.CancelScanAsync();
         await scan.Status.GetByText("Scan stopped")
             .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
 
+        // Then: nothing about the network was written to the settings
         (await environment.ReadSettingsAsync(TestContext.Current.CancellationToken))
             .Should().NotContain("Subnet", "because the network a scan looked at belongs to the run, not to the settings");
     }
@@ -130,6 +146,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     [Fact]
     public async Task Settings_reload_survives_a_truncated_settings_file()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         var original = await environment.ReadSettingsAsync(cancellationToken);
 
@@ -148,15 +165,19 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
 
         try
         {
+            // When: a settings file with a subnet is written
             await WriteWithSubnetAsync(FirstSubnet);
+            // Then: the running dashboard answers with it
             await WaitForConfiguredSubnetAsync(FirstSubnet, "The first settings write was never applied", cancellationToken);
 
+            // When: the file is cut off mid-write
             // A truncated file is what a reload racing an in-place save hits: the document
             // is unparsable (InvalidDataException), not only locked. The monitor must
             // swallow that, keep the last good settings, and leave the new write time
             // unrecorded so the next cycle retries the reload.
             await environment.WriteSettingsAsync(original[..(original.Length / 2)], cancellationToken);
 
+            // Then: the next cycle keeps the last good settings
             // More than one monitor cycle (the scenario's PollIntervalSeconds is 2), so the
             // failed reload above has certainly been attempted before the retry is written.
             await Task.Delay(TimeSpan.FromSeconds(12), cancellationToken);
@@ -164,13 +185,16 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
             var answered = await WaitForConfiguredSubnetAsync(
                 FirstSubnet, "A failed reload did not leave the last good settings in place", cancellationToken);
 
+            // Then: and no poll ever answers the half-written file
             // The wait above only says the good value came back. This is the other half of what a failed
             // reload must do: the half-written document is never answered, not even for one poll cycle, so a
             // person editing settings by hand cannot be shown a settings state that was never in any file.
             answered.Should().OnlyContain(value => value == FirstSubnet,
                 "because a file this build cannot read is not a settings change: the monitor keeps the last good settings rather than answering a fragment");
 
+            // When: a new subnet is written after the bad file
             await WriteWithSubnetAsync(RetrySubnet);
+            // Then: it is applied
             await WaitForConfiguredSubnetAsync(RetrySubnet, "The settings written after the truncated file were never applied", cancellationToken);
         }
         finally
@@ -191,6 +215,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
     [Fact]
     public async Task The_dashboard_restarts_its_own_container_through_its_own_verb()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         const string Container = "docker-ui-e2e-basic";
 
@@ -198,6 +223,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
 
         using var client = new ScenarioApiClient(environment);
 
+        // When: the dashboard is asked to restart itself
         // The restart takes down the container that is answering, so the request may never get an answer back.
         // If an answer does come, it is 204: the verb acts through the runtime and never looks the card up in
         // an app list. The container's start time is what the call is for, and it is asserted below.
@@ -214,6 +240,7 @@ public sealed class DashboardManagementTests(BasicEnvironment environment, Brows
         {
         }
 
+        // Then: the container really restarted
         var startedAtAfter = await WaitUntilContainerStartedAtChangesAsync(
             Container,
             startedAtBefore,

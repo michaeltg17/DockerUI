@@ -23,10 +23,12 @@ public sealed class LegacyCardNamesScenarioTests(LegacyCardNamesEnvironment envi
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the boot this settings file causes is waited for
         await environment.WaitUntilDashboardStateAsync("exited", cancellationToken: cancellationToken);
 
         var logs = await environment.GetDashboardLogTextAsync(cancellationToken);
 
+        // Then: the refusal names each section and the entries it found in it
         // The two per-card sections are named, with the entries the file holds, so the file can be
         // fixed entry by entry: they are maps keyed by card name, where this build writes a list
         // whose entries carry their key.
@@ -35,6 +37,7 @@ public sealed class LegacyCardNamesScenarioTests(LegacyCardNamesEnvironment envi
             .And.Contain("'DockerUI:Order' entry 'web-stack'", "because a pinned order of names cannot be matched to a card");
 
         // And the messages teach the grammar rather than only rejecting the old one.
+        // Then: and it teaches the key grammar instead of only rejecting the old one
         logs.Should().Contain("'Docker:<project>'", "because the message shows the key for a compose stack")
             .And.Contain("'Kubernetes:<namespace>:<kind>:<name>'", "because it shows the key for a workload")
             .And.Contain("'Key'", "because it names the member that holds a card key in the current form")

@@ -40,13 +40,16 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     [Fact]
     public async Task A_shortcut_named_like_a_stack_stays_a_second_card_with_its_own_key()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a shortcut is added with the name a stack already has
         await CreateShortcutAsync(client, StackName, "https://example.com/two-cards", cancellationToken);
 
         try
         {
+            // Then: the list keeps both cards, each under its own key
             var root = await client.GetAppsAsync(cancellationToken);
 
             var stack = FindCard(root, StackKey);
@@ -56,6 +59,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
             shortcut.GetProperty("source").GetString().Should().Be("shortcut", "because the other is the user's shortcut");
             shortcut.GetProperty("url").GetString().Should().Be("https://example.com/two-cards", "because the shortcut keeps its own target");
 
+            // Then: both carry the same name, and only their keys tell them apart
             // Both cards are addressed through the key, and only through it. 'name' stays what the
             // runtime or the user calls the card - here the same string for both, which is exactly
             // why it cannot be the identity.
@@ -71,6 +75,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     [Fact]
     public async Task Writing_a_card_setting_for_one_of_two_same_titled_cards_leaves_the_other_alone()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
@@ -80,6 +85,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
         {
             const string renamed = "Stack Card Title";
 
+            // When: one of the two cards is retitled through its key
             using var response = await client.SetAppSettingsAsync(StackKey,
                 """{"displayName":"Stack Card Title"}""", cancellationToken);
             response.StatusCode.Should().Be(HttpStatusCode.NoContent, "because the stack card is addressed by its key");
@@ -88,11 +94,13 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
 
             var root = await client.GetAppsAsync(cancellationToken);
 
+            // Then: only the card that was named changed
             FindCard(root, StackKey).GetProperty("displayName").GetString().Should().Be(renamed,
                 "because the setting was written for the stack card");
             FindCard(root, $"Shortcut:{StackName}").GetProperty("displayName").GetString().Should().Be(StackName,
                 "because the shortcut shares only the title, so it keeps its own");
 
+            // When: the other card is retitled through its own key
             // A shortcut is a card like any other, so its title is a per-card setting too: the
             // endpoint takes its key, and the shortcut record (the link a person typed) is untouched.
             using var shortcutSettings = await client.SetAppSettingsAsync(
@@ -101,6 +109,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
             shortcutSettings.StatusCode.Should().Be(HttpStatusCode.NoContent,
                 "because naming a card is one setting whatever made the card");
 
+            // Then: each card keeps the title that was written for it
             var retitledRoot = await client.GetAppsAsync(cancellationToken);
 
             FindCard(retitledRoot, $"Shortcut:{StackName}").GetProperty("displayName").GetString()
@@ -119,6 +128,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
     [Fact]
     public async Task The_grid_labels_two_same_titled_cards_by_their_keys()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
@@ -130,6 +140,7 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
             var apps = new AppsPage(await context.NewPageAsync());
             await apps.LoadAsync(environment.BaseUrl);
 
+            // Then: the grid shows both cards, each labelled with the key that tells it apart
             // Two cards with one title: the grid shows both, and each carries the key that
             // distinguishes it. A card whose title is unique gets no second label.
             await apps.WaitForCardTitlesAsync(StackName, 2);
@@ -159,10 +170,12 @@ public sealed class DuplicateCardScenarioTests(BasicEnvironment environment, Bro
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a card verb is asked with a bare name
         // A bare name where a card key belongs: this is the ordinary call a person's 'Stop' makes,
         // made with the wrong identity, which is what the guard refuses rather than guessing a card.
         using var response = await client.StopAppAsync(StackName, cancellationToken);
 
+        // Then: the refusal answers with the key grammar rather than guessing a card
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest,
             "because an app name is not a card key, and guessing which card was meant is how cards got mixed up");
         (await response.Content.ReadAsStringAsync(cancellationToken))

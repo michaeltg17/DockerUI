@@ -47,16 +47,19 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When
         // The key ring's directory is created during the boot, before any request can need a key,
         // so its presence under the configured path is the observable answer to 'which directory
         // was this deployment told to use' - and its absence from /app is the other half.
         var state = await environment.ListDashboardDirectoryAsync(StateDirectory, cancellationToken);
 
+        // Then: the key ring sits under the path the settings name
         state.Should().NotBeNull(
                 $"because '{StateDirectory}' is what 'DockerUI:DataPath' names, and the boot creates it")
             .And.Contain("data-protection",
                 "because the keys that sign a session cookie are kept with the rest of the state");
 
+        // Then: nothing of it is left beside the application
         var application = await environment.ListDashboardDirectoryAsync(ApplicationDirectory, cancellationToken);
 
         application.Should().NotBeNull().And.NotContain("data-protection",
@@ -68,6 +71,7 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // Given
         // The directory exists because the boot creates it - that is the first test's question. This one
         // asks the next: can a boot put a key in it. Data protection's own repository writes each key
         // through the system temporary directory and only copies it here, so naming a writable directory
@@ -87,13 +91,16 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
         await environment.ClearDashboardDirectoryAsync(KeyRingDirectory, cancellationToken);
         await environment.RestartDashboardAsync(cancellationToken);
 
+        // When
         using var client = new HttpClient { BaseAddress = environment.BaseUrl };
+        // Then: the dashboard still serves the grid with no writable scratch directory
         using (var response = await client.GetAsync(new Uri("api/apps", UriKind.Relative), cancellationToken))
         {
             response.StatusCode.Should().Be(HttpStatusCode.OK,
                 "because a dashboard whose scratch directory cannot be written still serves the grid");
         }
 
+        // Then: the ring holds a key this boot wrote and nothing half-written
         var ring = await environment.ListDashboardDirectoryAsync(KeyRingDirectory, cancellationToken);
 
         ring.Should().NotBeNull($"because '{KeyRingDirectory}' is where the boot puts the ring");
@@ -109,6 +116,7 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
     [Fact]
     public async Task A_settings_save_writes_its_temporary_file_in_the_state_directory_and_leaves_nothing_behind()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new HttpClient { BaseAddress = environment.BaseUrl };
 
@@ -117,17 +125,20 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
         // cross the bind mount. The temporary file lives in the state directory now, so this
         // round trip fails if that directory cannot be written - which is exactly what an
         // image that stopped creating it would produce.
+        // When: a shortcut is created, which is a settings save
         using (var body = new StringContent(
                 """{"name":"State Path Save","url":"https://example.com/state-path"}""",
                 Encoding.UTF8,
                 "application/json"))
         {
             using var created = await client.PostAsync(new Uri("api/shortcuts", UriKind.Relative), body, cancellationToken);
+            // Then: the save is accepted
             created.StatusCode.Should().Be(HttpStatusCode.OK, "because the shortcut is stored");
         }
 
         try
         {
+            // Then: the card the save made answers with the url it was given
             using var list = await client.GetAsync(new Uri("api/apps", UriKind.Relative), cancellationToken);
             list.EnsureSuccessStatusCode();
 
@@ -143,10 +154,12 @@ public sealed class StatePathScenarioTests(StatePathEnvironment environment) : I
             deleted.StatusCode.Should().Be(HttpStatusCode.NoContent, "because the fixture is left as it was found");
         }
 
+        // Then: the state directory keeps no temporary file
         (await environment.ListDashboardDirectoryAsync(StateDirectory, cancellationToken))
             .Should().NotBeNull().And.NotContain("appsettings.save.tmp",
                 "because the temporary file is written in the state directory and removed after the copy");
 
+        // Then: and none is left beside the settings file
         (await environment.ListDashboardDirectoryAsync(ApplicationDirectory, cancellationToken))
             .Should().NotBeNull().And.NotContain("appsettings.save.tmp",
                 "because it is no longer written next to the settings file, which is what leaves a " +

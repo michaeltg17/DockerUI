@@ -41,11 +41,13 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task App_card_name_has_no_redundant_title_tooltip()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // Then: the card's heading carries no title attribute
         // The name is already visible on the card, so the heading needs no native title tooltip.
         var headingTitle = await apps.Page
             .GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "web-stack", Exact = true })
@@ -57,10 +59,12 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Shows_running_apps_with_running_state()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: a card the runtime reports as up is shown running
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
         await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
@@ -77,10 +81,12 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Shows_stopped_apps_with_stopped_state()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: a card with no running container is shown stopped
         await apps.WaitForStateAsync("stopped-stack", AppsPage.StoppedState);
         await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
 
@@ -93,10 +99,12 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Stack_with_a_stopped_container_shows_as_running()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: a stack with one stopped container is still shown running
         // partial-stack keeps one of its two containers stopped; the stack still counts as running.
         await apps.WaitForStateAsync("partial-stack", AppsPage.RunningState);
         (await apps.CardInState("partial-stack", AppsPage.RunningState).IsVisibleAsync())
@@ -106,16 +114,19 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Stack_with_failing_containers_shows_a_problem_badge_per_service()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: the badge names every failing service, in service-name order
         // crash-stack has one crashed, one crash-looping and one unhealthy service; the badge
         // names every failing service, in service-name order.
         await apps.WaitForProblemBadgeAsync(
             "crash-stack",
             "crashed: Crashed (exit code 7); looping: Crash-looping (last exit code 5); sick: Unhealthy (health check failing)");
 
+        // Then: and that stack's icon is darkened like a stopped one
         // The app counts as running (a container is up), but its icon darkens like a stopped one.
         var icon = apps.CardIcon("crash-stack");
         var filter = await icon.EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
@@ -125,13 +136,16 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Container_with_failed_start_shows_a_problem_badge()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: a container whose start failed says so, with its exit code
         // A failed 'docker run' leaves the container 'created' with the failure exit code.
         await apps.WaitForProblemBadgeAsync("e2e-failed-start", "Failed to start (exit code 127)");
 
+        // Then: and its icon is darkened
         var icon = apps.CardIcon("e2e-failed-start");
         var filter = await icon.EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
         filter.Should().Contain("brightness", "because a failed start leaves a darkened icon");
@@ -140,10 +154,12 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Never_started_and_paused_containers_are_darkened_without_a_problem()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: neither of them is badged as a problem
         // A container that was created but never started, and a paused container, are stopped
         // on purpose: darkened like stopped apps, but without a problem badge.
         await apps.WaitForAppAsync("e2e-never-started");
@@ -154,6 +170,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
         (await apps.CardProblemBadge("e2e-paused").CountAsync())
             .Should().Be(0, "because a paused container is stopped on purpose");
 
+        // Then: both are darkened like a stopped card
         foreach (var name in new[] { "e2e-never-started", "e2e-paused" })
         {
             var filter = await apps.CardIcon(name).EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
@@ -164,10 +181,12 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Healthy_apps_show_no_problem_badge()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: a running app the runtime finds healthy carries no badge
         // Running apps without a problem show no badge.
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
         await apps.WaitForStateAsync("e2e-standalone", AppsPage.RunningState);
@@ -181,6 +200,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task A_service_the_runtime_is_still_bringing_up_makes_its_card_transitioning()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
 
         // Asked at the wire before any page exists, so nothing this client did can explain the answer.
@@ -188,6 +208,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
         // answering 'Up … (health: starting)' for that one service while the other is simply up. That
         // marker is the runtime's own word for 'not ready yet': it needs no timer, no remembered
         // request and no client that asked, and a second reader gets the same answer.
+        // Then: a client that asked for nothing is told the card is in motion, and no problem
         using var client = new ScenarioApiClient(environment);
         var card = await WaitUntilCardStateAsync(client, WarmStackKey, "transitioning", cancellationToken);
 
@@ -198,12 +219,14 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
             .Should().BeEquivalentTo(["gateway", "indexer"],
                 "because the card is its whole stack, and the same response that says it is in motion names its services");
 
+        // When: the same card is looked at in the page
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
         await apps.WaitForStateAsync("warm-stack", AppsPage.TransitioningState);
 
+        // Then: its card carries the in-flight bar and nothing else
         // The card says what the reading says: the same progress affordance a verb in flight uses, on a
         // page that asked for nothing. Nothing is darkened and nothing is badged - a card the runtime is
         // bringing up is a card with something on it, and nothing is wrong with it.
@@ -215,15 +238,18 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
         var filter = await apps.CardIcon("warm-stack").EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
         filter.Should().NotContain("brightness", "because a card the runtime is bringing up is not a card with nothing on it");
 
+        // When: that card's menu is opened
         // Its verbs follow 'not stopped' rather than 'settled': a stack that is partly up is a stack a
         // person may well want to stop, and it never needs a second start.
         var menu = await apps.OpenCardMenuAsync("warm-stack");
+        // Then: it needs a Stop and never a Start
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync())
             .Should().BeTrue("because the runtime is already bringing this stack up");
         (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync())
             .Should().BeFalse("because a stack that is partly up is still a stack that can be stopped");
         await apps.CloseMenuAsync(menu);
 
+        // Then: a settled card carries no bar and no in-between state
         // A settled card carries none of it: no bar, no in-between state.
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
         (await apps.CardProgressBar("web-stack").CountAsync())
@@ -260,15 +286,18 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
     [Fact]
     public async Task Stopped_app_icon_is_darkened_with_a_stop_glyph_that_becomes_play_on_hover()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("adguard", AppsPage.RunningState);
 
         var icon = apps.CardIconImage("adguard");
+        // When: a running card is stopped from its menu
         var menu = await apps.OpenCardMenuAsync("adguard");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
 
+        // Then: the bar appears and the icon darkens while the stop is in flight
         // This card shows a progress bar while its stop is in flight, and its icon darkens as soon as
         // the stop is initiated — before the daemon reports the state.
         var barSeen = false;
@@ -294,6 +323,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
 
         await apps.WaitForStateAsync("adguard", AppsPage.StoppedState);
 
+        // Then: the idle stopped card shows a stop glyph
         // A stop glyph sits on the darkened icon while the card is not hovered. The pointer
         // is still over the card from opening its context menu, so move it away first.
         var overlay = apps.CardPlayOverlay("adguard");
@@ -313,6 +343,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
         }
         stopOpacity.Should().Be("1", "because a stopped app shows its stop glyph while idle");
 
+        // When: that card is hovered
         // Hovering swaps the stop glyph for a play glyph.
         await apps.Card("adguard").HoverAsync();
         var playOpacity = string.Empty;
@@ -325,6 +356,7 @@ public sealed class CardStateTests(BasicEnvironment environment, BrowserFixture 
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
 
+        // Then: the play glyph takes the place of the stop glyph
         playOpacity.Should().Be("1", "because hovering a stopped app's card reveals its play glyph");
         (await stopGlyph.EvaluateAsync<string>("(el) => getComputedStyle(el).opacity"))
             .Should().Be("0", "because the stop glyph is hidden while the play glyph is shown");

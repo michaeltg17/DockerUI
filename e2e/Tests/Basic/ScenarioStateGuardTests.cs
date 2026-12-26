@@ -39,9 +39,11 @@ public sealed class ScenarioStateGuardTests(BasicEnvironment environment) : IAsy
     [Fact]
     public async Task A_setting_a_test_left_behind_is_gone_before_the_next_test_starts()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: a shortcut is added and deliberately never removed
         using (var created = await client.CreateShortcutAsync(
             $$"""{ "name": "{{LeftoverShortcutName}}", "url": "https://example.com/guard-leftover" }""",
             cancellationToken))
@@ -49,22 +51,27 @@ public sealed class ScenarioStateGuardTests(BasicEnvironment environment) : IAsy
             created.EnsureSuccessStatusCode();
         }
 
+        // Then: the settings file has drifted from the baseline
         (await environment.ReadSettingsAsync(cancellationToken))
             .Should().NotBe(environment.BaselineSettingsText,
                 "because a shortcut the dashboard was asked to add is written into the settings file");
 
+        // When: the guard runs, as it does before the next test
         await ScenarioStateGuard.ResetAsync(environment, cancellationToken);
 
+        // Then: the file is back to the baseline text
         (await environment.ReadSettingsAsync(cancellationToken))
             .Should().Be(environment.BaselineSettingsText,
                 "because the file is returned to the text the environment was brought up with");
 
+        // Then: the running dashboard no longer knows the shortcut
         (await client.GetShortcutsAsync(cancellationToken))
             .EnumerateArray()
             .Select(shortcut => shortcut.GetProperty("name").GetString())
             .Should().NotContain(LeftoverShortcutName,
                 "because the running dashboard was waited for, not only the file rewritten");
 
+        // Then: and the settings answer the next test reads is the baseline
         (await client.GetSettingsAsync(cancellationToken)).GetRawText()
             .Should().Be(environment.BaselineSettingsAnswer,
                 "because the settings document the next test reads is the one this run started with");

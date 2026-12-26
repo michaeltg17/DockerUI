@@ -37,11 +37,13 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Right_clicking_inside_a_dialog_opens_no_context_menu()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+        // When: a card's logs dialog is open
         // The report is about a dialog: a right-click in a stack's logs (or the double right-click
         // of selecting a word) opened the menu of the area the dialog was opened *from*. The dialog
         // is the thing being looked at, and a menu for the page behind it answers a question nobody
@@ -51,24 +53,30 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
 
         var logs = await apps.OpenLogsDialogAsync("web-stack logs");
 
+        // Then: a right-click inside it opens no menu of the page behind
         await logs.Root.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right });
         await AssertNoContextMenuOpensAsync(apps, "web-stack", "a single right-click in the logs panel");
 
+        // When: the same panel is right-clicked twice, as when selecting a word
         await logs.Root.ClickAsync(new LocatorClickOptions { Button = MouseButton.Right, ClickCount = 2 });
+        // Then: that opens no menu either
         await AssertNoContextMenuOpensAsync(apps, "web-stack", "a double right-click in the logs panel");
     }
 
     [Fact]
     public async Task Right_clicking_the_apps_area_still_opens_the_dashboard_menu()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: an empty part of the apps area is right-clicked
         // The other side of the same rule: the apps area is the dashboard menu's trigger zone, and
         // nothing about a dialog's edge should cost a right-click on an empty part of that zone.
         var menu = await apps.OpenDashboardMenuAsync();
+        // Then: that area answers with the dashboard's own menu
         (await AppsPage.MenuItem(menu, "Add shortcut").IsVisibleAsync())
             .Should().BeTrue("because the apps area still answers a right-click with its own menu");
     }
@@ -90,12 +98,15 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Context_menu_of_running_app_disables_start()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+        // When: the running card's menu is opened
         var menu = await apps.OpenCardMenuAsync("web-stack");
+        // Then: it offers only what the runtime can do to a running app
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeTrue();
         (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeFalse();
         (await AppsPage.MenuItem(menu, "Restart").IsDisabledAsync()).Should().BeFalse();
@@ -104,12 +115,15 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Context_menu_of_stopped_app_disables_stop_and_restart()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("stopped-stack", AppsPage.StoppedState);
 
+        // When: the stopped card's menu is opened
         var menu = await apps.OpenCardMenuAsync("stopped-stack");
+        // Then: it offers only what a stopped app can take
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
         (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeTrue();
         (await AppsPage.MenuItem(menu, "Restart").IsDisabledAsync()).Should().BeTrue("because restarting a stopped app would only start it");
@@ -118,11 +132,13 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Stop_then_start_transitions_state()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
 
+        // When: the card is stopped from its own menu
         var menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
         await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
@@ -134,10 +150,14 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
         // during it.
         await apps.WaitForCardIdleAsync("solo-stack");
 
+        // When: its menu is opened again once the card is idle
         menu = await apps.OpenCardMenuAsync("solo-stack");
+        // Then: it offers Start and not Stop
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
         (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeTrue();
+        // When: the card is started from that menu
         await AppsPage.MenuItem(menu, "Start").ClickAsync();
+        // Then: the card reports itself running again
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
     }
 
@@ -163,6 +183,7 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
         // anyone, only the time this test needs to read a menu.
         const int InFlightWindowMs = 4_000;
 
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
@@ -186,23 +207,28 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
             });
         });
 
+        // When: the card is stopped from the page while that request is deliberately held open
         var menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
 
         // The push, not the response: the card shows the app stopped while the page's call is still open.
         await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
 
+        // Then: the card shows the stop as still in flight
         (await apps.CardProgressBar("solo-stack").CountAsync())
             .Should().BeGreaterThan(0, "because the page's own stop request is still open");
 
+        // Then: and its menu is disabled while that call is open
         var busyMenu = await apps.OpenCardMenuAsync("solo-stack");
         (await AppsPage.MenuItem(busyMenu, "Start").IsDisabledAsync())
             .Should().BeTrue("because a second verb would act on containers this one is still acting on");
         await apps.CloseMenuAsync(busyMenu);
 
+        // When: the held request is allowed to settle
         // A window, not a state: once the call settles the same menu answers normally.
         await apps.WaitForCardIdleAsync("solo-stack");
         menu = await apps.OpenCardMenuAsync("solo-stack");
+        // Then: the same menu answers normally again
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync())
             .Should().BeFalse("because the card is idle again once the request has settled");
         await AppsPage.MenuItem(menu, "Start").ClickAsync();
@@ -212,6 +238,7 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Restart_restarts_the_app_containers()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -220,6 +247,7 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
         var cancellationToken = TestContext.Current.CancellationToken;
         var startedAtBefore = await ContainerStartedAtAsync("restart-stack-web-1", cancellationToken);
 
+        // When: the card is restarted from its menu
         var menu = await apps.OpenCardMenuAsync("restart-stack");
         await AppsPage.MenuItem(menu, "Restart").ClickAsync();
 
@@ -233,6 +261,7 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
             startedAtAfter = await ContainerStartedAtAsync("restart-stack-web-1", cancellationToken);
         }
 
+        // Then: the daemon reports a container that started later
         startedAtAfter.Should().NotBe(startedAtBefore, "because the restart action restarts the app's containers");
         await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
     }
@@ -240,14 +269,17 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Starting_stopped_app_transitions_to_running()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
 
+        // When: Start is clicked on a stopped card
         var menu = await apps.OpenCardMenuAsync("start-stack");
         (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
         await AppsPage.MenuItem(menu, "Start").ClickAsync();
+        // Then: the card reports itself running
         await apps.WaitForStateAsync("start-stack", AppsPage.RunningState);
 
         // Stop the app again so tests that expect its initial (stopped) state pass
@@ -260,11 +292,13 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Progress_bar_shows_while_stopping_app()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
 
+        // When: the card is stopped from its menu
         var menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
 
@@ -298,6 +332,7 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
 
+        // Then: the card drew an in-flight bar while the stop was in flight
         barSeen.Should().BeTrue("because the app icon shows a progress bar while the app stops");
         await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
 
@@ -311,11 +346,13 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Hovering_stopped_app_shows_play_overlay_that_starts_it()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
 
+        // When: a stopped card is hovered
         await apps.Card("start-stack").HoverAsync();
 
         var overlay = apps.CardPlayOverlay("start-stack");
@@ -329,9 +366,12 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
 
+        // Then: its play overlay is fully shown
         opacity.Should().Be("1", "because hovering a stopped app's card reveals its play overlay");
 
+        // When: that overlay is clicked
         await overlay.ClickAsync();
+        // Then: the app starts and no tab is opened
         await apps.WaitForStateAsync("start-stack", AppsPage.RunningState);
         context.Pages.Count.Should().Be(1, "because the app has no url to open");
 
@@ -345,14 +385,17 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Clicking_card_with_url_opens_new_tab()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
 
+        // When: a card that publishes a url is clicked
         // web-stack publishes 8081, so its card url is http://localhost:8081.
         var openedPage = await apps.Page.RunAndWaitForPopupAsync(() => apps.Card("web-stack").ClickAsync());
 
+        // Then: a new tab opens on that url
         await openedPage.WaitForLoadStateAsync();
         openedPage.Url.Should().StartWith("http://localhost:8081");
         await openedPage.GetByText("Welcome to nginx!").WaitForAsync();
@@ -362,6 +405,7 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Middle_clicking_card_with_url_opens_new_tab()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -375,15 +419,18 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
             "() => { window.middlePrevented = false; addEventListener('mousedown', " +
             "(event) => { if (event.button === 1) window.middlePrevented = event.defaultPrevented; }); }");
 
+        // When: that card is wheel-clicked
         // web-stack publishes 8081, so its card url is http://localhost:8081.
         var openedPage = await apps.Page.RunAndWaitForPopupAsync(
             () => apps.Card("web-stack").ClickAsync(new LocatorClickOptions { Button = MouseButton.Middle }));
 
+        // Then: the new tab opens on the same url
         await openedPage.WaitForLoadStateAsync();
         openedPage.Url.Should().StartWith("http://localhost:8081", "because the app opens in a new tab");
         await openedPage.GetByText("Welcome to nginx!").WaitForAsync();
         await openedPage.CloseAsync();
 
+        // Then: and the card suppressed the browser's autoscroll
         (await apps.Page.EvaluateAsync<bool>("() => window.middlePrevented"))
             .Should().BeTrue("because the wheel click suppresses the browser's autoscroll");
     }
@@ -391,20 +438,24 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
     [Fact]
     public async Task Clicking_card_without_url_opens_nothing()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForStateAsync("e2e-standalone", AppsPage.RunningState);
 
+        // When: a card with no url is clicked
         await apps.Card("e2e-standalone").ClickAsync();
         await Task.Delay(TimeSpan.FromMilliseconds(1500), TestContext.Current.CancellationToken);
 
+        // Then: nothing opens
         context.Pages.Count.Should().Be(1, "because the app has no url to open");
     }
 
     [Fact]
     public async Task Progress_bar_is_red_while_stopping_and_green_while_starting()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -415,15 +466,19 @@ public sealed class CardActionTests(BasicEnvironment environment, BrowserFixture
         red.Should().NotBeEmpty("because the page knows what a red fill is");
         red.Should().NotBe(green, "because red and green are different colors, so the two comparisons below can fail");
 
+        // When: the card is stopped from its menu
         var menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Stop").ClickAsync();
         var stopColor = await CaptureProgressColorAsync(apps, "solo-stack", AppsPage.StoppedState);
+        // Then: the bar it draws is red
         stopColor.Should().Be(red, "because the progress bar is red while the app stops");
         await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
 
+        // When: the card is started from its menu
         menu = await apps.OpenCardMenuAsync("solo-stack");
         await AppsPage.MenuItem(menu, "Start").ClickAsync();
         var startColor = await CaptureProgressColorAsync(apps, "solo-stack", AppsPage.RunningState);
+        // Then: the bar it draws is green
         startColor.Should().Be(green, "because the progress bar is green while the app starts");
         await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
     }

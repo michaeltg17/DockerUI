@@ -55,10 +55,12 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
     [Fact]
     public async Task A_deployment_that_holds_only_a_hash_still_signs_the_right_password_in()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
 
+        // When: the closed dashboard is asked, then signed in with the wrong password and then the right one
         using (var anonymous = await api.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken))
             anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "because a hash file still means a closed dashboard");
 
@@ -68,6 +70,7 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
         using (var login = await PostLoginAsync(api, Password, cancellationToken))
             login.StatusCode.Should().Be(HttpStatusCode.OK, "because the password hashes to the verifier the file holds");
 
+        // Then: the session the right password issued answers the app list
         using var apps = await api.GetAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
         apps.StatusCode.Should().Be(HttpStatusCode.OK, "because the session the accepted password issued is valid");
     }
@@ -75,6 +78,7 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
     [Fact]
     public async Task The_status_endpoint_names_the_hash_file_and_never_shows_the_hash()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var handler = new SocketsHttpHandler();
         using var api = new HttpClient(handler) { BaseAddress = environment.BaseUrl, Timeout = ApiTimeout };
@@ -82,7 +86,9 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
         using (var login = await PostLoginAsync(api, Password, cancellationToken))
             login.EnsureSuccessStatusCode();
 
+        // When: a signed-in caller asks where its credential comes from
         using var response = await api.GetAsync(new Uri(environment.BaseUrl, "api/auth/me"), cancellationToken);
+        // Then: the endpoint answers, and names the file and the parameters inside it
         response.StatusCode.Should().Be(HttpStatusCode.OK, "because a signed-in caller may ask where its credential comes from");
 
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -96,6 +102,7 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
         credential.GetProperty("memorySizeKiB").GetInt32().Should().Be(65_536, "because a hash file reports the work factor it was written with, not this build's default");
         credential.GetProperty("parallelism").GetInt32().Should().Be(1, "because the file's own parameters are what a sign-in is priced with");
 
+        // Then: the verifier's own bytes never come back
         body.Should().NotContain(HashDigestInFixture, "because the verifier is a credential: naming the file is enough, echoing its contents is not")
             .And.NotContain(Password, "because this deployment never held the password to begin with");
     }
@@ -149,7 +156,9 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: a password is piped to the image's hash verb
         var printed = await RunPasswordVerbAsync(environment.DashboardDirectory, HashVerb, null, Password, cancellationToken);
+        // Then: it prints a PHC string
         printed.ExitCode.Should().Be(0, "because a password was supplied and hashing it is what this verb is for");
 
         var hash = PrintedHashRegex().Match(printed.StandardOutput).Value;
@@ -157,11 +166,15 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
             $"\n--- stdout ---\n{printed.StandardOutput}" +
             $"\n--- stderr ---\n{printed.StandardError}");
 
+        // When: that hash is verified against the password it was made from
         var accepted = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, hash, Password, cancellationToken);
+        // Then: the command says ok
         accepted.ExitCode.Should().Be(0, "because the hash was made from that password");
         accepted.StandardOutput.Should().MatchRegex(@"(?m)^ok$", "because the words are what a calling script greps for, next to the exit code");
 
+        // When: the same hash is verified against a different password
         var refused = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, hash, WrongPassword, cancellationToken);
+        // Then: the command says mismatch, as a result rather than an error
         refused.ExitCode.Should().Be(1, "because a password that does not match is a result, not a broken command");
         refused.StandardOutput.Should().MatchRegex(@"(?m)^mismatch$", "because the two words are the answer a script distinguishes between");
     }
@@ -171,13 +184,16 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // Given
         // The file this scenario's dashboard signs people in against (the test above proves it accepts
         // Password), read from the host side of the same mount. One format, one reader: that is the
         // whole claim a deployment relies on when it mints its credential with '--hash-password'.
         var stored = (await File.ReadAllTextAsync(FixtureHashPath(environment.DashboardDirectory), cancellationToken)).Trim();
 
+        // When: the credential file the running dashboard verifies against is given to the verify verb
         var result = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, stored, Password, cancellationToken);
 
+        // Then: the cli accepts it, in the same words the app does
         result.ExitCode.Should().Be(0, "because the CLI and the app read one format: the hash this deployment holds is the hash '--verify-password' accepts");
         result.StandardOutput.Should().MatchRegex(@"(?m)^ok$", "because the credential file is not a format the CLI would refuse");
     }
@@ -185,19 +201,26 @@ public sealed partial class HashFileScenarioTests(AuthHashFileEnvironment enviro
     [Fact]
     public async Task Each_verb_names_the_input_it_was_not_given_rather_than_guessing_one()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the hash verb is run with nothing on stdin
         var withoutPassword = await RunPasswordVerbAsync(environment.DashboardDirectory, HashVerb, null, string.Empty, cancellationToken);
+        // Then: the usage error says where it reads the password
         withoutPassword.ExitCode.Should().Be(2, "because an empty stdin is not a password of length zero");
         (withoutPassword.StandardError + withoutPassword.StandardOutput)
             .Should().Contain("stdin", "because the fix is to pipe the password in, and that is only actionable if the message says where it reads")
             .And.Contain(HashVerb, "because the message is also the command to run");
 
+        // When: the verify verb is run without a hash
         var withoutHash = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, null, Password, cancellationToken);
+        // Then: the usage line is the answer
         withoutHash.ExitCode.Should().Be(2, "because a password cannot be checked against a hash that was not given");
         (withoutHash.StandardError + withoutHash.StandardOutput).Should().Contain(VerifyVerb, "because the usage line is the fix");
 
+        // When: the verify verb is given text that is not a hash
         var unreadableHash = await RunPasswordVerbAsync(environment.DashboardDirectory, VerifyVerb, "not-a-hash", Password, cancellationToken);
+        // Then: the message says it is not a hash, not that the password is wrong
         unreadableHash.ExitCode.Should().Be(2, "because an unreadable hash is a broken credential, not a wrong password - exit 1 already means the second");
         (unreadableHash.StandardError + unreadableHash.StandardOutput)
             .Should().Contain("not a password hash", "because the difference between a bad deployment and a bad password is the point");

@@ -57,13 +57,16 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [InlineData("join")]
     public async Task Every_card_verb_answers_the_same_404_for_a_key_that_names_no_card(string verb)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
         var cardsBefore = CardKeys(await client.GetAppsAsync(cancellationToken));
 
+        // When: each card verb is asked with a key that names no card
         using var response = await AskAsync(client, verb, MissingKey, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: every verb answers the same 404, naming the key it could not find
         problem.Status.Should().Be(404, $"because {verb} has nothing to act on");
         problem.ContentType.Should().Be("application/problem+json", "because the same document shape answers every verb");
         problem.Type.Should().Be("https://tools.ietf.org/html/rfc9110#section-15.5.5");
@@ -71,6 +74,7 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
             "because the key that was asked for is what the caller needs to correct");
         problem.Instance.Should().Be($"/api/apps/{verb}", "because the document names the endpoint that refused it");
 
+        // Then: and nothing about the card list changed
         CardKeys(await client.GetAppsAsync(cancellationToken)).Should().Equal(cardsBefore,
             "because asking for a card that does not exist did not make one, hide one or move one");
     }
@@ -86,12 +90,15 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [InlineData("web-stack", "is an app name, not a card key")]
     public async Task A_value_that_cannot_be_a_card_key_is_refused_with_the_grammar(string appValue, string? expectedDetail)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
+        // When: the stop verb is asked with that value
         using var response = await client.StopAppAsync(appValue, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: it is refused as a key that cannot exist, before any lookup
         problem.Status.Should().Be(400);
         problem.ContentType.Should().Be("application/problem+json");
 
@@ -110,17 +117,21 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [Fact]
     public async Task Splitting_a_card_that_is_not_a_compose_stack_is_refused_as_such()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
         var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
 
+        // When: that card is asked to be split
         using var response = await client.SplitAppAsync(StandaloneKey, """{ "services": ["anything"] }""", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the refusal says the card itself cannot be split
         problem.Status.Should().Be(409, "because the card itself cannot be split, whatever is asked of it");
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be($"The app '{StandaloneKey}' is not a compose stack and cannot be split.");
 
+        // Then: and the settings file is as it was
         (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore,
             "because a split that was refused left the settings file as it found it");
     }
@@ -130,17 +141,21 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [InlineData("""{ "services": [] }""")]
     public async Task Splitting_nothing_out_of_a_stack_is_refused(string body)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
         var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
 
+        // When: a split with no services in it is asked for
         using var response = await client.SplitAppAsync(StackKey, body, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the refusal says the service list is empty
         problem.Status.Should().Be(400);
         problem.Detail.Should().Be("The 'services' list must not be empty.",
             "because a split with no services in it is a request that asks for nothing");
 
+        // Then: and the settings file is as it was
         (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore);
     }
 
@@ -150,18 +165,22 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [InlineData("""{ "services": ["no-such-service"] }""", 404, "The service 'no-such-service' was not found in the stack 'web-stack'.")]
     public async Task Splitting_a_service_the_stack_does_not_have_says_which_part_was_wrong(string body, int expectedStatus, string expectedDetail)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
         var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
 
+        // When: that split is asked for
         using var response = await client.SplitAppAsync(StackKey, body, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer names which part of the request was wrong
         problem.Status.Should().Be(expectedStatus,
             "because a name that is empty is a bad request and a name the stack does not have is a missing one");
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be(expectedDetail);
 
+        // Then: and no part of it was written
         (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore,
             "because half of a split was not written either");
     }
@@ -169,6 +188,7 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [Fact]
     public async Task Splitting_a_service_that_is_already_split_says_so_instead_of_writing_it_twice()
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
@@ -179,13 +199,16 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
         {
             var splitsAfterFirst = await SplitsInSettingsAsync(cancellationToken);
 
+            // When: the same service is split out again
             using var again = await client.SplitAppAsync(StackKey, """{ "services": ["nginx"] }""", cancellationToken);
             var problem = await ScenarioApiClient.ReadProblemAsync(again, cancellationToken);
 
+            // Then: the answer says it is already its own card
             problem.Status.Should().Be(409, "because the service is already its own card");
             problem.ContentType.Should().Be("application/problem+json");
             problem.Detail.Should().Be("The service 'nginx' is already split out of the stack 'web-stack'.");
 
+            // Then: and the file still lists it once
             (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsAfterFirst,
                 "because a repeated split did not list the service twice");
         }
@@ -200,17 +223,21 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [InlineData(StandaloneKey, "The app 'Docker:Container:e2e-standalone' is not a split part and cannot be joined.")]
     public async Task Joining_a_card_that_is_not_a_split_part_names_the_card_it_was_asked_to_join(string cardKey, string expectedDetail)
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
         var splitsBefore = await SplitsInSettingsAsync(cancellationToken);
 
+        // When: that card is asked to be joined
         using var response = await client.JoinAppAsync(cardKey, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the refusal names the card that is already whole
         problem.Status.Should().Be(409, "because the card is whole, so there is nothing to bring back");
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be(expectedDetail);
 
+        // Then: and no split of anything changed
         (await SplitsInSettingsAsync(cancellationToken)).Should().Equal(splitsBefore,
             "because a join that made no sense changed no split of anything");
     }
@@ -226,12 +253,15 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     public async Task A_body_that_is_not_JSON_is_answered_with_what_the_reader_made_of_it(string body)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        // Given
         using var client = new ScenarioApiClient(environment);
         var entryBefore = await AppEntryInSettingsAsync(StackKey, cancellationToken);
 
+        // When: that body is sent to a card's settings verb
         using var response = await client.SetAppSettingsAsync(StackKey, body, cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the answer says the body is the problem and why the reader refused it
         problem.Status.Should().Be(400);
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().NotBeNullOrWhiteSpace("because the reason the body could not be read is the answer");
@@ -240,6 +270,7 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
         problem.Detail.Should().Contain("BytePositionInLine",
             "because the JSON reader's own reason is joined in, which is what turns 'bad request' into a fixable line");
 
+        // Then: and the card's entry in the file is unchanged
         (await AppEntryInSettingsAsync(StackKey, cancellationToken)).Should().Be(entryBefore,
             "because a body nobody could read changed nothing about the card");
     }
@@ -261,19 +292,23 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     public async Task A_card_url_that_is_not_an_address_is_refused_with_the_shortcut_rule(string url)
 #pragma warning restore CA1054
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
         var entryBefore = await AppEntryInSettingsAsync(StackKey, cancellationToken);
 
+        // When: that value is sent as a card's url
         using var response = await client.SetAppSettingsAsync(StackKey, $$"""{ "url": "{{url}}" }""", cancellationToken);
         var problem = await ScenarioApiClient.ReadProblemAsync(response, cancellationToken);
 
+        // Then: the same sentence that refuses a shortcut url refuses it
         problem.Status.Should().Be(400, "because a card that opens nothing is a card the grid cannot open");
         problem.ContentType.Should().Be("application/problem+json");
         problem.Detail.Should().Be("The app url must be an absolute URL, e.g. https://example.com.",
             "because the rule is shared with shortcuts and names what was refused, not the caller's grammar");
         problem.Instance.Should().Be("/api/apps/settings");
 
+        // Then: and nothing reached the card or its file
         (await AppEntryInSettingsAsync(StackKey, cancellationToken)).Should().Be(entryBefore,
             "because a url that was refused never reached the card or its settings file");
     }
@@ -291,6 +326,7 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     public async Task A_blank_card_url_clears_the_override_instead_of_being_refused(string urlMember)
 #pragma warning restore CA1054
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
@@ -299,12 +335,16 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
         (await AppEntryInSettingsAsync(StackKey, cancellationToken))
             .Should().Contain("https://example.com/clear-me", "because the override that is about to be cleared is in the file");
 
+        // When: that blank member is sent for a card that has an override
         using var response = await client.SetAppSettingsAsync(StackKey, $$"""{ "url": {{urlMember}} }""", cancellationToken);
+        // Then: clearing an override is accepted, not refused
         response.StatusCode.Should().Be(HttpStatusCode.NoContent, "because clearing an override is an answer, not a rejection");
 
+        // Then: the Url member is gone from the file
         (await AppEntryInSettingsAsync(StackKey, cancellationToken))
             .Should().NotContain("\"Url\"", "because an empty url means the card goes back to what its runtime resolves");
 
+        // Then: and the card reports no url override
         var card = (await client.GetAppsAsync(cancellationToken)).EnumerateArray()
             .First(app => string.Equals(app.GetProperty("key").GetString(), StackKey, StringComparison.Ordinal));
         (card.TryGetProperty("urlOverride", out var urlOverride) && urlOverride.ValueKind != JsonValueKind.Null)
@@ -324,17 +364,21 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     public async Task A_card_url_is_stored_as_the_text_that_was_sent(string url, string expected)
 #pragma warning restore CA1054
     {
+        // Given
         var cancellationToken = TestContext.Current.CancellationToken;
         using var client = new ScenarioApiClient(environment);
 
         try
         {
+            // When: that value is sent as the card's url
             using var response = await client.SetAppSettingsAsync(StackKey, $$"""{ "url": "{{url}}" }""", cancellationToken);
             response.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
+            // Then: the file holds the text that was sent
             (await AppEntryInSettingsAsync(StackKey, cancellationToken))
                 .Should().Contain($$"""{{expected}}""", "because the settings file holds what a person wrote, not a parsed copy of it");
 
+            // Then: and the card reports the same text as its override
             var card = (await client.GetAppsAsync(cancellationToken)).EnumerateArray()
                 .First(app => string.Equals(app.GetProperty("key").GetString(), StackKey, StringComparison.Ordinal));
             card.GetProperty("urlOverride").GetString().Should().Be(expected,

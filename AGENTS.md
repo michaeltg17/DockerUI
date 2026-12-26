@@ -5,6 +5,12 @@ live state, plus start/stop/restart. .NET 11 minimal API (serves the React
 SPA) + Vite/React/TypeScript frontend, communicating with the Docker daemon
 through its socket.
 
+## Repository specs
+
+The base rules this project starts from are copied in `specs/`: read `specs/` before changing anything.
+The copy is this project's authoritative version (`specs/core.md` §1–§3), so a rule that does not fit
+here is narrowed or dropped *in that file*, with one line saying why.
+
 ## Layout
 
 - `api/` — the .NET solution (`DockerUI.slnx`) and its build/SDK config

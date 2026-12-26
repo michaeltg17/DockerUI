@@ -3,7 +3,7 @@
     <!-- Docker -->
     <PackageVersion Include="Docker.DotNet" Version="3.125.15" />
     <!-- Kubernetes -->
-    <PackageVersion Include="KubernetesClient" Version="21.0.8" />
+    <PackageVersion Include="KubernetesClient" Version="21.0.41" />
     <!--
       YamlDotNet is KubernetesClient's dependency, not ours. It is pinned here to the patched
       release of GHSA-r5w3-c3gf-w53h (recursive node hashing in YamlMappingNode.GetHashCode is
@@ -15,20 +15,20 @@
     <!-- Discovery -->
     <PackageVersion Include="Haukcode.Mdns" Version="1.1.24" />
     <!-- Fuzzy matching -->
-    <PackageVersion Include="Raffinert.FuzzySharp" Version="6.0.2" />
+    <PackageVersion Include="Raffinert.FuzzySharp" Version="7.0.2" />
     <!-- Password hashing (Argon2id, the PHC 'argon2id' function) -->
     <PackageVersion Include="Konscious.Security.Cryptography.Argon2" Version="1.3.1" />
     <!-- Microsoft -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
     <!-- Serilog -->
-    <PackageVersion Include="Serilog" Version="4.4.0" />
-    <PackageVersion Include="Serilog.AspNetCore" Version="11.0.0" />
-    <PackageVersion Include="Serilog.Expressions" Version="5.0.0" />
-    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageVersion Include="Serilog" Version="4.4.2" />
+    <PackageVersion Include="Serilog.AspNetCore" Version="11.0.1" />
+    <PackageVersion Include="Serilog.Expressions" Version="5.1.1" />
+    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.2" />
   </ItemGroup>
 </Project>

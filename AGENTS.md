@@ -635,6 +635,24 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   resolve. `ci/selftest-coverage-inputs.sh` (run from `ci.sh`) tests the audit over fixture
   trees - complete, one half missing, present-but-unusable - because nothing in the e2e suite
   runs after the suite.
+- **E2E: the browser coverage rides on the Playwright client's internals, and those move.**
+  The .NET client has no coverage API, so `PageCoverageChannel` reaches the page object's internal
+  `_channel` and sends `startJSCoverage`/`stopJSCoverage` through `Channel.CallAsync(string method,
+  object params, TimeoutOptions)` — the call every generated client method funnels into. That seam,
+  not the connection method, is what a call must go through: measured against the packages in the
+  NuGet cache, 1.65 (`Microsoft.Playwright.Transport`) also had a generic
+  `Task<T> Connection.SendMessageToServerAsync(ChannelOwner, string, Dictionary<string,object>, bool, TimeSpan?)`
+  that answered with the reply's JSON, and 1.66 (internals renamed to `Microsoft.Playwright.Impl`)
+  has no generic overload, asserts that the call runs on the connection's dispatcher thread, and
+  validates every reply into a typed protocol object — so a reply is now written back out with the
+  camelCase names the driver puts on the wire (`startOffset`/`endOffset`/`count`), which are the
+  names `v8-to-istanbul` reads. The bridge stays best-effort on purpose: no test may depend on
+  coverage. What is *not* best-effort is the measurement. Calling the old connection method is
+  exactly what made the browser half of the coverage disappear for four days when `d84acb4` (#309)
+  raised `Microsoft.Playwright` 1.65.1 → 1.66.1 — the local `*.v8.json` dumps stop there, every page
+  logged one `NotSupportedException` into output nobody prints on a green run, and the Sonar new-code
+  number fell with it (#313). The audit above is what turns that into a failed run rather than a
+  statistic, and it is why the bridge may stay best-effort.
 - **The workflows are source, and CI lints them.** `.github/workflows/workflows-lint.yml` is a
   one-job workflow: `zizmorcore/zizmor-action` over `.github/` — both workflows,
   `.github/actions/release-notes/action.yml` and `.github/dependabot.yml` are collected — and its

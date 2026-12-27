@@ -21,6 +21,12 @@ bash ci/selftest-release-shell.sh
 # run that has a SONAR_TOKEN - which is not this run unless CI passed one in.
 bash ci/selftest-sonar-upload.sh
 
+# The coverage audit is the one part of the coverage window that decides something (a missing
+# report fails the run), and the e2e suite cannot reach it: it runs after the suite, over the
+# files the suite left. These cases build those files - a complete tree, an empty one, a
+# report whose paths were never rewritten - and run the audit block taken out of ci.sh.
+bash ci/selftest-coverage-inputs.sh
+
 # SonarQube Cloud analysis wraps the build steps (the C# analysis rides on the
 # dotnet builds, ui/**.ts(x) is picked up by multi-language analysis). Without
 # SONAR_TOKEN the pipeline behaves exactly as before. The scanner runs both
@@ -158,8 +164,15 @@ for scenario in e2e/scenarios/*/; do
   mkdir -p "${scenario}coverage"
 done
 find e2e/scenarios -type d -name coverage -exec chown 1000:1000 {} +
-# Session reports from an earlier local run must not leak into this one.
+# Nothing collected later may be an artifact of an earlier run. That rule used to cover only
+# the scenario mounts; the collected side of the same measurement was never cleared, so a
+# local run handed the scanner an ui.lcov it had not produced (measured on one tree: the only
+# ui.lcov present was 26 days old, and the browser dumps beside it a week old - the audit
+# below would have reported both as this build's UI coverage).
 find e2e/scenarios -path '*/coverage/*' -name '*.cobertura.xml' -delete
+rm -rf e2e/coverage/api e2e/coverage/assets
+find e2e/coverage -mindepth 2 -maxdepth 2 -type f \( -name '*.v8.json' -o -name 'coverage-error.txt' \) -delete
+rm -f e2e/coverage/ui.lcov
 
 echo
 echo "E2E: detecting the daemon socket's group."
@@ -182,7 +195,8 @@ echo "E2E: collecting coverage reports."
 # ./coverage mount on compose down - one session-N file per dashboard container, since test
 # classes recycle their scenario's environment; the browser dumps the suite wrote land
 # under e2e/coverage/.
-# Coverage collection is diagnostics: failures warn but never fail the pipeline.
+# Coverage collection is diagnostics: a step that cannot run warns and carries on, and the
+# audit at the end of this block is what decides whether the run can report a number.
 mkdir -p e2e/coverage/api
 for file in e2e/scenarios/*/coverage/*.cobertura.xml; do
   [[ -e "${file}" ]] || continue
@@ -204,16 +218,74 @@ for file in e2e/scenarios/*/coverage/*.cobertura.xml; do
 done
 
 if docker image inspect docker-ui-local:latest > /dev/null 2>&1; then
-  # The source maps from the very artifact the tests ran against.
-  container="$(docker create docker-ui-local:latest)"
-  docker cp "${container}":/app/wwwroot/assets e2e/coverage/assets
-  docker rm "${container}" > /dev/null
-  npm ci --prefix e2e/coverage --no-audit --no-fund --ignore-scripts \
-    && node e2e/coverage/convert.mjs \
-    || echo "E2E: UI coverage conversion failed; continuing without ui.lcov." >&2
+  # The source maps from the very artifact the tests ran against. Best effort like the rest
+  # of the collection: a step that cannot run is reported by the audit below, not by the
+  # shell's own exit - 'warn but never fail' has to hold for every step here, not only for
+  # the converter.
+  if container="$(docker create docker-ui-local:latest)"; then
+    docker cp "${container}":/app/wwwroot/assets e2e/coverage/assets \
+      || echo "E2E: could not copy /app/wwwroot/assets out of the e2e image; no ui.lcov can be built." >&2
+    docker rm "${container}" > /dev/null || true
+    npm ci --prefix e2e/coverage --no-audit --no-fund --ignore-scripts \
+      && node e2e/coverage/convert.mjs \
+      || echo "E2E: UI coverage conversion failed; continuing without ui.lcov." >&2
+  else
+    echo "E2E: could not create a container from docker-ui-local:latest to copy the built assets from." >&2
+  fi
 else
   echo "E2E: docker-ui-local image not found; skipping UI coverage." >&2
 fi
+
+# --- coverage inputs (begin) ---
+echo
+# Counting what was collected is the part this run used to skip. Both reports are the whole
+# of every coverage measure in the analysis, and a report that never arrived reads as zero -
+# so the quality gate judges a picture this build never drew. Measured: one CI run failed
+# with 'new_coverage = 78.2 (needs LT 80)' because no browser dump had been written and the
+# UI was scored as uncovered; the only line saying so was a converter note in the middle of
+# the suite's own output ('ui coverage: no .v8.json dumps under e2e/coverage'), and the run
+# still printed 'All CI checks passed' for its own checks.
+cobertura_reports=$(find e2e/coverage/api -type f -name '*.cobertura.xml' 2>/dev/null | wc -l)
+# A collected report whose class filenames still name the e2e image's build dir is present
+# but unreadable: the Cobertura importer resolves each filename as a real path on this
+# machine, so it imports nothing - the same hole as a missing file, and the failure mode
+# AGENTS.md records for this very rewrite.
+unresolved_reports=$(grep -rl 'filename="/src/' e2e/coverage/api 2>/dev/null | wc -l)
+browser_dumps=$(find e2e/coverage -mindepth 2 -maxdepth 2 -type f -name '*.v8.json' | wc -l)
+ui_lcov=absent
+[[ -s e2e/coverage/ui.lcov ]] && ui_lcov=present
+echo "Coverage inputs: C# session reports=${cobertura_reports} with unresolved paths=${unresolved_reports} browser dumps=${browser_dumps} ui.lcov=${ui_lcov}"
+
+coverage_missing=0
+if [[ "${cobertura_reports}" -eq 0 ]]; then
+  echo "ERROR: no C# coverage session report was collected. Every scenario's dashboard runs under the dotnet-coverage collector (the collector entrypoint of the e2e-runtime image), which flushes one report per container into that scenario's coverage mount; none means the dashboards ran unmeasured." >&2
+  coverage_missing=1
+fi
+if [[ "${unresolved_reports}" -gt 0 ]]; then
+  echo "ERROR: ${unresolved_reports} collected report(s) still name /src/api/ paths - Sonar's Cobertura importer resolves real filesystem paths and would match none of them." >&2
+  coverage_missing=1
+fi
+if [[ "${browser_dumps}" -eq 0 ]]; then
+  # The suite's own reason, if it had one: a browser session that could not arm or stop
+  # JavaScript coverage writes what failed next to the dumps it did not write.
+  for note in e2e/coverage/*/coverage-error.txt; do
+    [[ -e "${note}" ]] || continue
+    echo "       $(<"${note}")" >&2
+  done
+  echo "ERROR: no browser coverage dump (.v8.json) was written, so every ui/src file is measured as uncovered." >&2
+  coverage_missing=1
+elif [[ "${ui_lcov}" == absent ]]; then
+  echo "ERROR: ${browser_dumps} browser dump(s) were written but the conversion produced no ui.lcov - the built assets or their source maps did not resolve to any ui/src file." >&2
+  coverage_missing=1
+fi
+
+if [[ "${coverage_missing}" -ne 0 ]]; then
+  # A missing input is a failed check, not a note in the log: this script's coverage half
+  # exists to measure the product, and a run that measured part of it cannot report a
+  # coverage number at all. The other checks still run; the decision is taken at the end.
+  echo "Coverage: incomplete - this run cannot report a coverage number." >&2
+fi
+# --- coverage inputs (end) ---
 
 echo
 echo "Lighthouse: bringing up the lighthouse scenario."
@@ -268,7 +340,8 @@ done
 
 # The sonar window closes after every build that feeds it, even when the
 # Lighthouse audit failed - the upload and quality gate still stand.
-if sonar_enabled; then
+# One exception: a run the coverage audit called incomplete does not upload at all.
+if sonar_enabled && [[ "${coverage_missing}" -eq 0 ]]; then
   echo
   echo "SonarQube Cloud: uploading analysis results."
   sonar_end_log="$(mktemp)"
@@ -381,6 +454,18 @@ if sonar_enabled; then
       exit 1
     fi
   fi
+elif sonar_enabled; then
+  # The gate's coverage conditions are built from exactly the reports the audit above
+  # counted. Uploading an analysis whose UI half (or C# half) is empty puts a coverage
+  # number on the server this build never measured, and makes that number the baseline
+  # the next run is compared against - so the analysis is not uploaded and the run is
+  # red for the reason the audit printed.
+  echo "SonarQube Cloud: not uploading - a coverage report is missing, so every coverage measure in this analysis would be built from what was not measured." >&2
+fi
+
+if [[ "${coverage_missing}" -ne 0 ]]; then
+  echo "Coverage: the run failed because a coverage report this build should have produced is missing; the counts and the reasons are above." >&2
+  exit 1
 fi
 
 if [[ "${lighthouse_exit}" -ne 0 ]]; then

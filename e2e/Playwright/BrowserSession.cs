@@ -86,13 +86,16 @@ public sealed class BrowserSession : IAsyncDisposable
         await context.DisposeAsync();
     }
 
+    const string StartCoverageCommand = "startJSCoverage";
+    const string StopCoverageCommand = "stopJSCoverage";
+
     // The .NET client has no coverage API, so the driver's Page channel commands
     // are driven directly (see PageCoverageChannel).
     async Task StartJsCoverageAsync(IPage page)
     {
         try
         {
-            await PageCoverageChannel.SendAsync(page, "startJSCoverage");
+            await PageCoverageChannel.SendAsync(page, StartCoverageCommand);
             coveragePages.Add(page);
         }
 #pragma warning disable CA1031 // Coverage capture is diagnostics; tests run fine without it.
@@ -100,31 +103,41 @@ public sealed class BrowserSession : IAsyncDisposable
 #pragma warning restore CA1031
         {
             logger.Warning(exception, "Failed to start JavaScript coverage for a page");
+            JsCoverageDump.ReportUnavailable(
+                environment.ScenarioName,
+                $"JavaScript coverage could not be armed: {exception.GetType().Name}: {exception.Message}");
         }
     }
 
     async Task CollectJsCoverageAsync()
     {
+        // No page had coverage armed; the reason for that is already recorded.
         if (coveragePages.Count == 0)
             return;
 
         var stopResponses = new List<JsonElement>(coveragePages.Count);
+        var refusedPages = 0;
 
         foreach (var page in coveragePages)
         {
             try
             {
-                stopResponses.Add(await PageCoverageChannel.SendAsync(page, "stopJSCoverage"));
+                stopResponses.Add(await PageCoverageChannel.SendAsync(page, StopCoverageCommand));
             }
 #pragma warning disable CA1031 // A page closed before disposal loses only its own coverage.
             catch (Exception exception) when (exception is PlaywrightException or NotSupportedException)
 #pragma warning restore CA1031
             {
-                continue;
+                refusedPages += 1;
             }
         }
 
-        JsCoverageDump.Write(environment.ScenarioName, stopResponses);
+        if (JsCoverageDump.Write(environment.ScenarioName, stopResponses))
+            return;
+
+        JsCoverageDump.ReportUnavailable(
+            environment.ScenarioName,
+            $"JavaScript coverage captured no script: {refusedPages} of {coveragePages.Count} page(s) refused '{StopCoverageCommand}'.");
     }
 
     // Dispose runs on the test thread (await using), where the shared sink still targets

@@ -608,6 +608,33 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   `ci/selftest-sonar-upload.sh` (run from `ci.sh`) stubs the scanner and runs the
   block taken out of `ci.sh` - a refused upload fails, the refusal names the
   setting, an accepted upload carries on to the gate.
+- **A coverage report is either this run's, or its absence is named.** Two rules, both
+  because a measurement that quietly produced nothing is worse than one that failed.
+  *Nothing collected may be stale*: every path the analysis reads is cleared before the
+  scenarios start - the scenario `coverage/` mounts always were, and now `e2e/coverage/api`,
+  `e2e/coverage/assets`, the browser dumps and `ui.lcov` too. A stale file is
+  indistinguishable from a fresh one in a log, and measured on one local tree the only
+  `e2e/coverage/assets` present was from 2026-11-24 while that tree's own dumps named
+  `index-CQZXimBC.js` from a December build, so nothing mapped: a bundle's name is its
+  content hash, so a mismatch is the normal case, not a rare one.
+  *A missing input fails the run*: after the suite `ci.sh` counts both inputs and prints the
+  counts (`Coverage inputs: C# session reports=... with unresolved paths=... browser dumps=...
+  ui.lcov=...`); a zero, or a collected report whose `<class filename>` still names the e2e
+  image's `/src/api` build dir (the importer resolves real paths, so it matches none), is an
+  ERROR, the Sonar upload is skipped, and the run ends red. The case this is for: run
+  `51916579629` passed all 255 tests (`Skipped: 0`), and its `build` check was red on
+  `ERROR: new_coverage = 78.2 (needs LT 80)` because no browser dump had been written and the
+  whole UI was scored as uncovered - the only line naming that was `convert.mjs`'s note in
+  the middle of the e2e output, and the gate's answer was a number nobody had measured.
+  Related, for the same reason: a browser session that cannot arm or stop JavaScript coverage
+  writes **no** dump (an empty file would be counted as coverage) and records the reason in
+  `e2e/coverage/<scenario>/coverage-error.txt`, which the audit prints - that note is the only
+  way that failure reaches a CI log, since the fixture logs it to xunit test output and a
+  green run never prints test output. `convert.mjs` likewise writes no report rather than an
+  empty one when no script maps to a `ui/src` file, and names the bundle names it could not
+  resolve. `ci/selftest-coverage-inputs.sh` (run from `ci.sh`) tests the audit over fixture
+  trees - complete, one half missing, present-but-unusable - because nothing in the e2e suite
+  runs after the suite.
 - **The workflows are source, and CI lints them.** `.github/workflows/workflows-lint.yml` is a
   one-job workflow: `zizmorcore/zizmor-action` over `.github/` — both workflows,
   `.github/actions/release-notes/action.yml` and `.github/dependabot.yml` are collected — and its

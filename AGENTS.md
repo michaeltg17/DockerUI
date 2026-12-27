@@ -634,7 +634,16 @@ docker run --rm --network host -w <ws> -v <ws>:<ws> \
   empty one when no script maps to a `ui/src` file, and names the bundle names it could not
   resolve. `ci/selftest-coverage-inputs.sh` (run from `ci.sh`) tests the audit over fixture
   trees - complete, one half missing, present-but-unusable - because nothing in the e2e suite
-  runs after the suite.
+  runs after the suite. It extracts that block between the audit's own marker comments and runs
+  it under the shell options read out of `ci.sh`, never options copied into the test, and that
+  second half is what the first version of the test was missing: the audit ended run
+  `52080735054` with exit 1 and **no count printed at all**, because `grep -l` exits 1 when no
+  file matches (which is the healthy case), under `set -euo pipefail` that is the pipeline's
+  status, and under `set -e` that ends the run. The counts now carry `|| true` inside the
+  command substitution, and with the block run under `-e` an audit that dies before it speaks
+  fails the test. (A top-level `[[ -s file ]] && var=present` would *not* have ended the run -
+  bash exempts every command but the last of an and list - so the `if` there is readability,
+  not a fix.)
 - **E2E: the browser coverage rides on the Playwright client's internals, and those move.**
   The .NET client has no coverage API, so `PageCoverageChannel` reaches the page object's internal
   `_channel` and sends `startJSCoverage`/`stopJSCoverage` through `Channel.CallAsync(string method,

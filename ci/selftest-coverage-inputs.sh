@@ -5,7 +5,11 @@
 # meant to catch was green at every step: no browser dump had been written, so the UI was
 # scored as uncovered, and the quality gate failed on a coverage number nobody had measured.
 # The block is taken out of ci.sh by its own two marker comments, so this tests the text CI
-# runs rather than a copy of it. Run from anywhere: bash ci/selftest-coverage-inputs.sh
+# runs rather than a copy of it. It is then run under the shell options ci.sh sets, which is
+# the other half of testing that text: the audit ended a real run with exit 1 and no output
+# at all because pipefail turns a no-match 'grep -l' into a failed pipeline and 'set -e'
+# turns that into the end of the script, and this harness did not see it while it ran the
+# block without -e. Run from anywhere: bash ci/selftest-coverage-inputs.sh
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +26,15 @@ if [[ ! -s "${block}" ]]; then
   exit 1
 fi
 echo "extracted $(wc -l <"${block}") lines from ci.sh"
+
+# Read, never restate: an option list copied here is one that drifts from the script it
+# claims to test, and that gap is exactly what this case now catches.
+shell_opts=$(sed -n 's/^set -\([^ ]*\) \(.*\)$/\1 \2/p' "${root}/ci.sh" | head -1)
+if [[ -z "${shell_opts}" ]]; then
+  echo "FAIL could not read the shell options from ci.sh - did its 'set -…' line change?" >&2
+  exit 1
+fi
+echo "the audit runs under: set -${shell_opts}"
 
 fail=0
 
@@ -58,6 +71,7 @@ run_case() {
     {
       cd "$(mktemp -d)" || exit 9
       eval "${fixture}"
+      set -${shell_opts}
       source "${block}"
       echo "AUDIT_FLAG=${coverage_missing}"
     } 2>&1

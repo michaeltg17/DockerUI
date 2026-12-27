@@ -245,15 +245,28 @@ echo
 # UI was scored as uncovered; the only line saying so was a converter note in the middle of
 # the suite's own output ('ui coverage: no .v8.json dumps under e2e/coverage'), and the run
 # still printed 'All CI checks passed' for its own checks.
-cobertura_reports=$(find e2e/coverage/api -type f -name '*.cobertura.xml' 2>/dev/null | wc -l)
+# A count has to survive the answer zero. 'find' exits 1 for a directory that is not there
+# and 'grep -l' exits 1 when no file matches - both are answers this audit asks for - and
+# under this script's 'set -euo pipefail' a failing member is the pipeline's own status, so
+# the run used to end here with exit 1 and no count printed at all (measured on run
+# 52080735054: the converter had just written ui.lcov and the step died one second later
+# saying nothing, and the selftest below did not see it because it ran this block without
+# -e). '|| true' is what makes an empty answer a number rather than a verdict; a command
+# substitution's status is the assignment's, so the '|| true' belongs inside it.
+cobertura_reports=$(find e2e/coverage/api -type f -name '*.cobertura.xml' 2>/dev/null | wc -l || true)
 # A collected report whose class filenames still name the e2e image's build dir is present
 # but unreadable: the Cobertura importer resolves each filename as a real path on this
 # machine, so it imports nothing - the same hole as a missing file, and the failure mode
 # AGENTS.md records for this very rewrite.
-unresolved_reports=$(grep -rl 'filename="/src/' e2e/coverage/api 2>/dev/null | wc -l)
-browser_dumps=$(find e2e/coverage -mindepth 2 -maxdepth 2 -type f -name '*.v8.json' | wc -l)
+unresolved_reports=$(grep -rl 'filename="/src/' e2e/coverage/api 2>/dev/null | wc -l || true)
+browser_dumps=$(find e2e/coverage -mindepth 2 -maxdepth 2 -type f -name '*.v8.json' | wc -l || true)
 ui_lcov=absent
-[[ -s e2e/coverage/ui.lcov ]] && ui_lcov=present
+# An if, not '[[ -s … ]] && ui_lcov=present': the short-circuit does not end the run (bash
+# exempts the first command of an and list), but the condition this line checks is the one
+# the audit below turns into a message, and it reads as that condition.
+if [[ -s e2e/coverage/ui.lcov ]]; then
+  ui_lcov=present
+fi
 echo "Coverage inputs: C# session reports=${cobertura_reports} with unresolved paths=${unresolved_reports} browser dumps=${browser_dumps} ui.lcov=${ui_lcov}"
 
 coverage_missing=0

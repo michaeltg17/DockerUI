@@ -11,16 +11,23 @@ namespace E2E.Playwright;
 /// coverage surface and the raw CDP Coverage domain is closed to client sessions, so the
 /// commands go through the page object's internal channel, reached by reflection.
 ///
-/// That seam is internal, and it moves. Measured against the packages in the NuGet cache:
-/// 1.65 (<c>Microsoft.Playwright.Transport</c>) answered a generic
-/// <c>Connection.SendMessageToServerAsync&lt;JsonElement&gt;(channel, method, dictionary, keepNulls, timeout)</c>
-/// with the JSON of the reply; 1.66 (internals renamed to <c>Microsoft.Playwright.Impl</c>)
-/// has no generic overload at all, requires a call to run on the connection's dispatcher
-/// thread, and validates every reply into a typed protocol object before the caller sees it.
-/// The one seam both architectures keep is the call every generated client method funnels
-/// into: <c>Channel.CallAsync(method, params, TimeoutOptions)</c>. That is the one driven
-/// here - it does the parameter validation, the call bookkeeping and the hop onto the
-/// dispatcher thread, which the bare connection method no longer does.
+/// That seam is internal and it moves, so it was read off the package rather than assumed -
+/// measured against the two versions in the NuGet cache:
+/// <list type="bullet">
+///   <item>1.65 (<c>Microsoft.Playwright.Transport</c>): no protocol <c>Channel</c> class at
+///   all, and a generic
+///   <c>Connection.SendMessageToServerAsync&lt;JsonElement&gt;(channel, method, dictionary, keepNulls, timeout)</c>
+///   that answered with the JSON of the reply;</item>
+///   <item>1.66 (<c>Microsoft.Playwright.Impl</c>): a generated <c>Protocol.Channel</c> per
+///   channel type, no generic connection method, a connection method that asserts the call
+///   runs on the connection's dispatcher thread, and a reply that is validated into a typed
+///   protocol object before the caller sees it.</item>
+/// </list>
+/// What is called here is the seam the 1.66 client builds its own API on:
+/// <c>Channel.CallAsync(method, params, TimeoutOptions)</c>, which every generated channel
+/// method funnels into and which therefore owns the parameter validation, the call
+/// bookkeeping and the hop onto the dispatcher thread. Calling the bare connection method
+/// would be a second, unvalidated way in - and 1.66 would refuse it off the thread.
 ///
 /// Because a 1.66 reply arrives typed rather than as JSON, it is written back out with
 /// camelCase names: those are the names the driver itself puts on the wire (the reply's

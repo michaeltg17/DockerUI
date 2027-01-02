@@ -1,13 +1,14 @@
-using Api.Features.Apps;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Endpoints;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
-using Api.Exceptions;
+using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Endpoints;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.SignalR;
-using Api.Domain;
+using DockerUI.Api.Domain;
 
-namespace Api.Features.Shortcuts
+namespace DockerUI.Api.Features.Shortcuts
 {
     /// <summary>
     /// Shared shortcut operations: input validation, persistence via <see cref="ShortcutStore"/>,
@@ -22,18 +23,29 @@ namespace Api.Features.Shortcuts
     {
         public IReadOnlyList<Shortcut> GetAll() => store.Load();
 
-        public async Task<IReadOnlyList<Shortcut>> CreateAsync(Shortcut input, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<Shortcut>> CreateAsync(Shortcut input, int? color, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(input);
             var name = ValidateName(input.Name);
             var url = ValidateUrl(input.Url);
+            var hue = ValidateHue(color);
             var shortcuts = store.Load().ToList();
 
             if (shortcuts.Any(shortcut => string.Equals(shortcut.Name, name, StringComparison.OrdinalIgnoreCase)))
                 throw new ConflictException($"A shortcut named '{name}' already exists.");
 
-            shortcuts.Add(new Shortcut(name, url, NormalizeIcon(input.Icon), Color: input.Color ?? AppCatalog.RandomIconHue()));
-            return await SaveAndBroadcastAsync(shortcuts, cancellationToken).ConfigureAwait(false);
+            shortcuts.Add(new Shortcut(name, url, NormalizeIcon(input.Icon)));
+
+            // The card this link becomes only exists once the link is saved, which is why its color is
+            // written here and not by the card-settings verb: that one addresses a card by its key. The
+            // broadcast comes after both writes, so the new card appears already wearing what was chosen.
+            store.Save(shortcuts);
+
+            if (hue is { } chosenHue)
+                settingsStore.SaveAppSettings(AppKey.Shortcut(name), null, null, null, new SettingsMember<int?>(chosenHue));
+
+            await AppsEndpointsBroadcast.BroadcastAsync(appService, hub, monitor, cancellationToken).ConfigureAwait(false);
+            return shortcuts;
         }
 
         public async Task<IReadOnlyList<Shortcut>> UpdateAsync(string name, Shortcut input, CancellationToken cancellationToken)
@@ -53,6 +65,12 @@ namespace Api.Features.Shortcuts
                     .Any(shortcut => string.Equals(shortcut.Name, newName, StringComparison.OrdinalIgnoreCase)))
                 throw new ConflictException($"A shortcut named '{newName}' already exists.");
 
+            // A shortcut's card key is its name, so a rename is a new card: everything the operator
+            // chose about the old key - hidden, name, icon, url, color - moves to the new one, and the
+            // card keeps its place in the order. The record itself only carries the link.
+            var oldKey = AppKey.Shortcut(shortcuts[index].Name);
+            var newKey = AppKey.Shortcut(newName);
+
             shortcuts[index] = shortcuts[index] with
             {
                 Name = newName,
@@ -60,26 +78,13 @@ namespace Api.Features.Shortcuts
                 Icon = NormalizeIcon(input.Icon),
             };
 
-            // A renamed shortcut must keep its place in the user's custom order, so the
-            // order entry is rewritten to the new name before the change is broadcast.
-            if (!string.Equals(name, newName, StringComparison.OrdinalIgnoreCase))
-                settingsStore.RenameInAppOrder(name, newName);
+            if (!string.Equals(name, newName, StringComparison.Ordinal))
+            {
+                settingsStore.RenameAppEntry(oldKey, newKey);
+                settingsStore.RenameInAppOrder(oldKey, newKey);
+            }
 
             return await SaveAndBroadcastAsync(shortcuts, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>Sets the hidden state of the shortcut with the given name; false when no such shortcut exists.</summary>
-        public bool SetHidden(string name, bool hidden)
-        {
-            var shortcuts = store.Load().ToList();
-            var index = FindIndex(shortcuts, name);
-
-            if (index < 0)
-                return false;
-
-            shortcuts[index] = shortcuts[index] with { Hidden = hidden };
-            store.Save(shortcuts);
-            return true;
         }
 
         public async Task DeleteAsync(string name, CancellationToken cancellationToken)
@@ -123,14 +128,21 @@ namespace Api.Features.Shortcuts
                 : trimmed;
         }
 
-        // The original (trimmed) url is stored, not the parsed Uri: Uri.ToString()
-        // normalizes (e.g. appends '/' to 'obs://startstream'), which changes the
-        // exact string a browser protocol handler receives. The UI already
-        // https-prefixes scheme-less values, so the stored url is always absolute.
-        static string ValidateUrl(string? url) =>
-            url is { } && Uri.TryCreate(url.Trim(), UriKind.Absolute, out _)
-                ? url.Trim()
-                : throw new BadHttpRequestException("The shortcut url must be an absolute URL, e.g. https://example.com.");
+        // The rule is not this feature's own: a shortcut and a card's url override are held to the
+        // same grammar, because the two of them may open one address. The original (trimmed) url is
+        // stored, not the parsed Uri: Uri.ToString() normalizes (e.g. appends '/' to
+        // 'obs://startstream'), which changes the exact string a browser protocol handler receives.
+        // The UI already https-prefixes scheme-less values, so the stored url is always absolute.
+        const string UrlSubject = "shortcut";
+
+        static string ValidateUrl(string? url) => AbsoluteUrl.Validate(url, UrlSubject);
+
+        // A hue is a whole number of degrees, and the bound is the one the setting defines: a request
+        // that names a color is held to what a hand-written settings file is held to at boot.
+        static int? ValidateHue(int? hue) =>
+            hue is null or (>= 0 and <= AppUserSettings.MaxIconHue)
+                ? hue
+                : throw new BadHttpRequestException($"The shortcut color must be a hue between 0 and {AppUserSettings.MaxIconHue} degrees, or null.");
 
         static string? NormalizeIcon(string? icon) => string.IsNullOrWhiteSpace(icon) ? null : icon;
     }

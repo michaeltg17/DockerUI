@@ -1,22 +1,26 @@
 using System.Text.Json.Nodes;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Settings;
+namespace DockerUI.Api.Features.Settings;
 
 /// <summary>
-/// Saves per-app overrides in the 'DockerUI:Apps' section of appsettings.json. All file
-/// access goes through the shared <see cref="AppSettingsStore"/>.
+/// Saves per-card overrides in the 'DockerUI:Apps' list of appsettings.json. Each entry names its
+/// card by a 'Key' value (the key grammar is on <see cref="AppKey"/>): a card key cannot be the
+/// JSON property name it is filed under, because the configuration system this file is bound
+/// through splits property names on ':', which every card key contains. All file access goes
+/// through the shared <see cref="AppSettingsStore"/>.
 /// </summary>
 internal sealed class SettingsStore(AppSettingsStore store)
 {
     /// <summary>The current settings, bound from the configuration on every access.</summary>
     public DockerUISettings? Current => store.Current;
 
-    /// <summary>Saves (or removes) the 'Hidden' override of the given app in the settings file.</summary>
-    public void SaveAppHidden(string appName, bool hidden)
+    /// <summary>Saves (or removes) the 'Hidden' override of the given card in the settings file.</summary>
+    public void SaveAppHidden(string appKey, bool hidden)
         => store.UpdateSection(section =>
         {
-            var entry = GetAppEntry(section, appName);
+            var entry = GetAppEntry(section, appKey);
             var currentlyHidden = entry[nameof(AppUserSettings.Hidden)]?.GetValue<bool>() == true;
 
             if (currentlyHidden == hidden)
@@ -29,61 +33,67 @@ internal sealed class SettingsStore(AppSettingsStore store)
             else
                 entry.Remove(nameof(AppUserSettings.Hidden));
 
-            return PruneAppEntry(section, appName);
+            return PruneAppEntry(section, appKey);
         });
 
     /// <summary>
-    /// Saves the display name, icon, and url overrides of the given app. An empty name or
-    /// url clears the override so the app falls back to its resolved name/url; an empty
-    /// icon persists an explicit 'no icon', so the app's auto-resolved icon stays off.
+    /// Saves the display name, icon, url and color overrides of the given card, each member asked for as
+    /// a <see cref="SettingsMember{TValue}"/>: a member the request leaves out is not touched at all, a
+    /// value writes it, and a member carried as null removes it — which is how a card gets back what it
+    /// does not override, the name, icon, url or derived color its runtime and the dashboard resolve.
+    /// An empty name or url asks for the same removal; an empty icon does not, it persists an explicit
+    /// 'no icon' so the card's auto-resolved icon stays off.
     /// </summary>
-    public void SaveAppSettings(string appName, string? displayName, string? icon, string? url)
+    public void SaveAppSettings(
+        string appKey,
+        SettingsMember<string?>? displayName,
+        SettingsMember<string?>? icon,
+        SettingsMember<string?>? url,
+        SettingsMember<int?>? color)
         => store.UpdateSection(section =>
         {
-            var entry = GetAppEntry(section, appName);
-            var targetName = !string.IsNullOrWhiteSpace(displayName) && !string.Equals(displayName, appName, StringComparison.Ordinal)
-                ? displayName
-                : null;
-            var targetIcon = string.IsNullOrWhiteSpace(icon) ? string.Empty : icon;
-            var targetUrl = string.IsNullOrWhiteSpace(url) ? null : url;
+            var entry = GetAppEntry(section, appKey);
+            var changed = false;
 
-            if (GetEntryValue(entry, nameof(AppUserSettings.Name)) == targetName &&
-                GetEntryValue(entry, nameof(AppUserSettings.Icon)) == targetIcon &&
-                GetEntryValue(entry, nameof(AppUserSettings.Url)) == targetUrl)
-                return false;
+            // A name equal to the name the card would show anyway is not an override; the
+            // comparison is with the key's own default name, never with the key itself.
+            if (displayName is { Value: var requestedName })
+            {
+                var targetName = !string.IsNullOrWhiteSpace(requestedName) && !string.Equals(requestedName, AppKey.DefaultNameOf(appKey), StringComparison.Ordinal)
+                    ? requestedName
+                    : null;
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Name), targetName);
+            }
 
-            entry.Remove(nameof(AppUserSettings.Name));
-            entry.Remove(nameof(AppUserSettings.Icon));
-            entry.Remove(nameof(AppUserSettings.Url));
+            // Null is 'no override' (the label, the images and the catalogs decide again); an empty
+            // string is the operator saying 'no icon', which is a different setting.
+            if (icon is { Value: var requestedIcon })
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Icon), requestedIcon is null ? null : requestedIcon.Length == 0 ? string.Empty : requestedIcon);
 
-            if (targetName is not null)
-                entry[nameof(AppUserSettings.Name)] = targetName;
-            if (targetIcon is not null)
-                entry[nameof(AppUserSettings.Icon)] = targetIcon;
-            if (targetUrl is not null)
-                entry[nameof(AppUserSettings.Url)] = targetUrl;
+            if (url is { Value: var requestedUrl })
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Url), string.IsNullOrWhiteSpace(requestedUrl) ? null : requestedUrl);
 
-            return PruneAppEntry(section, appName);
+            // A hue is stored only because a person chose it; removing the member is what gives a card
+            // back the color the dashboard derives from its identity.
+            if (color is { Value: var requestedHue })
+                changed |= SetEntryValue(entry, nameof(AppUserSettings.Color), requestedHue);
+
+            return changed && PruneAppEntry(section, appKey);
         });
 
-    /// <summary>Saves the dashboard name in the 'DockerUI:Name' setting of the settings file.</summary>
-    public void SaveName(string name)
+    /// <summary>
+    /// Renames a card's whole settings entry so a card that changes its key (a renamed manual
+    /// shortcut) keeps what its operator chose about it: the display name, icon, url, color and
+    /// hidden state all live in that one entry. Does nothing when the key does not change (a
+    /// discovered card is keyed by its endpoint) or when the card has no entry at all.
+    /// </summary>
+    public void RenameAppEntry(string oldKey, string newKey)
         => store.UpdateSection(section =>
-        {
-            var target = string.Equals(name, DockerUISettings.DefaultName, StringComparison.Ordinal) ? null : name;
+            CardEntries.MoveEntry(section, nameof(DockerUISettings.Apps), oldKey, newKey));
 
-            if (section[nameof(DockerUISettings.Name)]?.GetValue<string>() == target)
-                return false;
-
-            if (target is null)
-                section.Remove(nameof(DockerUISettings.Name));
-            else
-                section[nameof(DockerUISettings.Name)] = target;
-
-            return true;
-        });
-
-    /// <summary>Saves the custom display order in the 'DockerUI:Order' section of the settings file.</summary>
+    /// <summary>
+    /// Saves the custom display order (a list of card keys) in the 'DockerUI:Order' setting.
+    /// </summary>
     public void SaveAppOrder(IReadOnlyCollection<string> order)
         => store.UpdateSection(section =>
         {
@@ -101,17 +111,21 @@ internal sealed class SettingsStore(AppSettingsStore store)
                 current.Select(node => node?.GetValue<string>()).SequenceEqual(order))
                 return false;
 
-            section[nameof(DockerUISettings.Order)] = new JsonArray([.. order.Select(name => (JsonNode)name)]);
+            section[nameof(DockerUISettings.Order)] = new JsonArray([.. order.Select(key => (JsonNode)key)]);
             return true;
         });
 
     /// <summary>
-    /// Renames an entry in the custom display order so a renamed app (e.g. a shortcut)
-    /// keeps its position. Does nothing when there is no custom order.
+    /// Renames an entry in the custom display order so a card that changes its key (a
+    /// renamed manual shortcut) keeps its position. Does nothing when there is no custom
+    /// order, or when the key does not change (a discovered card is keyed by its endpoint).
     /// </summary>
-    public void RenameInAppOrder(string oldName, string newName)
+    public void RenameInAppOrder(string oldKey, string newKey)
         => store.UpdateSection(section =>
         {
+            if (string.Equals(oldKey, newKey, StringComparison.Ordinal))
+                return false;
+
             if (section[nameof(DockerUISettings.Order)] is not JsonArray order)
                 return false;
 
@@ -119,9 +133,9 @@ internal sealed class SettingsStore(AppSettingsStore store)
             for (var i = 0; i < order.Count; i++)
             {
                 if (order[i]?.GetValue<string>() is { } entry &&
-                    string.Equals(entry, oldName, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(entry, oldKey, StringComparison.Ordinal))
                 {
-                    order[i] = newName;
+                    order[i] = newKey;
                     changed = true;
                 }
             }
@@ -130,19 +144,22 @@ internal sealed class SettingsStore(AppSettingsStore store)
         });
 
     /// <summary>
-    /// Saves the services split out of the given project in the 'DockerUI:AppSplits'
-    /// section. An empty list removes the project's entry; when no entries remain, the
-    /// whole section is dropped.
+    /// Saves the services split out of the stack a card key names in the 'DockerUI:AppSplits'
+    /// list. An empty list removes that stack's entry; when no entries remain, the whole
+    /// section is dropped.
     /// </summary>
-    public void SaveAppSplits(string project, IReadOnlyCollection<string> services)
+    public void SaveAppSplits(string stackKey, IReadOnlyCollection<string> services)
         => store.UpdateSection(section =>
         {
-            var splits = section[nameof(DockerUISettings.AppSplits)] as JsonObject;
+            var splits = section[nameof(DockerUISettings.AppSplits)] as JsonArray;
+            var existing = IndexOfEntry(splits, nameof(AppSplitSettings.Key), stackKey);
 
             if (services.Count == 0)
             {
-                if (splits is null || !splits.Remove(project))
+                if (existing < 0)
                     return false;
+
+                splits!.RemoveAt(existing);
 
                 if (splits.Count == 0)
                     section.Remove(nameof(DockerUISettings.AppSplits));
@@ -150,7 +167,9 @@ internal sealed class SettingsStore(AppSettingsStore store)
                 return true;
             }
 
-            var current = splits?[project] as JsonArray;
+            var current = existing < 0
+                ? null
+                : (splits![existing] as JsonObject)?[nameof(AppSplitSettings.Services)] as JsonArray;
 
             if (current is not null &&
                 current.Select(node => node?.GetValue<string>()).SequenceEqual(services, StringComparer.Ordinal))
@@ -158,122 +177,95 @@ internal sealed class SettingsStore(AppSettingsStore store)
 
             splits ??= [];
             section[nameof(DockerUISettings.AppSplits)] = splits;
-            splits[project] = new JsonArray([.. services.Select(service => (JsonNode)service)]);
+
+            // The entry is replaced rather than edited: a list is only ever written whole, and a
+            // stale 'Services' member next to a new one would outlive the split it described.
+            if (existing >= 0)
+                splits.RemoveAt(existing);
+
+            splits.Add(new JsonObject
+            {
+                [nameof(AppSplitSettings.Key)] = stackKey,
+                [nameof(AppSplitSettings.Services)] = new JsonArray([.. services.Select(service => (JsonNode)service)]),
+            });
 
             return true;
         });
 
-    public void SaveAppColors(IEnumerable<(string AppName, int Color)> colors)
+    /// <summary>
+    /// Removes the named services from the 'DockerUI:AppSplits' list, and with it any entry that has
+    /// nothing left to say - which is the same result as joining its last part by hand. Whether a service
+    /// is stale is not this method's judgement: the caller decides it from the cards the dashboard just
+    /// built, and only says so after seeing it twice (<see cref="Apps.AppService.PruneStaleSplits"/>).
+    /// A steady state writes nothing, because a list that names none of these services is left untouched.
+    /// </summary>
+    public void RemoveStaleSplits(IReadOnlyCollection<(string StackKey, string Service)> staleServices)
         => store.UpdateSection(section =>
         {
-            var changed = false;
-            foreach (var (appName, color) in colors)
+            if (section[nameof(DockerUISettings.AppSplits)] is not JsonArray splits)
             {
-                var entry = GetAppEntry(section, appName);
-                if (entry[nameof(AppUserSettings.Color)] is null)
+                return false;
+            }
+
+            var byStack = staleServices
+                .GroupBy(item => item.StackKey, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.Service).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+            var changed = false;
+
+            // Walked backwards because entries are removed while walking them.
+            for (var index = splits.Count - 1; index >= 0; index--)
+            {
+                if (splits[index] is not JsonObject entry ||
+                    entry[nameof(AppSplitSettings.Key)] is not JsonValue keyNode ||
+                    !keyNode.TryGetValue(out string? stackKey) ||
+                    !byStack.TryGetValue(stackKey, out var stale))
                 {
-                    entry[nameof(AppUserSettings.Color)] = color;
-                    changed = true;
+                    continue;
                 }
+
+                // An entry that lists no services has nothing here to remove (the split endpoint writes
+                // an empty list as no entry at all), so it is left as it stands.
+                if (entry[nameof(AppSplitSettings.Services)] is not JsonArray listed)
+                {
+                    continue;
+                }
+
+                var kept = new List<string>();
+
+                foreach (var item in listed)
+                {
+                    if (item is JsonValue value &&
+                        value.TryGetValue(out string? service) &&
+                        !stale.Contains(service))
+                    {
+                        kept.Add(service);
+                    }
+                }
+
+                if (kept.Count == listed.Count)
+                {
+                    continue;
+                }
+
+                // Nothing left to say is the same answer as joining the last part: the entry goes.
+                if (kept.Count == 0)
+                {
+                    splits.RemoveAt(index);
+                }
+                else
+                {
+                    entry[nameof(AppSplitSettings.Services)] = new JsonArray([.. kept.Select(service => (JsonNode)service)]);
+                }
+
+                changed = true;
+            }
+
+            if (splits.Count == 0)
+            {
+                section.Remove(nameof(DockerUISettings.AppSplits));
             }
 
             return changed;
-        });
-
-    /// <summary>
-    /// Updates the observed-apps baseline ('DockerUI:KnownApps') with the names the app
-    /// list just built: the first observation writes the whole baseline without tagging
-    /// anything, and a later observation appends the names it has not seen before and
-    /// flags them 'new' until the first interaction clears the flag. Does nothing when
-    /// every name is already observed, so a steady state never rewrites the settings file.
-    /// </summary>
-    public void SaveAppNewness(IReadOnlyCollection<string> names)
-        => store.UpdateSection(section =>
-        {
-            if (section[nameof(DockerUISettings.KnownApps)] is not JsonArray knownApps)
-            {
-                // The first observation is the baseline: everything observed now was
-                // already there, so nothing is tagged.
-                section[nameof(DockerUISettings.KnownApps)] = new JsonArray([.. names.Select(name => (JsonNode)name)]);
-                return true;
-            }
-
-            var newNames = names
-                .Where(name => !knownApps.Select(node => node?.GetValue<string>()).Contains(name, StringComparer.Ordinal))
-                .ToList();
-
-            if (newNames.Count == 0)
-                return false;
-
-            foreach (var name in newNames)
-            {
-                knownApps.Add((JsonNode)name);
-                GetAppEntry(section, name)[nameof(AppUserSettings.New)] = true;
-            }
-
-            return true;
-        });
-
-    /// <summary>
-    /// Clears the 'new' flag of the given app once the user interacts with its card. The
-    /// flag defaults to false, so only the non-default value is persisted and the key is
-    /// removed again (with the app entry when it becomes empty).
-    /// </summary>
-    public void SaveAppSeen(string appName)
-        => store.UpdateSection(section =>
-        {
-            if (section[nameof(DockerUISettings.Apps)] is not JsonObject apps ||
-                apps[appName] is not JsonObject entry)
-                return false;
-
-            if (entry[nameof(AppUserSettings.New)]?.GetValue<bool>() != true)
-                return false;
-
-            entry.Remove(nameof(AppUserSettings.New));
-            return PruneAppEntry(section, appName);
-        });
-
-    /// <summary>
-    /// Saves the replica count the kubernetes backend remembers for a stopped workload, so
-    /// 'Start' can bring the workload back at its previous size. Null removes the override
-    /// (the workload had no scale of its own, e.g. a DaemonSet).
-    /// </summary>
-    public void SaveAppLastReplicas(string appName, int? replicas)
-        => store.UpdateSection(section =>
-        {
-            var entry = GetAppEntry(section, appName);
-            var current = entry[nameof(AppUserSettings.LastReplicas)]?.GetValue<int?>();
-
-            if (current == replicas)
-                return false;
-
-            if (replicas is null)
-                entry.Remove(nameof(AppUserSettings.LastReplicas));
-            else
-                entry[nameof(AppUserSettings.LastReplicas)] = replicas.Value;
-
-            return PruneAppEntry(section, appName);
-        });
-
-    /// <summary>
-    /// Saves the pod spec snapshot the kubernetes backend takes of a standalone pod (json),
-    /// so the pod can be recreated after a stop. An empty spec removes the snapshot.
-    /// </summary>
-    public void SaveAppPodSpec(string appName, string? spec)
-        => store.UpdateSection(section =>
-        {
-            var entry = GetAppEntry(section, appName);
-            var current = entry[nameof(AppUserSettings.PodSpec)]?.GetValue<string>();
-
-            if (current == spec)
-                return false;
-
-            if (string.IsNullOrEmpty(spec))
-                entry.Remove(nameof(AppUserSettings.PodSpec));
-            else
-                entry[nameof(AppUserSettings.PodSpec)] = spec;
-
-            return PruneAppEntry(section, appName);
         });
 
     /// <summary>Saves the subnet a LAN scan used in the 'DockerUI:Lan:Subnet' setting.</summary>
@@ -290,29 +282,63 @@ internal sealed class SettingsStore(AppSettingsStore store)
             return true;
         });
 
-    static JsonObject GetAppEntry(JsonObject section, string appName)
+    /// <summary>
+    /// The list entry holding the overrides of one card, created (with its <c>Key</c> member) when
+    /// the card has no entry yet.
+    /// </summary>
+    static JsonObject GetAppEntry(JsonObject section, string appKey) =>
+        CardEntries.Entry(section, nameof(DockerUISettings.Apps), appKey);
+
+    /// <summary>
+    /// Drops the card's entry once no override is left in it; the section itself stays, like any
+    /// other section the dashboard owns. The 'Key' member does not count as an override: an entry
+    /// holding nothing else describes no setting.
+    /// </summary>
+    static bool PruneAppEntry(JsonObject section, string appKey) =>
+        CardEntries.Prune(section, nameof(DockerUISettings.Apps), appKey);
+
+    /// <summary>
+    /// The index of the entry that names this card in one of the per-card lists, or -1 when there
+    /// is none. A card is named by a member holding its card key, never by a JSON property name:
+    /// the configuration system that reads this file splits property names on ':', which every card
+    /// key contains, so a key written as a name would arrive split in half.
+    /// </summary>
+    static int IndexOfEntry(JsonArray? entries, string keyMember, string key) =>
+        keyMember == CardEntries.KeyMember
+            ? CardEntries.IndexOf(entries, key)
+            : IndexOfNamedEntry(entries, keyMember, key);
+
+    static int IndexOfNamedEntry(JsonArray? entries, string keyMember, string key)
     {
-        var apps = section[nameof(DockerUISettings.Apps)] as JsonObject ?? [];
-        section[nameof(DockerUISettings.Apps)] = apps;
+        if (entries is null)
+            return -1;
 
-        var entry = apps[appName] as JsonObject ?? [];
-        apps[appName] = entry;
+        for (var index = 0; index < entries.Count; index++)
+        {
+            if (entries[index] is JsonObject entry &&
+                entry[keyMember] is JsonValue value &&
+                value.TryGetValue(out string? entryKey) &&
+                string.Equals(entryKey, key, StringComparison.Ordinal))
+            {
+                return index;
+            }
+        }
 
-        return entry;
+        return -1;
     }
 
-    /// <summary>Drops the app's entry when no overrides remain; the section must be persisted.</summary>
-    static bool PruneAppEntry(JsonObject section, string appName)
-    {
-        // GetAppEntry guarantees the object exists; the pattern keeps the check self-contained.
-        if (section[nameof(DockerUISettings.Apps)] is not JsonObject apps)
-            return true;
+    /// <summary>
+    /// Applies one member of a card's entry: a null target removes it (no override), a value
+    /// replaces it. Reports whether the entry actually changed, so a save that repeats the current
+    /// state never rewrites the settings file.
+    /// </summary>
+    static bool SetEntryValue(JsonObject entry, string member, string? target) =>
+        CardEntries.SetValue(entry, member, target);
 
-        if (apps[appName] is JsonObject { Count: 0 })
-            apps.Remove(appName);
-
-        return true;
-    }
-
-    static string? GetEntryValue(JsonObject entry, string key) => entry[key]?.GetValue<string>();
+    /// <summary>
+    /// The same for a member that holds a number: the settings file keeps it as a number, the way a
+    /// person editing the file would write it.
+    /// </summary>
+    static bool SetEntryValue(JsonObject entry, string member, int? target) =>
+        CardEntries.SetValue(entry, member, target);
 }

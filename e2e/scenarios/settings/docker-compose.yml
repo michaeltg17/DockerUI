@@ -10,7 +10,7 @@ services:
       # Read-write (unlike the socket and the readonly-settings scenario): the
       # scenario's tests save settings, which rewrites the file in place.
       - ./appsettings.json:/app/appsettings.json
-      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # Cobertura sink: the coverage-collector entrypoint (the e2e-runtime target) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.
       - ./coverage:/app/coverage
     environment:

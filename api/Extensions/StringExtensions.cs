@@ -1,4 +1,4 @@
-namespace Api.Extensions
+namespace DockerUI.Api.Extensions
 {
     internal static class StringExtensions
     {

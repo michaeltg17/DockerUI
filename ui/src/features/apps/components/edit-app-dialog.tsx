@@ -13,6 +13,7 @@ import { useIcons } from '../hooks/use-shortcuts';
 import type { App } from '../types';
 
 import { AppIcon } from './app-icon';
+import { HuePicker } from './hue-picker';
 import { IconPickerDialog } from './icon-picker-dialog';
 
 type EditAppDialogProps = {
@@ -46,8 +47,13 @@ const EditAppDialogForm = ({
   const setSettings = useSetAppSettings();
 
   const [displayName, setDisplayName] = useState(app.displayName);
-  const [icon, setIcon] = useState(app.icon ?? '');
-  const [url, setUrl] = useState(app.url ?? '');
+  // The form starts from what the operator set, never from what the card shows: an icon or url the
+  // runtime resolved has no override, and prefilling one would pin it on the first plain save.
+  const [icon, setIcon] = useState<string | null>(app.iconOverride);
+  const [url, setUrl] = useState(app.urlOverride ?? '');
+  // Same for the color: what is shown may be the hue the dashboard derives from the card's identity,
+  // and 'Auto' has to be able to say 'that one, and nothing of mine'.
+  const [color, setColor] = useState<number | null>(app.colorOverride);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,12 +68,18 @@ const EditAppDialogForm = ({
     ? 'Enter a valid URL, e.g. https://example.com.'
     : null;
 
+  // The tile previews what the grid would show: no override is the card's own resolved icon,
+  // an explicit empty one is the initials tile, a path is that icon; and the color chosen here,
+  // or the one the card derives while 'Auto' stands.
+  const previewIcon = icon === null ? app.icon : icon === '' ? null : icon;
+
   // Anything that would survive a save differs from what was shown on open;
   // while that is the case the backdrop must not close the dialog and lose it.
   const dirty =
     displayName.trim() !== app.displayName.trim() ||
-    url.trim() !== (app.url ?? '').trim() ||
-    (icon === '' ? null : icon) !== (app.icon ?? null);
+    url.trim() !== (app.urlOverride ?? '') ||
+    icon !== app.iconOverride ||
+    color !== app.colorOverride;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -75,11 +87,16 @@ const EditAppDialogForm = ({
 
     try {
       await setSettings.mutateAsync({
-        name: app.name,
+        key: app.key,
         settings: {
           displayName: displayName.trim(),
+          // Sent as the form holds it: null is 'let the dashboard resolve this', empty is the
+          // operator's own 'no icon', a path is that icon.
           icon,
-          url: url.trim().length === 0 ? '' : normalizeUrl(url),
+          url: url.trim().length === 0 ? null : normalizeUrl(url),
+          // A hue is what was chosen; null is 'Auto' and gives the card back the color the
+          // dashboard derives from its identity.
+          color,
         },
       });
       onClose();
@@ -105,12 +122,12 @@ const EditAppDialogForm = ({
             type="button"
             onClick={() => setPickerOpen(true)}
             aria-label="Choose icon"
-            className="shrink-0 self-start rounded-2xl transition-shadow hover:ring-2 hover:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="shrink-0 self-start rounded-2xl transition-shadow hover:ring-2 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
           >
             <AppIcon
-              icon={icon === '' ? null : icon}
+              icon={previewIcon}
               name={displayName.trim() || app.name}
-              hue={app.color}
+              hue={color ?? app.color}
               className="size-16 text-xl"
             />
           </button>
@@ -141,10 +158,20 @@ const EditAppDialogForm = ({
                   setUrl(event.target.value);
                   setError(null);
                 }}
-                placeholder="Auto-detected"
+                // Left empty while the card has no url override, with the address it opens shown
+                // as the hint: clearing the field is the way back to that, not a hidden default.
+                placeholder={app.url ?? 'Auto-detected'}
               />
               <FieldError error={urlError} />
             </label>
+
+            {/* The color a card shows is either its operator's choice or the one the dashboard derives
+                from the card's identity, and 'Auto' is the way back to the second. */}
+            <HuePicker
+              selected={color}
+              onSelect={setColor}
+              onAuto={() => setColor(null)}
+            />
           </div>
         </div>
 
@@ -165,12 +192,16 @@ const EditAppDialogForm = ({
       {pickerOpen && (
         <IconPickerDialog
           icons={icons}
-          selected={icon === '' ? null : icon}
+          selected={icon}
           suggestion={{
-            name: displayName.trim() || app.name,
-            images: app.services
+            cardName: displayName.trim() || app.name,
+            containerImages: app.services
               .map((service) => service.image)
               .filter((image): image is string => image !== null),
+          }}
+          onAuto={() => {
+            setIcon(null);
+            setPickerOpen(false);
           }}
           onSelect={(path) => {
             setIcon(path ?? '');

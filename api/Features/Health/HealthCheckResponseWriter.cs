@@ -1,8 +1,8 @@
-using Api.Features.Health.Models.Responses;
+using DockerUI.Api.Features.Health.Models.Responses;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Health;
+namespace DockerUI.Api.Features.Health;
 
 internal static class HealthCheckResponseWriter
 {

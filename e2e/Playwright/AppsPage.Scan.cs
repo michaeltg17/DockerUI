@@ -2,43 +2,27 @@ using Microsoft.Playwright;
 
 namespace E2E.Playwright;
 
-/// <summary>AppsPage part: the on-demand LAN scan and its completion notification.</summary>
+/// <summary>
+/// AppsPage part: opening the LAN Scanner dialog, and the card verb that asks for one endpoint again. The
+/// dialog itself - its fields, its status line, its rows - is <see cref="LanScanDialog"/>.
+/// </summary>
 public sealed partial class AppsPage
 {
-    /// <summary>The "LAN scan complete" toast, which appears when an on-demand LAN scan finishes.</summary>
-    public ILocator ScanCompleteNotification => Page.GetByRole(AriaRole.Alert, new PageGetByRoleOptions { Name = "LAN scan complete", Exact = true });
-
-    /// <summary>
-    /// Opens the dashboard menu and clicks "Scan LAN", then confirms the scan dialog.
-    /// When a <paramref name="subnet"/> is given it is typed into the field, so the scan
-    /// runs over that subnet regardless of what the (async) settings pre-fill shows —
-    /// the dialog opens before settings load, an empty field scans the default subnet and
-    /// saves it, which would repoint the scenario at the real host LAN. Leaving it null
-    /// keeps the field as pre-filled and tests the default-subnet flow.
-    /// The scan runs server-side and takes a few seconds, so callers wait for its result
-    /// (a discovered card) rather than this call.
-    /// </summary>
-    public async Task ScanLanAsync(string? subnet = null)
+    /// <summary>Opens the dashboard's LAN Scanner and returns its dialog once it is open.</summary>
+    public async Task<LanScanDialog> OpenLanScannerAsync(int timeoutMs = StateChangeTimeoutMs)
     {
         var menu = await OpenDashboardMenuAsync();
-        await MenuItem(menu, "Scan LAN").ClickAsync();
+        await MenuItem(menu, "LAN Scanner").ClickAsync();
 
-        var dialog = Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Scan LAN", Exact = true });
-        await dialog.WaitForAsync();
-
-        if (subnet is not null)
-            await dialog
-                // The Subnet field's accessible name also carries the hint text (the
-                // hint lives inside the wrapping label), so match the dialog's only textbox.
-                .GetByRole(AriaRole.Textbox)
-                .FillAsync(subnet);
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Scan", Exact = true })
-            .ClickAsync();
+        var dialog = new LanScanDialog(LanScanDialog.Of(Page));
+        await dialog.Root.WaitForAsync(new LocatorWaitForOptions { Timeout = timeoutMs });
+        return dialog;
     }
 
-    /// <summary>Right-clicks the given LAN service's card and clicks "Rescan".</summary>
+    /// <summary>
+    /// Opens a discovered card's menu and clicks 'Rescan', which asks the dashboard to read that one
+    /// endpoint again. The card is named by what the grid shows, because that is how a person finds it.
+    /// </summary>
     public async Task RescanLanAsync(string appName)
     {
         var menu = await OpenCardMenuAsync(appName);

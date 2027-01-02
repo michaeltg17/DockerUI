@@ -1,9 +1,9 @@
 using System.Text.Json;
-using Api.Features.Apps.Hubs;
-using Api.Settings;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Background
+namespace DockerUI.Api.Features.Apps.Background
 {
     /// <summary>Allows endpoints to force a re-broadcast after they change state themselves.</summary>
     internal interface IAppStateMonitor

@@ -1,4 +1,4 @@
-namespace Api.Features.Apps.Models
+namespace DockerUI.Api.Features.Apps.Models
 {
     /// <summary>
     /// Read-only snapshot of a container as returned by the Docker daemon. <see cref="Status"/>

@@ -1,10 +1,12 @@
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Setup;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
+    /// <summary>The custom card order: the card keys, in the order the user arranged them.</summary>
     internal sealed record AppOrder(IReadOnlyCollection<string> Order);
 
     internal static class SetAppOrderEndpoint
@@ -20,16 +22,22 @@ namespace Api.Features.Apps.Endpoints
                 CancellationToken cancellationToken) =>
             {
                 var order = (input.Order ?? [])
-                    .Select(name => name?.Trim() ?? string.Empty)
-                    .Where(name => name.Length > 0)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(key => key?.Trim() ?? string.Empty)
+                    .Where(key => key.Length > 0)
+                    .Distinct(StringComparer.Ordinal)
                     .ToList();
 
                 settingsStore.SaveAppOrder(order);
 
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Put the cards in the order a person chose")
+                .WithDescription("The whole order, as card keys: a key left out is not pinned, and an empty list " +
+                    "means no order at all. Order is intent, so it is stored whether or not the card is present now.")
+                .Produces(StatusCodes.Status204NoContent)
+                .ProducesProblem(StatusCodes.Status400BadRequest)
+                .WithDaemonProblem();
         }
     }
 }

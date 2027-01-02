@@ -1,44 +1,49 @@
-using Api.Exceptions;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
-using Api.Features.Settings;
-using Api.Features.Shortcuts;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Setup;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     internal sealed record AppVisibility(bool Hidden);
 
+    /// <summary>
+    /// PUT /api/apps/visibility?app=&lt;key&gt; — hides or shows a card, whatever made it one: a
+    /// runtime app, a shortcut, a discovered service. The choice is the same kind of choice in every
+    /// case, so it is stored the same way: 'DockerUI:Apps.&lt;key&gt;.Hidden'.
+    /// </summary>
     internal static class SetAppVisibilityEndpoint
     {
         public static void Map(IEndpointRouteBuilder group)
         {
-            group.MapPut("/{name}/visibility", async (
-                string name,
+            group.MapPut("/visibility", async (
+                [FromQuery] string app,
                 AppVisibility input,
                 SettingsStore settingsStore,
-                ShortcutService shortcutService,
                 AppService appService,
                 IHubContext<AppAppsHub> hubContext,
                 IAppStateMonitor monitor,
                 CancellationToken cancellationToken) =>
             {
-                AppNameValidator.Validate(name);
+                AppKeyValidator.Validate(app);
 
-                // Resolve against the raw container list so hidden apps still count as existing;
-                // shortcuts live in the settings file and are resolved the same way.
-                if (await appService.TryResolveAppAsync(name, cancellationToken).ConfigureAwait(false))
-                {
-                    settingsStore.SaveAppHidden(name, input.Hidden);
-                }
-                else if (!shortcutService.SetHidden(name, input.Hidden))
-                {
-                    throw new AppNotFoundException(name);
-                }
+                // Resolved through the card path, not the runtime one: a hidden card still exists, and
+                // the cards that are not runtime apps have no units to resolve.
+                if (!await appService.TryResolveCardAsync(app, cancellationToken).ConfigureAwait(false))
+                    throw new AppNotFoundException(app);
 
+                settingsStore.SaveAppHidden(app, input.Hidden);
                 await AppsEndpointsBroadcast.BroadcastAsync(appService, hubContext, monitor, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Hide a card, or show it again")
+                .WithDescription("The same verb for every kind of card - a container, a shortcut, a discovered " +
+                    "service - because hiding one is the same choice whichever made it.")
+                .Produces(StatusCodes.Status204NoContent)
+                .WithCardVerbProblems();
         }
     }
 }

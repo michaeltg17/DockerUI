@@ -1,17 +1,17 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Api.Domain;
-using Api.Exceptions;
-using Api.Features.Apps.Icons;
-using Api.Features.Settings;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Settings;
 using k8s;
 using k8s.Autorest;
 using k8s.Models;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Apps.Runtime
+namespace DockerUI.Api.Features.Apps.Runtime
 {
     /// <summary>
     /// The Kubernetes backend: an app is a workload (Deployment, StatefulSet, DaemonSet) or
@@ -20,11 +20,12 @@ namespace Api.Features.Apps.Runtime
     /// from its remembered replica count; a DaemonSet has no scale, so it is stopped by
     /// marking its pod template with a node selector no node matches. Restart rolls a
     /// workload out via the 'restartedAt' pod template annotation, and standalone pods are
-    /// deleted and recreated from a spec snapshot the dashboard keeps in the settings.
+    /// deleted and recreated from a spec snapshot the dashboard keeps in its own state file.
     /// </summary>
     internal sealed partial class KubernetesAppRuntime(
         IKubernetes kubernetes,
         SettingsStore settingsStore,
+        AppStateStore appStateStore,
         ILogger<KubernetesAppRuntime> logger) : IAppRuntime
     {
         const string PodKind = "Pod";
@@ -106,27 +107,20 @@ namespace Api.Features.Apps.Runtime
             Uri? baseUrl,
             DockerUISettings? settings,
             ILogger logger,
-            Func<string, int> missingColorHue,
             IAppIconCatalog builtInCatalog,
-            string? selfApp,
+            string? selfKey,
             CancellationToken cancellationToken)
         {
             var view = await GetClusterViewAsync(settings, cancellationToken).ConfigureAwait(false);
             var apps = new List<AppDto>();
-            var seenNames = new HashSet<string>(StringComparer.Ordinal);
             var claimedPods = new List<V1Pod>();
 
             // One card per workload; its pods are the card's services. A pod is claimed by
             // the first workload (in name order) whose selector matches it, so a pod never
-            // appears on two cards.
+            // appears on two cards. The card key carries the namespace, so the same name in
+            // two namespaces is two cards — as it should be.
             foreach (var workload in GetWorkloads(view))
             {
-                if (!seenNames.Add(workload.Name))
-                {
-                    LogDuplicateWorkload(logger, workload.Kind, workload.Name);
-                    continue;
-                }
-
                 var pods = view.Pods
                     .Where(pod => string.Equals(pod.Metadata?.NamespaceProperty, workload.Namespace, StringComparison.Ordinal))
                     .Where(pod => !claimedPods.Contains(pod))
@@ -134,36 +128,37 @@ namespace Api.Features.Apps.Runtime
                     .ToList();
 
                 claimedPods.AddRange(pods);
-                apps.Add(BuildWorkloadApp(workload, pods, view, baseUrl, settings, builtInCatalog, missingColorHue, logger));
+                apps.Add(BuildWorkloadApp(workload, pods, view, baseUrl, settings, builtInCatalog, logger));
             }
 
             // Pods no workload selected are standalone apps (like standalone containers).
             foreach (var pod in view.Pods.Where(pod => !claimedPods.Contains(pod)))
             {
-                var name = pod.Metadata?.Name;
-
-                if (name is not { Length: > 0 } || !seenNames.Add(name))
-                {
-                    LogDuplicateStandalonePod(logger, name);
+                if (pod.Metadata?.Name is not { Length: > 0 })
                     continue;
-                }
 
-                EnsurePodSpecSnapshotSaved(pod, settings);
-                apps.Add(BuildPodApp(pod, view, baseUrl, settings, builtInCatalog, missingColorHue, logger));
+                EnsurePodSpecSnapshotSaved(pod);
+                apps.Add(BuildPodApp(pod, view, baseUrl, settings, builtInCatalog, logger));
             }
 
-            var (visible, hidden) = AppCatalog.RemoveHidden(apps, settings, selfApp);
+            var (visible, hidden) = AppCatalog.RemoveHidden(apps, settings, selfKey);
             return (AppCatalog.OrderApps(visible, settings), hidden);
         }
 
-        public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appKey, DockerUISettings? settings, CancellationToken cancellationToken)
         {
+            if (!AppKey.TryKubernetesTarget(appKey, out var target))
+                return [];
+
             var view = await GetClusterViewAsync(settings, cancellationToken).ConfigureAwait(false);
 
             // A workload's single unit is the workload itself (actions apply to it as a
             // whole); it counts as running while any of its pods is up (a pod that is still
             // draining from a stop does not count, so a start issued while it drains applies).
-            var workload = GetWorkloads(view).SingleOrDefault(workload => string.Equals(workload.Name, appName, StringComparison.Ordinal));
+            var workload = GetWorkloads(view).SingleOrDefault(candidate =>
+                string.Equals(candidate.Name, target.Name, StringComparison.Ordinal) &&
+                string.Equals(candidate.Namespace, target.Namespace, StringComparison.Ordinal) &&
+                string.Equals(candidate.Kind, target.Kind, StringComparison.OrdinalIgnoreCase));
 
             if (workload is not null)
             {
@@ -172,21 +167,23 @@ namespace Api.Features.Apps.Runtime
                     .Where(pod => MatchesSelector(workload.Selector, pod.Metadata?.Labels))
                     .ToList();
 
-                return [new RuntimeUnit(appName, UnitId(workload.Kind, workload.Namespace, appName), pods.Any(IsPodUp))];
+                return [new RuntimeUnit(workload.Name, UnitId(workload.Kind, workload.Namespace, workload.Name), pods.Any(IsPodUp))];
             }
 
-            var pod = view.Pods.SingleOrDefault(pod => string.Equals(pod.Metadata?.Name, appName, StringComparison.Ordinal));
+            var pod = view.Pods.SingleOrDefault(candidate =>
+                string.Equals(candidate.Metadata?.Name, target.Name, StringComparison.Ordinal) &&
+                string.Equals(candidate.Metadata?.NamespaceProperty, target.Namespace, StringComparison.Ordinal));
 
             if (pod is not null)
-                return [new RuntimeUnit(appName, UnitId(PodKind, pod.Metadata?.NamespaceProperty, appName), IsPodUp(pod))];
+                return [new RuntimeUnit(target.Name, UnitId(PodKind, target.Namespace, target.Name), IsPodUp(pod))];
 
             // A standalone pod that is not in the cluster stays resolvable while its spec
-            // snapshot is persisted (it was stopped): start recreates it from the snapshot.
-            var storedNamespace = GetStoredPodNamespace(settings, appName);
+            // snapshot is stored (it was stopped): start recreates it from the snapshot.
+            var storedNamespace = GetStoredPodNamespace(appKey);
 
             return storedNamespace is null
                 ? []
-                : [new RuntimeUnit(appName, UnitId(PodKind, storedNamespace, appName), false)];
+                : [new RuntimeUnit(target.Name, UnitId(PodKind, storedNamespace, target.Name), false)];
         }
 
         public async Task StartAsync(IReadOnlyList<RuntimeUnit> targets, CancellationToken cancellationToken)
@@ -234,29 +231,36 @@ namespace Api.Features.Apps.Runtime
                 if (selfPod is null)
                     return null;
 
+                var namespaceName = selfPod.Metadata?.NamespaceProperty;
+
+                if (string.IsNullOrEmpty(namespaceName))
+                    return null;
+
                 var owner = selfPod.Metadata?.OwnerReferences?.FirstOrDefault();
 
                 if (owner is null)
-                    return selfPod.Metadata?.Name;
+                    return CardKeyOfPod(selfPod);
 
                 // A workload's pods are owned by the workload (StatefulSet, DaemonSet) or
                 // by its ReplicaSet (Deployment); the dashboard's card is the workload's,
-                // so resolve through the owner chain to the workload's name.
+                // so resolve through the owner chain to the workload's card key.
                 if (string.Equals(owner.Kind, ReplicaSetKind, StringComparison.Ordinal))
                 {
                     var replicaSet = await kubernetes.AppsV1
-                        .ReadNamespacedReplicaSetWithHttpMessagesAsync(owner.Name, selfPod.Metadata?.NamespaceProperty, cancellationToken: cancellationToken)
+                        .ReadNamespacedReplicaSetWithHttpMessagesAsync(owner.Name, namespaceName, cancellationToken: cancellationToken)
                         .ConfigureAwait(false);
 
                     var parent = replicaSet.Body.Metadata?.OwnerReferences?.FirstOrDefault(parent =>
                         parent.Kind is DeploymentKind or StatefulSetKind or DaemonSetKind);
 
-                    return parent?.Name ?? selfPod.Metadata?.Name;
+                    return parent is { } workloadParent
+                        ? AppKey.Kubernetes(namespaceName, workloadParent.Kind, workloadParent.Name)
+                        : CardKeyOfPod(selfPod);
                 }
 
                 return owner.Kind is DeploymentKind or StatefulSetKind or DaemonSetKind
-                    ? owner.Name
-                    : selfPod.Metadata?.Name;
+                    ? AppKey.Kubernetes(namespaceName, owner.Kind, owner.Name)
+                    : CardKeyOfPod(selfPod);
             }
             // Self-detection is best-effort: a failure only means the dashboard's own card
             // shows up in the list.
@@ -269,7 +273,7 @@ namespace Api.Features.Apps.Runtime
 #pragma warning restore CA1031
         }
 
-        public Task<string?> GetAppProjectAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken) =>
+        public Task<string?> GetAppProjectAsync(string appKey, DockerUISettings? settings, CancellationToken cancellationToken) =>
             // Kubernetes apps do not group by compose project; split/join stay docker-only.
             Task.FromResult<string?>(null);
 
@@ -458,7 +462,6 @@ namespace Api.Features.Apps.Runtime
             Uri? baseUrl,
             DockerUISettings? settings,
             IAppIconCatalog builtInCatalog,
-            Func<string, int> missingColorHue,
             ILogger logger)
         {
             // The url is only reachable while the workload has a running pod; a scaled-to-zero
@@ -469,6 +472,7 @@ namespace Api.Features.Apps.Runtime
                 : null;
 
             return AppCatalog.AssembleApp(
+                AppKey.Kubernetes(workload.Namespace, workload.Kind, workload.Name),
                 workload.Name,
                 AppSource.Kubernetes,
                 [.. pods.Select(pod => new AppCatalog.RuntimeAppUnit(
@@ -476,14 +480,14 @@ namespace Api.Features.Apps.Runtime
                     UnitId(workload.Kind, workload.Namespace, pod.Metadata?.Name ?? workload.Name),
                     GetPodImage(pod),
                     IsPodRunning(pod),
+                    IsPodTransitioning(pod),
                     GetPodProblem(pod)))],
                 url,
                 null,
                 workload.TemplateImages,
                 builtInCatalog,
                 settings,
-                logger,
-                missingColorHue);
+                logger);
         }
 
         static AppDto BuildPodApp(
@@ -492,7 +496,6 @@ namespace Api.Features.Apps.Runtime
             Uri? baseUrl,
             DockerUISettings? settings,
             IAppIconCatalog builtInCatalog,
-            Func<string, int> missingColorHue,
             ILogger logger)
         {
             var name = pod.Metadata?.Name ?? string.Empty;
@@ -503,9 +506,16 @@ namespace Api.Features.Apps.Runtime
                 : null;
 
             return AppCatalog.AssembleApp(
+                AppKey.Kubernetes(pod.Metadata?.NamespaceProperty ?? string.Empty, PodKind, name),
                 name,
                 AppSource.Kubernetes,
-                [new AppCatalog.RuntimeAppUnit(name, UnitId(PodKind, pod.Metadata?.NamespaceProperty, name), GetPodImage(pod), IsPodRunning(pod), GetPodProblem(pod))],
+                [new AppCatalog.RuntimeAppUnit(
+                    name,
+                    UnitId(PodKind, pod.Metadata?.NamespaceProperty, name),
+                    GetPodImage(pod),
+                    IsPodRunning(pod),
+                    IsPodTransitioning(pod),
+                    GetPodProblem(pod))],
                 url,
                 null,
                 pod.Spec?.Containers is { Count: > 0 } containers
@@ -513,36 +523,29 @@ namespace Api.Features.Apps.Runtime
                     : [],
                 builtInCatalog,
                 settings,
-                logger,
-                missingColorHue);
+                logger);
         }
 
         /// <summary>
-        /// Keeps a spec snapshot of each standalone pod in the per-app settings (taken when
-        /// the pod is first seen): a pod has no controller to recreate it, so the snapshot
-        /// is what start and restart restore it from.
+        /// Keeps a spec snapshot of each standalone pod in the dashboard's state file (taken when the
+        /// pod is first seen): a pod has no controller to recreate it, so the snapshot is what start
+        /// and restart restore it from.
         /// </summary>
-        void EnsurePodSpecSnapshotSaved(V1Pod pod, DockerUISettings? settings)
+        void EnsurePodSpecSnapshotSaved(V1Pod pod)
         {
-            var name = pod.Metadata?.Name;
-
-            if (name is not { Length: > 0 })
+            if (CardKeyOfPod(pod) is not { } appKey)
                 return;
 
-            if (settings?.Apps is { } apps &&
-                apps.TryGetValue(name, out var perApp) &&
-                !string.IsNullOrWhiteSpace(perApp.PodSpec))
-            {
+            if (!string.IsNullOrWhiteSpace(appStateStore.FindPodSpec(appKey)))
                 return;
-            }
 
             try
             {
-                settingsStore.SaveAppPodSpec(name, ToPodSpecJson(pod));
+                appStateStore.SavePodSpec(appKey, ToPodSpecJson(pod));
             }
             catch (IOException)
             {
-                LogPodSpecNotSaved(logger, name);
+                LogPodSpecNotSaved(logger, appKey);
             }
         }
 
@@ -565,15 +568,13 @@ namespace Api.Features.Apps.Runtime
         }
 
         /// <summary>
-        /// The namespace stored in the spec snapshot of a standalone pod that is not in the
-        /// cluster (it was stopped), or null when no snapshot is persisted or is readable:
-        /// only pods the dashboard saw before (and snapshotted) stay resolvable after a stop.
+        /// The namespace stored in the spec snapshot of a standalone pod that is not in the cluster
+        /// (it was stopped), or null when no snapshot is stored or it cannot be read: only pods the
+        /// dashboard saw before (and snapshotted) stay resolvable after a stop.
         /// </summary>
-        static string? GetStoredPodNamespace(DockerUISettings? settings, string name)
+        string? GetStoredPodNamespace(string appKey)
         {
-            var spec = settings?.Apps is { } apps && apps.TryGetValue(name, out var perApp)
-                ? perApp.PodSpec
-                : null;
+            var spec = appStateStore.FindPodSpec(appKey);
 
             if (string.IsNullOrWhiteSpace(spec))
                 return null;
@@ -611,7 +612,7 @@ namespace Api.Features.Apps.Runtime
 
             if (kind == PodKind)
             {
-                await StartPodAsync(namespaceName, name, unit.Name, cancellationToken).ConfigureAwait(false);
+                await StartPodAsync(namespaceName, name, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -625,10 +626,9 @@ namespace Api.Features.Apps.Runtime
 
             // A workload starts at the replica count it had before its last stop
             // (Kubernetes forgets the count when a workload is scaled to zero), defaulting
-            // to one.
-            var remembered = settingsStore.Current?.Apps is { } apps && apps.TryGetValue(unit.Name, out var perApp)
-                ? perApp.LastReplicas
-                : null;
+            // to one. The count is what the dashboard observed, so it is stored in its own
+            // state file, under the card key.
+            var remembered = appStateStore.FindLastReplicas(AppKey.Kubernetes(namespaceName, kind, name));
             await ScaleWorkloadAsync(kind, namespaceName, name, remembered ?? DefaultReplicas, cancellationToken).ConfigureAwait(false);
         }
 
@@ -656,8 +656,8 @@ namespace Api.Features.Apps.Runtime
             var current = await ReadWorkloadScaleAsync(kind, namespaceName, name, cancellationToken).ConfigureAwait(false);
             await ScaleWorkloadAsync(kind, namespaceName, name, 0, cancellationToken).ConfigureAwait(false);
 
-            // Remember the replica count the dashboard restores on start.
-            settingsStore.SaveAppLastReplicas(unit.Name, current?.Spec?.Replicas);
+            // Remember the replica count the dashboard restores on start (under the card key).
+            appStateStore.SaveLastReplicas(AppKey.Kubernetes(namespaceName, kind, name), current?.Spec?.Replicas);
         }
 
         async Task RestartUnitAsync(RuntimeUnit unit, CancellationToken cancellationToken)
@@ -669,7 +669,7 @@ namespace Api.Features.Apps.Runtime
                 // A standalone pod restarts by being replaced: StartPodAsync deletes the
                 // current pod, waits for it to be gone, and recreates it from the spec
                 // snapshot the dashboard took when it first saw the pod.
-                await StartPodAsync(namespaceName, name, unit.Name, cancellationToken).ConfigureAwait(false);
+                await StartPodAsync(namespaceName, name, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -763,7 +763,7 @@ namespace Api.Features.Apps.Runtime
             },
         });
 
-        async Task StartPodAsync(string namespaceName, string name, string appName, CancellationToken cancellationToken)
+        async Task StartPodAsync(string namespaceName, string name, CancellationToken cancellationToken)
         {
             if (await TryReadPodAsync(namespaceName, name, cancellationToken).ConfigureAwait(false) is not null)
             {
@@ -774,9 +774,7 @@ namespace Api.Features.Apps.Runtime
                 await WaitForPodGoneAsync(namespaceName, name, cancellationToken).ConfigureAwait(false);
             }
 
-            var spec = settingsStore.Current?.Apps is { } apps && apps.TryGetValue(appName, out var perApp)
-                ? perApp.PodSpec
-                : null;
+            var spec = appStateStore.FindPodSpec(AppKey.Kubernetes(namespaceName, PodKind, name));
 
             if (string.IsNullOrWhiteSpace(spec))
             {
@@ -937,6 +935,10 @@ namespace Api.Features.Apps.Runtime
                         namespaceName,
                         container: containerName,
                         tailLines: PodLogTailLines,
+                        // The same reason as the docker read: tailLines counts lines and a line has
+                        // no size, so the api server's own byte limit is what bounds this response
+                        // (#241). The endpoint applies the shared keep-the-newest-tail slice.
+                        limitBytes: LogTail.MaxUnitBytes,
                         cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
                 using var stream = response.Body;
@@ -987,7 +989,14 @@ namespace Api.Features.Apps.Runtime
             if (nodePorts.Count > 0)
             {
                 var host = baseUrl?.Host ?? "localhost";
+                // A NodePort is a plain port on the node: nothing in a Service spec says what protocol the
+                // workload behind it speaks, and a Service with no TLS in its `appProtocol` or its ingress
+                // serves what the container serves. https would be a guess, and a wrong guess makes the card's
+                // url a page that does not open, so the plain url is the default and the card's own url
+                // setting is where a person who knows better replaces it.
+#pragma warning disable S5332 // The scheme is what an unencrypted NodePort is; an https workload is pinned by its operator, not guessed from its port.
                 return new Uri($"http://{host}:{nodePorts.Min()}");
+#pragma warning restore S5332
             }
 
             var ingress = services
@@ -1121,11 +1130,35 @@ namespace Api.Features.Apps.Runtime
         static bool IsPodUp(V1Pod pod) =>
             pod.Metadata?.DeletionTimestamp is null && IsPodRunning(pod);
 
+        /// <summary>
+        /// Whether the cluster says this pod is in the middle of being brought up or taken down,
+        /// rather than settled: it is Pending (not scheduled yet, its image is still being pulled,
+        /// its containers are being created - and the kubelet keeps retrying an image it cannot
+        /// pull), or it is being deleted (its deletion timestamp is set while the kubelet drains it,
+        /// which is the window its termination grace period lasts). Both are what the API reports on
+        /// the pod itself, so nothing is remembered between two reads, and both end by themselves.
+        /// A CrashLoopBackOff container is not one of these: its pod is in the Running phase and
+        /// <see cref="GetPodProblem"/> already names it, and a workload that keeps failing is a
+        /// steady state, not a transition.
+        /// </summary>
+        static bool IsPodTransitioning(V1Pod pod) =>
+            pod.Metadata?.DeletionTimestamp is not null ||
+                string.Equals(pod.Status?.Phase, PhasePending, StringComparison.Ordinal);
+
         static string? GetPodImage(V1Pod pod) =>
             pod.Spec?.Containers is { Count: > 0 } containers ? containers[0].Image : null;
 
         static string UnitId(string kind, string? namespaceName, string? name) =>
             string.Join('/', kind, namespaceName, name);
+
+        /// <summary>
+        /// The card key of a pod ('Kubernetes:&lt;namespace&gt;:Pod:&lt;name&gt;'), exactly as
+        /// <see cref="BuildPodApp"/> builds it; null for an unnamed or unnamespaced pod.
+        /// </summary>
+        static string? CardKeyOfPod(V1Pod pod) =>
+            pod.Metadata is { NamespaceProperty: { Length: > 0 } namespaceName, Name: { Length: > 0 } name }
+                ? AppKey.Kubernetes(namespaceName, PodKind, name)
+                : null;
 
         static (string Kind, string Namespace, string Name) ParseUnitId(string unitId)
         {
@@ -1135,16 +1168,6 @@ namespace Api.Features.Apps.Runtime
                 ? throw new DockerUIException($"Invalid runtime unit id '{unitId}'.")
                 : (parts[0], parts[1], parts[2]);
         }
-
-        [LoggerMessage(
-            Level = LogLevel.Warning,
-            Message = "Multiple '{Kind}' workloads named '{Name}' exist in different namespaces; only the first is shown as a card.")]
-        static partial void LogDuplicateWorkload(ILogger logger, string kind, string? name);
-
-        [LoggerMessage(
-            Level = LogLevel.Warning,
-            Message = "Multiple standalone pods named '{Name}' exist in different namespaces; only the first is shown as a card.")]
-        static partial void LogDuplicateStandalonePod(ILogger logger, string? name);
 
         [LoggerMessage(
             Level = LogLevel.Warning,

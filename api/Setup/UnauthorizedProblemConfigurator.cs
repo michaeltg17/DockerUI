@@ -1,6 +1,6 @@
-using Api.Features.Auth;
+using DockerUI.Api.Features.Auth;
 
-namespace Api.Setup
+namespace DockerUI.Api.Setup
 {
     /// <summary>
     /// Gives every authorization failure the same RFC 9457 problem document the rest of the

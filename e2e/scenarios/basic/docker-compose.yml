@@ -9,7 +9,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # Read-write: shortcut edits are persisted into this file.
       - ./appsettings.json:/app/appsettings.json
-      # Cobertura sink: the coverage-collector entrypoint (Dockerfile.e2e) writes
+      # Cobertura sink: the coverage-collector entrypoint (the e2e-runtime target) writes
       # coverage.cobertura.xml here when the container stops; ci.sh collects it.
       - ./coverage:/app/coverage
     environment:

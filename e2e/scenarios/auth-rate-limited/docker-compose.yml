@@ -1,0 +1,23 @@
+services:
+  docker-ui:
+    image: docker-ui-local:latest
+    container_name: docker-ui-e2e-auth-rate-limited
+    stop_grace_period: 30s
+    ports:
+      - "5022:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./appsettings.json:/app/appsettings.json
+      # The credential: a read-only file the deployment supplies, exactly as a real
+      # deployment mounts one. The dashboard reads it at boot and never writes it.
+      # A verifier written by the image's own '--hash-password' verb, so its work factor is
+      # the accepted floor (m=19456,t=2,p=1) - the same cost the default would give. Here the
+      # work factor is a fixture choice, not a build default: what this scenario measures is
+      # the cost of the attempts the settings allow, and that stays comparable across builds.
+      - ./secrets/dashboard-hash:/run/secrets/dashboard-hash:ro
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector).
+      - ./coverage:/app/coverage
+    environment:
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
+    group_add:
+      - "${SOCKET_GROUP_GID:-0}"

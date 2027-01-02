@@ -14,9 +14,16 @@ type IconPickerDialogProps = {
   selected: string | null;
   /**
    * When set, an 'Auto' button offers the icon the dashboard itself resolves
-   * for this name (and container images), using the same catalogs as the apps.
+   * for this card name (and its container images), using the same catalogs as the apps.
    */
-  suggestion?: { name: string; images?: string[] };
+  suggestion?: { cardName: string; containerImages?: string[] };
+  /**
+   * When set, 'Auto' means "let the dashboard resolve this card's icon": it clears the override
+   * instead of pinning the suggested path. An app card follows its runtime — its image and labels
+   * decide its icon tomorrow as they do today — while a shortcut has no runtime to follow, so its
+   * picker keeps pinning what Auto suggests.
+   */
+  onAuto?: () => void;
   onSelect: (icon: string | null) => void;
   onClose: () => void;
 };
@@ -30,6 +37,7 @@ export const IconPickerDialog = ({
   icons,
   selected,
   suggestion,
+  onAuto,
   onSelect,
   onClose,
 }: IconPickerDialogProps) => {
@@ -37,10 +45,18 @@ export const IconPickerDialog = ({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { data: suggested, isFetching } = useIconSuggestion(
-    suggestion?.name ?? '',
-    suggestion?.images ?? [],
+    suggestion?.cardName ?? '',
+    suggestion?.containerImages ?? [],
   );
   const autoIcon = suggested?.icon ?? null;
+
+  // Whether this card currently follows its runtime: only an app card can ('Auto' clears the
+  // override), and only when none is set. A shortcut's picker has no such state to show.
+  const followsRuntime = onAuto !== undefined && selected === null;
+
+  // The two state buttons are marked with the same accent the grid uses to mark a picked tile,
+  // so the current answer is recognisable in one place and the next.
+  const pressedClass = 'bg-accent text-accent-foreground';
 
   useEffect(() => {
     // The base dialog focuses the search box on open.
@@ -74,15 +90,27 @@ export const IconPickerDialog = ({
           <Button
             type="button"
             variant="outline"
-            disabled={autoIcon === null}
+            aria-pressed={followsRuntime}
+            className={followsRuntime ? pressedClass : undefined}
+            disabled={onAuto === undefined && autoIcon === null}
             title={
-              autoIcon !== null
-                ? `Use the ${iconLabel(autoIcon)} icon`
-                : isFetching
-                  ? 'Checking for a matching icon…'
-                  : 'No icon matches this name'
+              onAuto === undefined
+                ? autoIcon !== null
+                  ? `Use the ${iconLabel(autoIcon)} icon`
+                  : isFetching
+                    ? 'Checking for a matching icon…'
+                    : 'No icon matches this name'
+                : followsRuntime
+                  ? 'This card uses the icon the dashboard resolves for it'
+                  : 'Use the icon the dashboard resolves for this card'
             }
-            onClick={() => autoIcon !== null && onSelect(autoIcon)}
+            onClick={() => {
+              if (onAuto) {
+                onAuto();
+                return;
+              }
+              if (autoIcon !== null) onSelect(autoIcon);
+            }}
           >
             {autoIcon !== null ? (
               <img
@@ -97,7 +125,16 @@ export const IconPickerDialog = ({
             Auto
           </Button>
         )}
-        <Button type="button" variant="outline" onClick={() => onSelect(null)}>
+        {/* A card's icon has three answers, and each one is marked where it is chosen: a tile
+            in the grid below is the icon that was picked, 'None' is the operator's own no icon,
+            and 'Auto' is the card following what its runtime resolves. */}
+        <Button
+          type="button"
+          variant="outline"
+          aria-pressed={selected === ''}
+          className={selected === '' ? pressedClass : undefined}
+          onClick={() => onSelect(null)}
+        >
           None
         </Button>
       </div>
@@ -109,7 +146,7 @@ export const IconPickerDialog = ({
             type="button"
             onClick={() => onSelect(path)}
             title={iconLabel(path)}
-            className="relative flex flex-col items-center gap-2 rounded-lg p-2 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="relative flex flex-col items-center gap-2 rounded-lg p-2 transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
           >
             <AppIcon
               icon={path}
@@ -120,7 +157,7 @@ export const IconPickerDialog = ({
               {iconLabel(path)}
             </span>
             {selected === path && (
-              <span className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
+              <span className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
                 <Check className="size-3" aria-hidden="true" />
               </span>
             )}
@@ -128,7 +165,7 @@ export const IconPickerDialog = ({
         ))}
         {visibleIcons.length === 0 && (
           <p className="col-span-full py-8 text-center text-sm text-muted-foreground">
-            No icons match &ldquo;{search.trim()}&rdquo;.
+            No icons match “{search.trim()}”.
           </p>
         )}
       </div>

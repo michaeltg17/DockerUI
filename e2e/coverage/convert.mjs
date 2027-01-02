@@ -91,7 +91,7 @@ async function convertScript(scriptCoverage) {
 const files = dumpFiles();
 
 if (files.length === 0) {
-  console.log('ui coverage: no .v8.json dumps under e2e/coverage; nothing to convert.');
+  console.error('ui coverage: no .v8.json dumps under e2e/coverage; nothing to convert.');
   process.exit(0);
 }
 
@@ -100,10 +100,33 @@ if (!existsSync(assetsDir)) {
   process.exit(0);
 }
 
+let emptyDumps = 0;
+
 for (const file of files) {
   const { result } = JSON.parse(readFileSync(file, 'utf8'));
-  for (const scriptCoverage of result ?? [])
+  const entries = result ?? [];
+
+  if (entries.length === 0)
+    emptyDumps += 1;
+
+  for (const scriptCoverage of entries)
     await convertScript(scriptCoverage);
+}
+
+if (merged.size === 0) {
+  // Every dump named scripts this run could not map to a first-party source file - the
+  // assets or their source maps were not there, or only third-party bundles ran. An empty
+  // report here would read as ui/src with no coverage at all, which is a measurement this
+  // run did not make; ci.sh's audit asks for a report and finds none.
+  console.error(`ui coverage: ${files.length} dump(s), but no script mapped to a ui/src source file; no ui.lcov was written.`);
+
+  if (skippedAssets.size > 0) {
+    // The usual cause, and the one worth naming: the bundle file name carries its content
+    // hash, so assets copied out of an older image match nothing the tests ran.
+    console.error(`  the dumps name scripts that are not in ${assetsDir}: ${[...skippedAssets].sort().join(', ')} (the assets must come from the image these tests ran - a bundle name changes with every build)`);
+  }
+
+  process.exit(0);
 }
 
 let lcov = '';
@@ -129,7 +152,7 @@ for (const [sf, lines] of [...merged].sort(([a], [b]) => a.localeCompare(b))) {
 
 writeFileSync(path.join(coverageDir, 'ui.lcov'), lcov);
 
-console.log(`ui coverage: ${files.length} dump(s), ${merged.size} source file(s).`);
+console.log(`ui coverage: ${files.length} dump(s) (${emptyDumps} with no script in them), ${merged.size} source file(s).`);
 for (const [folder, stats] of [...perFolder].sort(([a], [b]) => a.localeCompare(b)))
   console.log(`  ${folder}: ${stats.covered}/${stats.lines} lines (${((stats.covered / stats.lines) * 100).toFixed(1)}%)`);
 console.log(`  total: ${hitLines}/${totalLines} lines (${((hitLines / totalLines) * 100).toFixed(1)}%)`);

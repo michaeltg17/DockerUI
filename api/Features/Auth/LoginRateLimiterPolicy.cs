@@ -1,10 +1,10 @@
-using Api.Features.Auth.Endpoints;
-using Api.Settings;
+using DockerUI.Api.Features.Auth.Endpoints;
+using DockerUI.Api.Settings;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using System.Threading.RateLimiting;
 
-namespace Api.Features.Auth
+namespace DockerUI.Api.Features.Auth
 {
     /// <summary>
     /// The sign-in route's rate-limiting policy. The permit limit and window come from the

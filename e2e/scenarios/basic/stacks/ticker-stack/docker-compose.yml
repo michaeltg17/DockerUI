@@ -1,0 +1,18 @@
+# One service that redraws a single status line and never writes a newline: 20000 frames, each one
+# 'ESC[2K' (erase the line) + the frame + CR, then it exits. This is what a container with a
+# throbber or a progress bar looks like to the log API (issue #241): "the last 500 lines" is *one*
+# line of a few hundred kilobytes, and every frame but the last one is a redraw of it. A terminal
+# shows one line - the surviving frame - and the byte bound keeps only the newest part of the stream,
+# so both halves of that answer are exercised by the same fixture.
+#
+# The erase comes before the text on purpose: a program that erased *after* each frame would leave its
+# line blank on screen (measured - that is exactly what a TTY shows), and the fixture wants the last
+# frame to be the thing on the screen.
+services:
+  ticker:
+    image: busybox:1.36
+    command:
+      - sh
+      - -c
+      - 'i=0; while [ $$i -lt 20000 ]; do printf "\033[2Ktick-$$i\r"; i=$$((i + 1)); done'
+    restart: "no"

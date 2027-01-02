@@ -1,7 +1,7 @@
-using Api.Features.Apps.Runtime;
+using DockerUI.Api.Features.Apps.Runtime;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Health
+namespace DockerUI.Api.Features.Health
 {
     /// <summary>
     /// The health check behind the 'runtime' name: pings the container runtime backend the

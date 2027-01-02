@@ -1,8 +1,8 @@
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Hubs;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Hubs;
 using Microsoft.AspNetCore.SignalR;
 
-namespace Api.Features.Apps.Endpoints
+namespace DockerUI.Api.Features.Apps.Endpoints
 {
     /// <summary>Pushes the fresh app list to all connected clients right after a start/stop/restart command.</summary>
     internal static class AppsEndpointsBroadcast

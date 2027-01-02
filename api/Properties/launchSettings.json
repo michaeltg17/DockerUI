@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/launchsettings.json",
   "profiles": {
-    "Api": {
+    "DockerUI.Api": {
       "commandName": "Project",
       "launchBrowser": false,
       "environmentVariables": {

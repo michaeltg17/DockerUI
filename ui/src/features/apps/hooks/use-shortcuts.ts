@@ -22,15 +22,18 @@ export const useIcons = () =>
   });
 
 /**
- * The icon the api would auto-resolve for a name (and container images), using
+ * The icon the api would auto-resolve for a card name (and its container images), using
  * the same catalogs as the app cards. Cached like the icon list: it only
  * changes when the name or the catalogs do.
  */
-export const useIconSuggestion = (name: string, images: string[] = []) =>
+export const useIconSuggestion = (
+  cardName: string,
+  containerImages: string[] = [],
+) =>
   useQuery({
-    queryKey: [...ICONS_QUERY_KEY, 'suggest', name.trim(), images],
-    queryFn: () => suggestIcon(name.trim(), images),
-    enabled: name.trim().length > 0,
+    queryKey: [...ICONS_QUERY_KEY, 'suggest', cardName.trim(), containerImages],
+    queryFn: () => suggestIcon(cardName.trim(), containerImages),
+    enabled: cardName.trim().length > 0,
     staleTime: Infinity,
   });
 
@@ -49,7 +52,15 @@ const useShortcutMutation = <TVariables>(
   });
 };
 
-export const useAddShortcut = () => useShortcutMutation(addShortcut);
+/**
+ * Creates a shortcut. The color of the card it becomes is a separate variable, not a field of the
+ * shortcut record: the record is the link, the color is a setting of the card.
+ */
+export const useAddShortcut = () =>
+  useShortcutMutation(
+    ({ shortcut, color }: { shortcut: Shortcut; color: number | null }) =>
+      addShortcut(shortcut, color),
+  );
 
 export const useUpdateShortcut = () =>
   useShortcutMutation(

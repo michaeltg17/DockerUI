@@ -6,12 +6,12 @@ import { cn } from '@/utils/cn';
 const variants = {
   header: {
     input:
-      'bg-card pl-9 shadow-sm focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/30',
+      'bg-card pl-9 shadow-xs focus:border-ring focus:outline-hidden focus:ring-2 focus:ring-ring/30',
     icon: 'left-3',
   },
   dialog: {
     input:
-      'bg-background pl-8 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+      'bg-background pl-8 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring',
     icon: 'left-2.5',
   },
 };
@@ -77,7 +77,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
               inputRef.current?.focus();
             }}
             aria-label="Clear search"
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
           >
             <X className="size-4" aria-hidden="true" />
           </button>

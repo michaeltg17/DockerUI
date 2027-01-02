@@ -1,4 +1,4 @@
-namespace Api.Features;
+namespace DockerUI.Api.Features;
 
 /// <summary>
 /// Locates the container this dashboard process is running in. A container's hostname

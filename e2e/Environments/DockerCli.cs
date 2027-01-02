@@ -70,6 +70,20 @@ public static class DockerCli
         CancellationToken cancellationToken = default)
         => EnsureSucceededCoreAsync(tool, workingDirectory, arguments, environment, cancellationToken);
 
+    /// <summary>
+    /// Runs a command with <paramref name="standardInput"/> on its stdin, and returns the result
+    /// whatever the exit code. The image's password verbs read the password exactly that way
+    /// ('echo the-password | docker run -i &lt;image&gt; --hash-password'), because as an argument it
+    /// would sit in the shell history and in 'docker inspect' - so a test that cannot pipe stdin
+    /// cannot run them at all.
+    /// </summary>
+    public static Task<DockerResult> RunWithStdinAsync(
+        string workingDirectory,
+        string[] arguments,
+        string standardInput,
+        CancellationToken cancellationToken = default)
+        => RunProcessAsync("docker", workingDirectory, arguments, null, cancellationToken, standardInput);
+
     static async Task<DockerResult> EnsureSucceededCoreAsync(
         string tool,
         string workingDirectory,
@@ -92,7 +106,8 @@ public static class DockerCli
         string workingDirectory,
         string[] arguments,
         IReadOnlyDictionary<string, string>? environment,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? standardInput = null)
     {
         ArgumentNullException.ThrowIfNull(arguments);
 
@@ -118,10 +133,22 @@ public static class DockerCli
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);
 
+        if (standardInput is not null)
+            process.StartInfo.RedirectStandardInput = true;
+
         process.Start();
 
         var standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
+
+        if (standardInput is not null)
+        {
+            // Closing the stream is part of the input: a command that reads to the end of stdin
+            // ('Console.In.ReadToEnd') waits for EOF, and without it the container never answers.
+            await process.StandardInput.WriteAsync(standardInput).ConfigureAwait(false);
+            process.StandardInput.Close();
+        }
+
         await process.WaitForExitAsync(cancellationToken);
 
         return new DockerResult(process.ExitCode, await standardOutput, await standardError);

@@ -21,6 +21,7 @@ public sealed class ReadOnlySettingsScenarioTests(ReadOnlySettingsEnvironment en
     {
         var cancellationToken = TestContext.Current.CancellationToken;
 
+        // When: the boot with a read-only settings file is waited for
         await WaitForContainerStateAsync("exited", cancellationToken);
 
         var logs = await DockerCli.RunAsync(
@@ -28,6 +29,7 @@ public sealed class ReadOnlySettingsScenarioTests(ReadOnlySettingsEnvironment en
             ["compose", "logs", "--no-color", DashboardService],
             cancellationToken);
 
+        // Then: the boot error says the settings file is not writable and how to mount it
         Assert.Contains(
             "The settings file '/app/appsettings.json' is not writable; mount it read-write so settings can be persisted.",
             logs.StandardOutput + logs.StandardError,

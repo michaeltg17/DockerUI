@@ -1,9 +1,12 @@
 import { http } from '@/lib/api-client';
 
-/** Split the given services out of a compose stack into their own cards. */
-export const splitApp = (name: string, services: string[]) =>
-  http.post<void>(`/apps/${encodeURIComponent(name)}/split`, { services });
+/**
+ * Splits the given services out of the stack the given key names
+ * ('Docker:<project>') into cards of their own.
+ */
+export const splitApp = (key: string, services: string[]) =>
+  http.post<void>('/apps/split', { services }, { params: { app: key } });
 
-/** Join a split part ('project-service') back into its stack. */
-export const joinApp = (name: string) =>
-  http.post<void>(`/apps/${encodeURIComponent(name)}/join`);
+/** Joins the split part the given key names ('Docker:<project>:<service>') back into its stack. */
+export const joinApp = (key: string) =>
+  http.post<void>('/apps/join', null, { params: { app: key } });

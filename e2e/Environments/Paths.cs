@@ -8,7 +8,8 @@ public static class Paths
 {
     /// <summary>
     /// Tag of the DockerUI image the scenarios run against (built from the repo root
-    /// via Dockerfile.e2e; 'local' = built from this checkout, never pushed).
+    /// through the 'e2e-runtime' target of the root Dockerfile; 'local' = built from this
+    /// checkout, never pushed).
     /// </summary>
     public const string DashboardImageTag = "docker-ui-local:latest";
 

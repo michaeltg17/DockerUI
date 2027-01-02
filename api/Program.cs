@@ -1,15 +1,17 @@
-﻿using Api.Features.Apps;
-using Api.Features.Apps.Background;
-using Api.Features.Apps.Icons;
-using Api.Features.Apps.Runtime;
-using Api.Features.Auth;
-using Api.Features.Health;
-using Api.Features.Lan;
-using Api.Features.Settings;
-using Api.Features.Shortcuts;
-using Api.Settings;
-using Api.Setup;
+﻿using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Background;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Features.Auth;
+using DockerUI.Api.Features.Health;
+using DockerUI.Api.Features.Lan;
+using DockerUI.Api.Features.Settings;
+using DockerUI.Api.Features.Shortcuts;
+using DockerUI.Api.Settings;
+using DockerUI.Api.Setup;
 using Docker.DotNet;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -20,21 +22,27 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Api;
+namespace DockerUI.Api;
 
 internal static class Program
 {
-    /// <summary>The dashboard's authentication cookie name.</summary>
-    const string AuthCookieName = "dockerui.auth";
-
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
-        WebApplication
+        //The password commands answer and exit. Handling them before the host is built keeps the
+        //value the caller asked for the only thing on stdout - a host that started first would
+        //print its startup banner over it, and would fail on a missing Docker socket for a
+        //command that needs neither the socket nor the settings file.
+        if (PasswordCommands.IsRequested(args))
+            return PasswordCommands.Run(args);
+
+        var app = WebApplication
             .CreateBuilder(args)
             .AddDependencies()
             .Build()
-            .Configure()
-            .Run();
+            .Configure();
+
+        app.Run();
+        return 0;
     }
 
     public static WebApplicationBuilder AddDependencies(this WebApplicationBuilder builder)
@@ -51,16 +59,26 @@ internal static class Program
 
         builder.Services.AddSettingsDependencies();
 
+        //The directory this deployment keeps its own files in - the session key ring and the app
+        //state - chosen once here from 'DockerUI:DataPath' and registered, so every writer agrees
+        //on it. A state directory that cannot be written fails the boot naming the path, like the
+        //settings file and the credential file do.
+        var stateLocation = AppStateLocation.Resolve(builder.Configuration, builder.Environment.ContentRootPath);
+        builder.Services.AddSingleton(stateLocation);
+
         //Fail the boot, not the first save: an unwritable settings mount is a
         //deployment error the operator must fix, and the raw exception lands in the
-        //container log where the e2e suite can see it.
+        //container log where the e2e suite can see it. The scratch directory a save
+        //writes into is the state directory, already proven above.
         AppSettingsStore.EnsureWritable(builder.Environment.ContentRootPath);
 
         builder.Services
             .AddRuntimeDependencies(builder.Configuration.GetSection(DockerUISettings.Section))
             .AddAppsDependencies()
             .AddLanDependencies()
-            .AddAuthDependencies();
+            .AddAuthDependencies(
+                builder.Configuration.GetSection(DockerUISettings.Section).GetSection(nameof(DockerUISettings.Auth)),
+                stateLocation.DirectoryName);
 
         builder.Services.AddSignalR();
 
@@ -71,6 +89,11 @@ internal static class Program
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHealthCheckDependencies();
         builder.Services.AddProblemDetails();
+
+        //The API described for a caller that is not the dashboard, built from the routes themselves. The
+        //document is served under the API prefix (EndpointsMapper), which is what puts it behind the same
+        //session rule as the routes it describes.
+        builder.Services.AddOpenApiDocument();
 
         //Compress the responses (the built app's few hundred kilobytes of javascript
         //mostly): a self-hosted dashboard is often reached over a slow link, and the
@@ -167,6 +190,11 @@ internal static class Program
         //The single writer of appsettings.json; the feature stores build on it.
         services.AddSingleton<AppSettingsStore>();
 
+        //The single writer of appstate.json - what the dashboard observed (the card baseline, a
+        //kubernetes workload's previous size, a pod's spec). Kept apart from the settings store on
+        //purpose: settings are what the operator chose, and that file stays reviewable in git.
+        services.AddSingleton<AppStateStore>();
+
         return services;
     }
 
@@ -198,44 +226,63 @@ internal static class Program
         return services;
     }
 
-    public static IServiceCollection AddAuthDependencies(this IServiceCollection services)
+    /// <summary>
+    /// Registers the dashboard's authentication: the credential the deployment supplies (read once
+    /// here, held in memory, never written), the session cookie that proves a sign-in, and the
+    /// rate-limit policy that caps sign-in attempts. The credential is loaded from
+    /// <paramref name="authSection"/> rather than from the bound options because it is a file, not a
+    /// setting - the settings file is git-tracked and the credential must not be.
+    /// </summary>
+    public static IServiceCollection AddAuthDependencies(this IServiceCollection services, IConfigurationSection authSection, string stateDirectory)
     {
+        ArgumentNullException.ThrowIfNull(authSection);
+        ArgumentNullException.ThrowIfNull(stateDirectory);
+
         services
             .AddAuthentication()
             .AddCookie(options =>
             {
                 // The session's lifetime is decided at sign-in from the live settings;
                 // the options below are static for the whole request pipeline.
-                options.Cookie.Name = AuthCookieName;
+                options.Cookie.Name = SessionCookie.Name;
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                 options.SlidingExpiration = true;
                 options.LoginPath = "/";
-                options.Events.OnRedirectToLogin = context =>
-                {
-                    // The SPA shows the login page itself, so a challenge on the API answers
-                    // with a 401 problem document instead of a redirect the fetch clients
-                    // cannot follow.
-                    return context.Request.Path.StartsWithSegments(EndpointsMapper.BasePathPrefix, StringComparison.Ordinal)
-                        ? UnauthorizedResponse.Problem(UnauthorizedResponse.NotSignedInDetail)
-                            .ExecuteAsync(context.HttpContext)
-                        : Task.CompletedTask;
-                };
+
+                // A challenge reaches these two events in different situations: no session at all
+                // ('OnRedirectToLogin') and a session that no longer counts because the credential
+                // behind it was rotated ('OnRedirectToAccessDenied' - the principal is authenticated,
+                // only not current). Both must answer the same way. The default of the second is a 302
+                // to '/Account/AccessDenied', which a fetch client follows into the SPA document and
+                // would read as a successful answer, and which is what the first credential-rotation
+                // test caught.
+                options.Events.OnRedirectToLogin = DeclineSignIn;
+                options.Events.OnRedirectToAccessDenied = DeclineSignIn;
             });
 
-        // The FallbackPolicy protects every endpoint (API and hub) with the single
-        // requirement that reacts to the hot-reloaded password setting per request; the
-        // SPA fallback (which serves the login page) and the sign-in endpoints mark
-        // themselves AllowAnonymous.
+        // The FallbackPolicy protects every endpoint (API and hub): it accepts any request while the
+        // auth mode is 'Open' and requires a current session while it is 'Password'. The SPA fallback
+        // (which serves the login page) and the sign-in endpoints mark themselves AllowAnonymous.
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder()
                 .AddRequirements(new PasswordRequiredRequirement())
                 .Build());
 
         services.AddSingleton<IAuthorizationHandler, PasswordRequiredHandler>();
-        services.AddSingleton<PasswordStore>();
+
+        // Built on first use, and forced during Configure below: reading the credential is a boot
+        // action, and a failure there is a deployment error the operator must fix.
+        services.AddSingleton(sp => CredentialProvider.Load(authSection, stateDirectory, sp.GetRequiredService<ILogger<CredentialProvider>>()));
         services.AddSingleton<AuthService>();
+
+        // The cookie's signature comes from this deployment's data-protection keys, and they live in
+        // the state directory next to the session signing key. Without them every restart signs
+        // everyone out, and the session's credential fingerprint could never tell a rotated
+        // credential apart from a restarted process - which is the one thing it is there for.
+        // The directory itself is created during Configure, before the first request can need it.
+        services.PersistSessionKeys(stateDirectory);
 
         // A password-only login is a brute-force target, so the sign-in route caps
         // attempts per client; every other endpoint stays unlimited. The policy reads
@@ -245,6 +292,19 @@ internal static class Program
 
         return services;
     }
+
+    /// <summary>
+    /// Answers a sign-in challenge with the API's 401 problem document instead of a redirect: the SPA
+    /// shows the login page from that status, and its fetch clients cannot follow a redirect to a
+    /// different content type. A non-API path is left at the bare 401 the
+    /// <see cref="UnauthorizedProblemConfigurator"/> turns into the same document, which is what the
+    /// dashboard's pages expect when their data call is refused.
+    /// </summary>
+    static Task DeclineSignIn(RedirectContext<CookieAuthenticationOptions> context) =>
+        context.Request.Path.StartsWithSegments(EndpointsMapper.BasePathPrefix, StringComparison.Ordinal)
+            ? UnauthorizedResponse.Problem(UnauthorizedResponse.NotSignedInDetail)
+                .ExecuteAsync(context.HttpContext)
+            : Task.CompletedTask;
 
     public static IServiceCollection AddHealthCheckDependencies(this IServiceCollection services)
     {
@@ -301,10 +361,21 @@ internal static class Program
             .UseAuthorization()
             .UseUnauthorizedProblem();
 
+        //Built before anything can ask for a session cookie: the data-protection key ring is created
+        //on the first sign-in, and a state directory that will not take a key should fail the boot
+        //with the path named, like the settings file and the credential file do. The repository
+        //only logs a key it could not store, so this is the one place that can refuse it.
+        DataProtectionConfigurator.EnsureKeyRingWritable(app.Services.GetRequiredService<AppStateLocation>().DirectoryName);
+
+        //Built here, eagerly, like the Docker client is built in AddRuntimeDependencies: a dashboard
+        //that asks for a password but cannot read the credential file is a deployment error, and it
+        //has to fail the boot with the path named in the log rather than answer the first sign-in
+        //with a 401 the operator would have to diagnose from the browser.
+        _ = app.Services.GetRequiredService<CredentialProvider>();
+
         app.MapEndpoints();
 
-        //SPA fallback: any route no endpoint matches serves the React app, with the
-        //configured dashboard name already in the page title
+        //SPA fallback: any route no endpoint matches serves the React app's own document
         app.UseSpaFallback();
 
         return app;

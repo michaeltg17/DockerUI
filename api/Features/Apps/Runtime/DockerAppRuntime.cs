@@ -1,13 +1,13 @@
-using Api.Domain;
-using Api.Exceptions;
-using Api.Features.Apps.Icons;
-using Api.Features.Apps.Models;
-using Api.Settings;
+using DockerUI.Api.Domain;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps.Icons;
+using DockerUI.Api.Features.Apps.Models;
+using DockerUI.Api.Settings;
 using Docker.DotNet;
 using Docker.DotNet.Models;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Api.Features.Apps.Runtime;
+namespace DockerUI.Api.Features.Apps.Runtime;
 
 /// <summary>
 /// The Docker backend: groups the daemon's containers by compose project (via the
@@ -34,19 +34,18 @@ internal sealed partial class DockerAppRuntime(
         Uri? baseUrl,
         DockerUISettings? settings,
         ILogger logger,
-        Func<string, int> missingColorHue,
         IAppIconCatalog builtInCatalog,
-        string? selfApp,
+        string? selfKey,
         CancellationToken cancellationToken)
     {
         var snapshots = await GetSnapshotsAsync(cancellationToken).ConfigureAwait(false);
-        return AppCatalog.BuildApps(logger, snapshots, missingColorHue, builtInCatalog, baseUrl, settings, selfApp);
+        return AppCatalog.BuildApps(logger, snapshots, builtInCatalog, baseUrl, settings, selfKey);
     }
 
-    public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<RuntimeUnit>> ResolveAppAsync(string appKey, DockerUISettings? settings, CancellationToken cancellationToken)
     {
         var snapshots = await GetSnapshotsAsync(cancellationToken).ConfigureAwait(false);
-        var targets = AppCatalog.ResolveApp(snapshots, appName, settings);
+        var targets = AppCatalog.ResolveApp(snapshots, appKey, settings);
 
         return [.. targets.Select(container => new RuntimeUnit(
             AppCatalog.GetServiceName(container),
@@ -89,15 +88,17 @@ internal sealed partial class DockerAppRuntime(
 
         var self = snapshots.SingleOrDefault(snapshot => snapshot.Id == selfId);
 
+        // The dashboard hides its own card by card key, so the answer is the key of the
+        // compose project it runs in (null when it runs as a bare container).
         return self is { } && self.Labels.TryGetValue(AppCatalog.ComposeProjectLabel, out var project)
-            ? project
+            ? AppKey.DockerProject(project)
             : null;
     }
 
-    public async Task<string?> GetAppProjectAsync(string appName, DockerUISettings? settings, CancellationToken cancellationToken)
+    public async Task<string?> GetAppProjectAsync(string appKey, DockerUISettings? settings, CancellationToken cancellationToken)
     {
         var snapshots = await GetSnapshotsAsync(cancellationToken).ConfigureAwait(false);
-        var targets = AppCatalog.ResolveApp(snapshots, appName, settings);
+        var targets = AppCatalog.ResolveApp(snapshots, appKey, settings);
 
         // A split part resolves to its project's containers, so the first target carries
         // the project label either way; a standalone container has none.

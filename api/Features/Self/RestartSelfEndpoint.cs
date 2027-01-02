@@ -1,8 +1,9 @@
-using Api.Exceptions;
-using Api.Features.Apps;
-using Api.Features.Apps.Runtime;
+using DockerUI.Api.Exceptions;
+using DockerUI.Api.Features.Apps;
+using DockerUI.Api.Features.Apps.Runtime;
+using DockerUI.Api.Setup;
 
-namespace Api.Features.Self
+namespace DockerUI.Api.Features.Self
 {
     internal static class RestartSelfEndpoint
     {
@@ -19,7 +20,14 @@ namespace Api.Features.Self
                 await runtime.RestartAsync(targets, cancellationToken).ConfigureAwait(false);
 
                 return Results.NoContent();
-            });
+            })
+                .WithSummary("Restart the dashboard itself")
+                .WithDescription("Through the runtime, as with any other card. No card key is asked for: the " +
+                    "dashboard's own card is in neither app list, so this is one of the only two verbs that " +
+                    "reach it, and it resolves the key itself. This is how a settings change that needs a " +
+                    "restart is applied by a client.")
+                .Produces(StatusCodes.Status204NoContent)
+                .WithSelfVerbProblems();
         }
     }
 }

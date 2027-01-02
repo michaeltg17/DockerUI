@@ -1,6 +1,67 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+/* What this build adds to the framework, in the form Tailwind reads: the one extra
+   breakpoint, the radius scale the dialogs use, and the two animations the dashboard
+   draws. (The accordion keyframes the old config carried are not re-declared: nothing
+   in the UI asks for them.) */
+@theme {
+  /* Between the default 'sm' and a phone: the app grid drops to one column. */
+  --breakpoint-xs: 480px;
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --animate-progress-slide: progress-slide 1.2s ease-in-out infinite;
+  --animate-fade-in: fade-in 0.25s ease-out both;
+
+  @keyframes progress-slide {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+/* The theme tokens are read as HSL triplets from the blocks below, so each color is
+   written where it is used (`hsl(var(--border))`) rather than through a color variable
+   that would hold the same expression. */
+@theme inline {
+  --color-header: hsl(var(--header));
+  --color-header-foreground: hsl(var(--header-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+}
 
 @layer base {
   :root,
@@ -164,6 +225,25 @@ input[type='search']::-webkit-search-cancel-button {
   }
   body {
     @apply bg-background text-foreground;
+  }
+  /* Two resets v3's preflight drew and v4's does not, and this dashboard needs both.
+     The grid is made of <button> cards, and v4 leaves the cursor to the author: without this,
+     a card that can be clicked no longer says so. The `:disabled` half is v3's own and keeps a
+     busy card from inviting the click it will not take. The list reset is what the auth dialogs'
+     ordered steps need to keep their alignment - v4 keeps `list-style: none` but lets the
+     browser's indent and margins back. */
+  button,
+  [role='button'] {
+    cursor: pointer;
+  }
+  :disabled {
+    cursor: default;
+  }
+  ol,
+  ul,
+  menu {
+    margin: 0;
+    padding: 0;
   }
   /* Theme-aware scrollbar chrome: the thumb takes the theme's border tone
      (light grey on the light theme, dark grey on the dark ones) and the track

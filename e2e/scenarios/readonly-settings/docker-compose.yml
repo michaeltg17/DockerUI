@@ -7,6 +7,12 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./appsettings.json:/app/appsettings.json:ro
+      # Cobertura sink: see the basic scenario's note (the e2e-runtime target's collector). This scenario
+      # reads the settings file read-only; the sink is a separate mount, and the boot path that
+      # notices the read-only file is code this scenario exercises.
+      - ./coverage:/app/coverage
+    environment:
+      COVERAGE_OUTPUT: "${COVERAGE_OUTPUT:-coverage.cobertura.xml}"
     # The non-root dashboard reaches the socket through group access; ci.sh
     # exports the socket's gid (0/root covers Docker Desktop's root:root).
     group_add:

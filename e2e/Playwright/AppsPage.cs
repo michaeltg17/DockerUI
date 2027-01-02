@@ -16,6 +16,11 @@ public sealed partial class AppsPage(IPage page)
 
     public const string RunningState = "running";
 
+    /// <summary>The state a card carries while the runtime itself says it is in between - a container
+    /// whose health check has not accepted it yet, a pod being scheduled or drained. No client asked
+    /// for anything for it to be true.</summary>
+    public const string TransitioningState = "transitioning";
+
     public const string StoppedState = "stopped";
 
     public IPage Page { get; } = page;
@@ -34,11 +39,12 @@ public sealed partial class AppsPage(IPage page)
     /// <summary>The page's main content area, which carries the dashboard-wide context menu.</summary>
     public ILocator Main => Page.GetByRole(AriaRole.Main);
 
-    /// <summary>A logs dialog, addressed by its accessible name (e.g. 'Docker UI logs' or 'web-stack logs').</summary>
-    public ILocator LogsDialog(string title) => Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = title, Exact = true });
-
-    /// <summary>The dashboard rename dialog, addressed by its accessible name.</summary>
-    public ILocator RenameDialog => Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Rename dashboard", Exact = true });
+    /// <summary>
+    /// The top bar - the search field is what is in it - pinned at the top of that area. It is inside
+    /// the area it is pinned to, which is what lets a card scroll behind it (#285), so a test that
+    /// wants the panel's own space has to measure the bar and stay below it.
+    /// </summary>
+    public ILocator Header => Main.Locator("header");
 
     public ILocator RetryButton => Page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Retry", Exact = true });
 
@@ -56,24 +62,13 @@ public sealed partial class AppsPage(IPage page)
         await Page.GotoAsync(baseUrl.ToString());
     }
 
-    /// <summary>Waits until the document title equals the given dashboard name.</summary>
-    public async Task WaitForTitleAsync(string title, CancellationToken cancellationToken, int timeoutMs = StateChangeTimeoutMs)
-    {
-        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-
-        while (true)
-        {
-            var actual = await Page.TitleAsync();
-
-            if (string.Equals(actual, title, StringComparison.Ordinal))
-                return;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"The page title is '{actual}', not '{title}'.");
-
-            await Task.Delay(200, cancellationToken);
-        }
-    }
+    /// <summary>
+    /// Reloads the page and returns once the navigation is committed, without waiting for the document
+    /// to finish loading. A test that reads the page while its boot is still in flight needs the
+    /// commit: the load event waits for the very requests such a test holds open.
+    /// </summary>
+    public async Task ReloadCommitAsync() =>
+        await Page.ReloadAsync(new PageReloadOptions { WaitUntil = WaitUntilState.Commit });
 
     public static ILocator MenuItem(ILocator menu, string label)
     {

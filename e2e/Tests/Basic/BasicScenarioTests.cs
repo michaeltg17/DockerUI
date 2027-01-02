@@ -1,116 +1,45 @@
 using AwesomeAssertions;
+using E2E.Api;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
-using System.Net;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Xunit;
+using static E2E.Tests.Basic.ScenarioTestHelpers;
 
 namespace E2E.Tests.Basic;
 
 /// <summary>
-/// End-to-end tests against a DockerUI instance with default settings: one per app state,
-/// search, the right-click action menu, state transitions, and opening apps.
+/// The dashboard's own frame: the top bar and its search box, the panel that scrolls on its own rather
+/// than the page behind it, and the order a person drags the cards into. Every other test in this folder
+/// is about something inside this frame, so these are the ones that keep the frame itself honest -
+/// including a production page that says nothing to the browser console.
 /// </summary>
 [Trait("Scenario", "basic")]
 [Collection(nameof(E2eCollectionFixture))]
-public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixture browser) : IClassFixture<BasicEnvironment>
+public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixture browser) : IAsyncLifetime
 {
-    /// <summary>How long to wait for the dashboard's own container to stop or come back.</summary>
-    const int SelfActionTimeoutSeconds = 120;
+    /// <summary>
+    /// Starts each test from the settings the environment was brought up with. That environment is a
+    /// collection fixture - one dashboard and its demo stacks for the whole run - and the settings file
+    /// is a fixture tracked in git, so a test that changed one and never put it back would change it for
+    /// every test that follows. See <see cref="ScenarioStateGuard"/>.
+    /// </summary>
+    public ValueTask InitializeAsync() =>
+        ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
 
-    [Fact]
-    public async Task Uses_the_logo_as_favicon_in_light_and_dark_variants()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // The head declares one SVG favicon per color scheme, so the tab icon always
-        // contrasts with the browser's theme.
-        (await apps.FaviconLightLink.CountAsync()).Should().Be(1, "because the dashboard declares a favicon for light-themed browsers");
-        (await apps.FaviconLightLink.GetAttributeAsync("href")).Should().Be("/favicon.svg");
-        (await apps.FaviconDarkLink.CountAsync()).Should().Be(1, "because the dashboard declares a favicon for dark-themed browsers");
-        (await apps.FaviconDarkLink.GetAttributeAsync("href")).Should().Be("/favicon-dark.svg");
-        (await apps.FaviconIcoLink.CountAsync()).Should().Be(1, "because an ico fallback is declared for browsers without SVG support");
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = new HttpClient();
-
-        var light = await FetchFaviconAsync(client, environment.BaseUrl, "favicon.svg", cancellationToken);
-        var dark = await FetchFaviconAsync(client, environment.BaseUrl, "favicon-dark.svg", cancellationToken);
-
-        // Both variants are the project's grid logo.
-        light.Should().Contain(
-            "<rect x=\"8\" y=\"2.8\" width=\"8\" height=\"2.4\" />",
-            "because the favicon is the project's grid logo");
-        dark.Should().Contain(
-            "<rect x=\"8\" y=\"2.8\" width=\"8\" height=\"2.4\" />",
-            "because the favicon is the project's grid logo");
-
-        // Each variant uses the app's foreground for its theme, so the mark contrasts
-        // the tab strip in both browser themes.
-        light.Should().Contain("fill=\"#0f172a\"", "because the light variant uses the light theme's foreground");
-        dark.Should().Contain("fill=\"#f8fafc\"", "because the dark variant uses the dark theme's foreground");
-    }
-
-    [Theory]
-    [InlineData(ColorScheme.Light, "favicon.svg", "favicon-dark.svg")]
-    [InlineData(ColorScheme.Dark, "favicon-dark.svg", "favicon.svg")]
-    public async Task Requests_the_favicon_matching_the_browsers_color_scheme(
-        ColorScheme colorScheme, string expectedFavicon, string otherFavicon)
-    {
-        await using var context = await browser.NewContextAsync(environment, colorScheme);
-        var page = await context.NewPageAsync();
-
-        // The browser picks the icon link whose media matches its color scheme, so the
-        // favicon url it actually requests proves the selection (the tab icon itself is
-        // drawn by the browser UI, outside the page). Before that, it probes the
-        // scheme-less /favicon.ico for the tab icon and, when served a valid image, is
-        // satisfied with it and never evaluates the media attributes. Failing the probe
-        // forces the fallback to the media-qualified links, so the color-scheme selection
-        // becomes an observable network request.
-        await page.RouteAsync("**/favicon.ico", async route =>
-        {
-            await route.FulfillAsync(new RouteFulfillOptions
-            {
-                Status = 404,
-                ContentType = "text/plain",
-                Body = "not found",
-            });
-        });
-
-        var requested = new RequestRecorder();
-        page.Request += (_, request) => requested.Record(request.Url);
-
-        var apps = new AppsPage(page);
-        await apps.LoadAsync(environment.BaseUrl);
-        (await page.EvaluateAsync<bool>("() => matchMedia('(prefers-color-scheme: dark)').matches"))
-            .Should()
-            .Be(colorScheme == ColorScheme.Dark, "because the context emulates the given color scheme");
-
-        await requested.WaitForAsync(
-            expectedFavicon,
-            TimeSpan.FromSeconds(30),
-            TestContext.Current.CancellationToken);
-
-        // Give the browser a moment to fetch further candidates, then make sure the
-        // other variant was not requested.
-        await Task.Delay(2000, TestContext.Current.CancellationToken);
-        requested.Urls.Should().NotContain(
-            otherFavicon,
-            "because only the matching color scheme's favicon is used");
-    }
+    public ValueTask DisposeAsync() =>
+        ScenarioStateGuard.ResetAsync(environment, TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task Shows_search_box()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
 
+        // Then: the search box is on the page when it loads
         await apps.SearchBox.WaitForAsync();
         (await apps.SearchBox.IsVisibleAsync()).Should().BeTrue("because the search box must be visible on load");
     }
@@ -118,11 +47,13 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Search_bar_is_centered_in_the_header()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.SearchBox.WaitForAsync();
 
+        // When: the box's position and the viewport width are measured
         var box = await apps.SearchBox.BoundingBoxAsync()
             ?? throw new InvalidOperationException("The search box has no bounding box.");
 
@@ -130,79 +61,16 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         double searchCenter = box.X + (box.Width / 2.0);
         double expectedCenter = viewportWidth / 2.0;
 
+        // Then: the bar sits in the middle of the header
         searchCenter
             .Should()
             .BeApproximately(expectedCenter, 4, "because the search bar is centered in the header");
     }
 
     [Fact]
-    public async Task Default_page_title_is_used_when_no_name_is_configured()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        (await apps.Page.TitleAsync()).Should().Be("Docker UI", "because the scenario configures no custom name");
-    }
-
-    [Fact]
-    public async Task Dashboard_menu_logs_option_shows_the_dashboard_logs()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-        var dialog = apps.LogsDialog("Docker UI logs");
-        await dialog.WaitForAsync();
-
-        // The ASP.NET Core host always logs its listen address at startup, so the dialog
-        // must show the dashboard's real container logs.
-        var listenLine = dialog.GetByText("Now listening on");
-        await listenLine.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await listenLine.IsVisibleAsync()).Should().BeTrue("because the logs dialog must show the real container logs");
-    }
-
-    [Fact]
-    public async Task Logs_dialog_refresh_button_sits_left_of_close_and_rereads_the_logs()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-        var dialog = apps.LogsDialog("Docker UI logs");
-        await dialog.WaitForAsync();
-        await dialog
-            .GetByText("Now listening on")
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Both buttons live in the dialog header; the refresh one is to the left of close.
-        var refresh = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Refresh", Exact = true });
-        var refreshBox = await refresh.BoundingBoxAsync();
-        var closeBox = await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Close", Exact = true })
-            .BoundingBoxAsync();
-        refreshBox.Should().NotBeNull();
-        closeBox.Should().NotBeNull();
-        refreshBox!.Y.Should().Be(closeBox!.Y, "because both sit in the dialog header");
-        refreshBox.X.Should().BeLessThan(closeBox.X, "because the refresh button is to the left of the close button");
-
-        // Re-reading the logs while the dialog is open succeeds and keeps showing them.
-        await refresh.ClickAsync();
-        await dialog
-            .GetByText("Now listening on")
-            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
     public async Task Maxing_a_dialog_scrollbar_does_not_scroll_the_page_behind()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
 
@@ -217,21 +85,17 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         (await panel.EvaluateAsync<long>("element => element.scrollHeight - element.clientHeight")).Should()
             .BeGreaterThan(0, "because the test needs a scrollable panel behind the dialog");
 
+        // When: the icon picker is opened, its scrollbar maxed, and the wheel turned inside it
         // The icon picker is a dialog with its own tall scrollbar.
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync();
+        var dialog = await apps.OpenEditDialogAsync("web-stack");
+        var picker = await dialog.OpenIconPickerAsync();
 
-        var pickerBox = await picker.BoundingBoxAsync();
+        var pickerBox = await picker.Root.BoundingBoxAsync();
         pickerBox.Should().NotBeNull();
 
         // Max the picker's scrollbar, then wheel with the mouse inside it: the
         // dialog's scroll must not chain to the panel behind.
-        var grid = picker.Locator(".grid.overflow-auto");
+        var grid = picker.IconGrid;
         await grid.EvaluateAsync("element => { element.scrollTop = element.scrollHeight; }");
         var wheelX = (float)(pickerBox!.X + (pickerBox!.Width / 2));
         var wheelY = (float)(pickerBox!.Y + (pickerBox!.Height * 0.75));
@@ -239,6 +103,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var panelScrollBefore = await panel.EvaluateAsync<long>("element => element.scrollTop");
         await page.Mouse.WheelAsync(0, 400);
         await page.Mouse.WheelAsync(0, 400);
+        // Then: the panel behind does not move
         (await panel.EvaluateAsync<long>("element => element.scrollTop")).Should()
             .Be(panelScrollBefore, "because the dialog's scrollbar is maxed and its scroll must not chain to the page");
     }
@@ -246,6 +111,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task The_apps_panel_scrollbar_hugs_the_window_edge_and_only_appears_on_overflow()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
 
@@ -258,10 +124,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the panel's box and computed style are read
         var panel = page.Locator("main");
         var panelBox = await panel.BoundingBoxAsync();
         panelBox.Should().NotBeNull();
 
+        // Then: the panel spans the window, so its scrollbar hugs the window edge
         // The scroll container spans the whole window: its scrollbar sits at the
         // window's right edge, not inside the centered content column.
         panelBox.X.Should().Be(0f, "because the scroll container starts at the window's left edge");
@@ -269,6 +137,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             .BeGreaterThan(windowWidth - 1f, "because the scroll container spans the window, so its scrollbar hugs its right edge")
             .And.BeLessThanOrEqualTo(windowWidth, "because it must not overflow the window");
 
+        // Then: the panel, not the page, is the scroll container
         // The panel, not the page, is the scroll container: it overflows at this
         // height while the document itself never does.
         (await panel.EvaluateAsync<long>("element => element.scrollHeight - element.clientHeight")).Should()
@@ -276,10 +145,12 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         (await page.EvaluateAsync<long>("() => document.documentElement.scrollHeight - document.documentElement.clientHeight")).Should()
             .Be(0, "because the page itself must not scroll");
 
+        // Then: the scrollbar appears only when the panel overflows
         // The scrollbar only appears when the panel overflows (auto, not scroll).
         (await panel.EvaluateAsync<string>("element => getComputedStyle(element).overflowY")).Should()
             .Be("auto", "because the scrollbar must only appear when a row of apps doesn't fit");
 
+        // Then: its chrome follows the dashboard theme
         // The scrollbar chrome follows the dashboard theme instead of the
         // browser's always-light default: a themed thumb color and a track that
         // fades into the background.
@@ -287,885 +158,109 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         scrollbarColor.Should().Contain("rgb(", "because the thumb color comes from the theme tokens");
         scrollbarColor.Should().Contain("rgba(0, 0, 0, 0)", "because the track fades into the page background");
 
+        // When: the window is made tall enough that every row fits
         // The breathing room under the last row is a margin, which browsers leave
         // out of a scroll container's overflow: with every row fully visible, the
         // panel must not be scrollable at all (no scrollbar for padding alone).
         await page.SetViewportSizeAsync(windowWidth, 1200);
+        // Then: the bottom margin alone raises no scrollbar
         (await panel.EvaluateAsync<long>("element => element.scrollHeight - element.clientHeight")).Should()
             .BeLessThanOrEqualTo(0, "because every row fits at this height, so the bottom margin alone must not raise a scrollbar");
     }
 
+    /// <summary>
+    /// The bar is a sticky overlay inside the panel it sits over, so a card travels *behind* it and the
+    /// browser's own scroll (keyboard focus, in-page find) has to stop below it. Before this, the bar
+    /// stood outside the scroll container and a card simply ended at its edge - which is the report: a
+    /// row of cards looked cut off rather than passed under.
+    /// </summary>
     [Fact]
-    public async Task Context_menu_shows_the_stack_logs()
+    public async Task A_card_scrolled_to_the_top_stops_below_the_bar_rather_than_behind_it()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
+        var page = await context.NewPageAsync();
 
-        var menu = await apps.OpenCardMenuAsync("web-stack");
-        await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-
-        var dialog = apps.LogsDialog("web-stack logs");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // web-stack runs two units (the nginx and redis services); each unit's section is
-        // headed by the unit's name (the compose service name).
-        var nginxHeader = dialog.GetByText("=== nginx ===");
-        var redisHeader = dialog.GetByText("=== redis ===");
-        await nginxHeader.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await redisHeader.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await nginxHeader.IsVisibleAsync()).Should().BeTrue("because the nginx unit's section must show");
-        (await redisHeader.IsVisibleAsync()).Should().BeTrue("because the redis unit's section must show");
-    }
-
-    [Fact]
-    public async Task Single_container_app_logs_show_no_container_header()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
-
-        var menu = await apps.OpenCardMenuAsync("restart-stack");
-        await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-
-        var dialog = apps.LogsDialog("restart-stack logs");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The log area (a <pre>) only renders once non-empty log content has loaded, so
-        // waiting for it also proves restart-stack's nginx wrote container logs at startup.
-        await dialog
-            .Locator("pre")
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // restart-stack runs a single container and the dialog title already names the app,
-        // so its log content must not carry a per-container section header.
-        var content = await dialog.Locator("pre").InnerTextAsync();
-        content.Should().NotContain(
-            "=== restart-stack-web-1 ===",
-            "because a single-container app needs no per-container section header");
-    }
-
-    [Fact]
-    public async Task Logs_dialog_shows_empty_state_when_no_container_logged_anything()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // partial-stack's busybox containers only sleep, so neither of them ever
-        // writes a log line, even though one container is stopped.
-        await apps.WaitForStateAsync("partial-stack", AppsPage.RunningState);
-
-        var menu = await apps.OpenCardMenuAsync("partial-stack");
-        await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-
-        var dialog = apps.LogsDialog("partial-stack logs");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // With no log content the dialog shows its empty state instead of an empty log area
-        // or bare (multi-container) section headers.
-        var emptyState = dialog.GetByText("No logs yet.");
-        await emptyState.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await emptyState.IsVisibleAsync()).Should().BeTrue("because an app whose containers logged nothing shows the empty state");
-    }
-
-    [Fact]
-    public async Task View_logs_dialog_starts_scrolled_to_the_recent_logs()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-
-        // Point nginx's access log at its stdout (the container log) so the requests
-        // below produce log lines the dialog can display.
-        await DockerCli.EnsureSucceededAsync(
-            Paths.RepoRoot,
-            ["exec", "web-stack-nginx-1", "sh", "-c",
-                "echo 'access_log /dev/stdout;' > /etc/nginx/conf.d/e2e-logs.conf && nginx -s reload"],
-            cancellationToken);
-
-        try
-        {
-            // Generate enough access log lines that the dialog's log area overflows.
-            // web-stack publishes 8081, so its nginx is reachable on the host's localhost.
-            using var client = new HttpClient();
-            var url = new Uri("http://localhost:8081/e2e-log-check");
-            for (var i = 0; i < 300; i++)
-            {
-                // nginx may still be reloading right after the config change, so an
-                // early connection can be reset; a few failures are fine because the
-                // wait below polls until generated lines reach the container log.
-                try
-                {
-                    using var response = await client.GetAsync(url, cancellationToken);
-                }
-                catch (HttpRequestException)
-                {
-                }
-            }
-
-            // Wait until a generated line is within the tail the dialog will fetch. The reload
-            // leaves the old workers shutting down, whose [notice] lines interleave after the
-            // access lines, so check a window rather than the single last line.
-            var deadline = DateTime.UtcNow.AddSeconds(15);
-            while (true)
-            {
-                var tail = await DockerCli.RunAsync(
-                    Paths.RepoRoot,
-                    ["logs", "--tail", "500", "web-stack-nginx-1"],
-                    cancellationToken);
-
-                if (tail.Succeeded &&
-                    tail.StandardOutput.Contains("e2e-log-check", StringComparison.Ordinal))
-                {
-                    break;
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                    throw new TimeoutException("The generated access log lines did not reach the container log.");
-
-                await Task.Delay(500, cancellationToken);
-            }
-
-            var menu = await apps.OpenCardMenuAsync("web-stack");
-            await AppsPage.MenuItem(menu, "View logs").ClickAsync();
-
-            var dialog = apps.LogsDialog("web-stack logs");
-            await dialog.WaitForAsync();
-            await dialog
-                .GetByText("e2e-log-check")
-                .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-            var logArea = dialog.Locator(".overflow-auto");
-            (await logArea.EvaluateAsync<bool>("(el) => el.scrollHeight > el.clientHeight"))
-                .Should().BeTrue("because the generated log lines overflow the dialog's log area");
-            (await logArea.EvaluateAsync<bool>(
-                   "(el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2"))
-                .Should().BeTrue("because the dialog starts at the most recent logs");
-
-            // Reopening shows the cached logs immediately, so the dialog must still
-            // start pinned to the most recent lines rather than at the top.
-            await apps.ClickDialogBackdropAsync();
-            await dialog.WaitForAsync(
-                new LocatorWaitForOptions
-                {
-                    State = WaitForSelectorState.Hidden,
-                    Timeout = AppsPage.StateChangeTimeoutMs,
-                });
-
-            var reopenedMenu = await apps.OpenCardMenuAsync("web-stack");
-            await AppsPage.MenuItem(reopenedMenu, "View logs").ClickAsync();
-            await dialog.WaitForAsync();
-            await dialog
-                .GetByText("e2e-log-check")
-                .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-            (await logArea.EvaluateAsync<bool>(
-                   "(el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2"))
-                .Should().BeTrue(
-                    "because reopening the logs stays pinned to the most recent lines");
-        }
-        finally
-        {
-            // Restore nginx's original access log target.
-            await DockerCli.RunAsync(
-                Paths.RepoRoot,
-                ["exec", "web-stack-nginx-1", "sh", "-c",
-                    "rm -f /etc/nginx/conf.d/e2e-logs.conf && nginx -s reload"],
-                cancellationToken);
-        }
-    }
-
-    [Fact]
-    public async Task Dashboard_stack_is_hidden_by_default()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
+        // Wide enough for several columns, short enough that the last row starts below the fold.
+        const int windowHeight = 320;
+        await page.SetViewportSizeAsync(1400, windowHeight);
+        var apps = new AppsPage(page);
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
-        // The scenario runs the dashboard from the 'basic' compose project, which has no
-        // per-app settings; it must be hidden without any configuration.
-        (await apps.Card("basic").CountAsync()).Should().Be(0, "because the dashboard's own stack is hidden by default");
-    }
-
-    [Fact]
-    public async Task Dashboard_menu_offers_the_dashboard_actions()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-
-        string[] expectedItems =
-            ["Add shortcut", "Scan LAN", "View logs", "Rename", "Theme", "Restart"];
-
-        foreach (var label in expectedItems)
-        {
-            (await AppsPage.MenuItem(menu, label).CountAsync())
-                .Should().Be(1, $"because the dashboard menu offers '{label}'");
-        }
-
-        // The theme options are grouped under the 'Theme' item's submenu.
-        var themeMenu = await apps.OpenGroupSubmenuAsync(menu, "Theme");
-        string[] themeOptions = ["System", "Light", "Dark", "Dark blue", "Docker"];
-
-        foreach (var label in themeOptions)
-        {
-            (await AppsPage.MenuItem(themeMenu, label).CountAsync())
-                .Should().Be(1, $"because the theme submenu offers '{label}'");
-        }
-    }
-
-    [Fact]
-    public async Task Lan_scan_without_a_saved_subnet_scans_the_default_and_saves_it()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        // The scenario sets no 'DockerUI:Lan:Subnet', so the scan dialog's field is left
-        // empty (or pre-filled with a previous run's scan, which saved the same value):
-        // the scan runs over the default subnet.
-        await apps.ScanLanAsync();
-
-        await apps.ScanCompleteNotification
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The effective subnet is saved, so the next scan (and the dialog's prefill) uses it.
-        using var client = new HttpClient();
-        var settingsJson = await client.GetStringAsync(
-            new Uri(environment.BaseUrl, "api/settings"),
-            TestContext.Current.CancellationToken);
-
-        using var document = JsonDocument.Parse(settingsJson);
-        document.RootElement
-            .GetProperty("lan")
-            .GetProperty("subnet")
-            .GetString()
-            .Should().Be("192.168.1.0/24", "because the scanned subnet is saved for the next scan");
-    }
-
-    [Fact]
-    public async Task Dashboard_menu_renames_the_dashboard()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var dialog = apps.RenameDialog;
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Rename").ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("E2E Dashboard");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The page title switches to the new name, and the settings API confirms it.
-        await apps.WaitForTitleAsync("E2E Dashboard", cancellationToken);
-        (await GetDashboardNameAsync(cancellationToken))
-            .Should().Be("E2E Dashboard", "because the rename is stored in the settings");
-
-        // Restoring the default name clears the setting from the scenario's appsettings.
-        menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Rename").ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("Docker UI");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await apps.WaitForTitleAsync("Docker UI", cancellationToken);
-
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-
-        while (true)
-        {
-            using var document = JsonDocument.Parse(
-                await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
-
-            if (!document.RootElement.GetProperty("DockerUI").TryGetProperty("Name", out _))
-                break;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException("The default dashboard name was not removed from appsettings.");
-
-            await Task.Delay(200, cancellationToken);
-        }
-    }
-
-    [Fact]
-    public async Task Settings_reload_survives_a_truncated_settings_file()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        var original = await File.ReadAllTextAsync(appSettingsPath, cancellationToken);
-
-        const string ReloadedName = "E2E Reloaded";
-
-        try
-        {
-            // A truncated file is what a reload racing an in-place save hits: the document
-            // is unparsable (InvalidDataException), not only locked. The monitor must
-            // swallow that, keep the last good settings, and leave the new write time
-            // unrecorded so the next cycle retries the reload.
-            await File.WriteAllTextAsync(appSettingsPath, original[..(original.Length / 2)], cancellationToken);
-
-            // More than one monitor cycle (the default PollIntervalSeconds is 5), so the
-            // failed reload above has certainly been attempted before the retry is written.
-            await Task.Delay(TimeSpan.FromSeconds(12), cancellationToken);
-
-            (await GetDashboardNameAsync(cancellationToken))
-                .Should().Be("Docker UI", "because a failed reload leaves the last good settings in place");
-
-            var settings = JsonNode.Parse(original)!.AsObject();
-            settings["DockerUI"]!["Name"] = ReloadedName;
-            await File.WriteAllTextAsync(appSettingsPath, settings.ToJsonString() + Environment.NewLine, cancellationToken);
-
-            await WaitForDashboardNameAsync(ReloadedName, "The settings written after the truncated file were never applied", cancellationToken);
-        }
-        finally
-        {
-            // Restore the scenario's settings and wait for that reload too, so no later
-            // test runs against a renamed dashboard.
-            await File.WriteAllTextAsync(appSettingsPath, original, cancellationToken);
-            await WaitForDashboardNameAsync("Docker UI", "The restored appsettings were never reloaded", cancellationToken);
-        }
-    }
-
-    [Fact]
-    public async Task Hiding_an_app_moves_it_to_the_hidden_apps_dialog()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        // Hiding from the app's own menu removes its card from the dashboard.
-        await apps.HideAppAsync("web-stack");
-        (await apps.Card("web-stack").CountAsync()).Should().Be(0, "because the app was hidden");
-
-        // The dashboard menu's "View hidden apps" then lists it.
-        var dialog = await apps.OpenHiddenAppsDialogAsync();
-        await dialog.WaitForAsync();
-        await dialog
-            .GetByText("web-stack", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync();
-
-        // Showing it from the dialog brings the card back to the dashboard.
-        await AppsPage.ShowHiddenAppAsync(dialog, "web-stack");
-        await apps.WaitForAppAsync("web-stack");
-
-        // Showing it again drops the 'Hidden' override entirely: false is the default,
-        // so the settings file stays free of redundant entries. Poll because the
-        // container's write is only visible to the host once file sharing catches up.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-
-        while (true)
-        {
-            using var document = JsonDocument.Parse(
-                await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
-            var hasHiddenOverride = document.RootElement
-                .TryGetProperty("DockerUI", out var dockerUi) &&
-                dockerUi.TryGetProperty("Apps", out var appsSection) &&
-                appsSection.TryGetProperty("web-stack", out var webStack) &&
-                webStack.TryGetProperty("Hidden", out _);
-
-            if (!hasHiddenOverride)
-                break;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException(
-                    "The 'Hidden' override was not removed from appsettings after showing the app.");
-
-            await Task.Delay(200, cancellationToken);
-        }
-    }
-
-    [Fact]
-    public async Task Hiding_a_shortcut_moves_it_to_the_hidden_apps_dialog()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Eta";
-        await apps.CreateShortcutAsync(name, "https://example.com/eta");
-        await apps.WaitForAppAsync(name);
-
-        // Hiding from the shortcut's own menu removes its card from the dashboard.
-        await apps.HideAppAsync(name);
-        (await apps.Card(name).CountAsync()).Should().Be(0, "because the shortcut was hidden");
-
-        // The hidden state is persisted into the scenario's appsettings.json.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        using (var document = JsonDocument.Parse(
-                   await File.ReadAllTextAsync(appSettingsPath, TestContext.Current.CancellationToken)))
-        {
-            var stored = document.RootElement
-                .GetProperty("DockerUI")
-                .GetProperty("Shortcuts")
-                .EnumerateArray()
-                .SingleOrDefault(element =>
-                    element.TryGetProperty("Name", out var shortcutName) &&
-                    string.Equals(shortcutName.GetString(), name, StringComparison.Ordinal));
-
-            stored.ValueKind.Should().Be(JsonValueKind.Object, "because the hidden shortcut is stored in appsettings");
-            stored.GetProperty("Hidden").GetBoolean().Should().BeTrue();
-        }
-
-        // The dashboard menu's "View hidden apps" then lists it.
-        var dialog = await apps.OpenHiddenAppsDialogAsync();
-        await dialog.WaitForAsync();
-        await dialog
-            .GetByText(name, new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync();
-
-        // Showing it from the dialog brings the card back to the dashboard.
-        await AppsPage.ShowHiddenAppAsync(dialog, name);
-
-        // Close the dialog so the card menu is clickable again.
-        await apps.ClickDialogBackdropAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await apps.WaitForAppAsync(name);
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task App_card_name_has_no_redundant_title_tooltip()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        // The name is already visible on the card, so the heading needs no native title tooltip.
-        var headingTitle = await apps.Page
-            .GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "web-stack", Exact = true })
-            .GetAttributeAsync("title");
-
-        headingTitle.Should().BeNull("because the app name is shown on the card");
-    }
-
-    [Fact]
-    public async Task Edit_dialog_changes_an_apps_name_icon_and_url()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        // Remember the icon the app starts with so the restore below leaves it exactly as
-        // found: 'None' in the picker pins an explicit no-icon override, it does not clear one.
-        var originalIcon = await GetAppIconAsync("web-stack", TestContext.Current.CancellationToken);
-
-        // Change the display name, icon, and url from the app's own menu.
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("My Stack");
-        var icon = await apps.PickFirstIconAsync(dialog);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("example.org");
-        await AppsPage.SaveEditAsync(dialog);
-
-        // The card now shows the display name and the chosen icon; the project name is gone.
-        await apps.Card("web-stack").WaitForAsync(
-            new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.WaitForAppAsync("My Stack");
-        (await apps.CardInState("My Stack", AppsPage.RunningState).CountAsync()).Should().Be(1);
-        (await apps.CardIconImage("My Stack").GetAttributeAsync("src")).Should().Be(icon);
-
-        // The url override is resolved by the API.
-        using var client = new HttpClient();
-        var response = await client.GetStringAsync(
-            new Uri(environment.BaseUrl, "api/apps"), TestContext.Current.CancellationToken);
-        var renamed = JsonElement.Parse(response).EnumerateArray()
-            .Single(app => app.GetProperty("name").GetString() == "web-stack");
-        renamed.GetProperty("url").GetString().Should().Be("https://example.org");
-
-        // Restore the original name, icon, and url.
-        await apps.OpenEditDialogAsync("My Stack");
-        var restore = apps.EditAppDialog("My Stack");
-        await restore
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("");
-        await restore
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        if (originalIcon is null)
-            await picker.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "None", Exact = true }).ClickAsync();
-        else
-            await picker.Locator(".grid.overflow-auto").Locator($"img[src=\"{originalIcon}\"]").ClickAsync();
-        await restore
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("");
-        await AppsPage.SaveEditAsync(restore);
-        await apps.WaitForAppAsync("web-stack");
-    }
-
-    [Fact]
-    public async Task Edit_dialog_removes_a_docker_apps_resolved_icon()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-
-        // web-stack's containers match the built-in icon catalog, so the card shows a
-        // resolved icon while no override is set.
-        var resolvedIcon = await GetAppIconAsync("web-stack", cancellationToken);
-        resolvedIcon.Should().NotBeNull("because web-stack's images have built-in icons");
-
-        // Picking 'None' in the icon picker must remove the resolved icon, not just an override.
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "None", Exact = true })
-            .ClickAsync();
-
-        // The url field starts from the app's displayed url (auto-resolved while no override
-        // is set) and a save pins whatever it holds, so clear it: this test must not leave a
-        // url override behind for the tests that run after it.
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("");
-        await AppsPage.SaveEditAsync(dialog);
-
-        // The card drops the image (falling back to its initials tile) and the API reports no icon.
-        await apps.CardIconImage("web-stack").WaitForAsync(
-            new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        (await GetAppIconAsync("web-stack", cancellationToken)).Should().BeNull();
-
-        // Restore the resolved icon so tests that expect the default state pass regardless of order.
-        await apps.OpenEditDialogAsync("web-stack");
-        var restore = apps.EditAppDialog("web-stack");
-        await restore
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-        // The picker is a layered dialog portaled to the page body, so the icon is
-        // located through it rather than the edit dialog it was opened from.
-        var restorePicker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await restorePicker
-            .Locator(".grid.overflow-auto")
-            .Locator($"img[src=\"{resolvedIcon}\"]")
-            .ClickAsync();
-        await restore
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("");
-        await AppsPage.SaveEditAsync(restore);
-        await apps.CardIconImage("web-stack").WaitForAsync(
-            new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
-    public async Task Dashboard_menu_restarts_its_own_container()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var startedAtBefore = await ContainerStartedAtAsync("docker-ui-e2e-basic", cancellationToken);
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Restart").ClickAsync();
-
-        // The overlay takes over while the container comes back; the page reloads itself
-        // once the API responds.
-        await apps.Page.GetByText("Restarting dashboard…").WaitForAsync(
-            new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The restart re-creates the container, which changes its start time; the API is
-        // still up while the restart is pending, so wait for the restart itself.
-        var startedAtAfter = await WaitUntilContainerStartedAtChangesAsync(
-            "docker-ui-e2e-basic",
-            startedAtBefore,
-            cancellationToken);
-        await WaitForDashboardApiAsync(environment.BaseUrl, cancellationToken);
-        await apps.WaitForAppAsync("web-stack", AppsPage.StateChangeTimeoutMs);
-
-        startedAtAfter
-            .Should().NotBe(startedAtBefore, "because the restart action restarts the dashboard's own container");
-    }
-
-    [Fact]
-    public async Task Theme_selection_applies_and_persists_across_reload()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        var themeMenu = await apps.OpenGroupSubmenuAsync(menu, "Theme");
-        await AppsPage.MenuItem(themeMenu, "Dark blue").ClickAsync();
-        (await apps.Page.Locator("html[data-theme='dark-blue']").CountAsync()).Should().Be(1);
-
-        await apps.Page.ReloadAsync();
-        await apps.WaitForAppAsync("web-stack");
-        (await apps.Page.Locator("html[data-theme='dark-blue']").CountAsync()).Should().Be(1);
-    }
-
-    [Fact]
-    public async Task System_theme_resolves_against_the_emulated_color_scheme()
-    {
-        // With a dark OS scheme, 'system' resolves to the dark theme and the
-        // preference persists across reloads.
-        await using var darkContext = await browser.NewContextAsync(environment, ColorScheme.Dark);
-        var darkApps = new AppsPage(await darkContext.NewPageAsync());
-        await darkApps.LoadAsync(environment.BaseUrl);
-        await darkApps.WaitForAppAsync("web-stack");
-
-        var menu = await darkApps.OpenDashboardMenuAsync();
-        var themeMenu = await darkApps.OpenGroupSubmenuAsync(menu, "Theme");
-        await AppsPage.MenuItem(themeMenu, "System").ClickAsync();
-        (await darkApps.Page.Locator("html[data-theme='dark']").CountAsync()).Should().Be(1);
-
-        await darkApps.Page.ReloadAsync();
-        await darkApps.WaitForAppAsync("web-stack");
-        (await darkApps.Page.Locator("html[data-theme='dark']").CountAsync()).Should().Be(1);
-
-        // With a light OS scheme, the same 'system' preference resolves to light.
-        await using var lightContext = await browser.NewContextAsync(environment, ColorScheme.Light);
-        var lightApps = new AppsPage(await lightContext.NewPageAsync());
-        await lightApps.LoadAsync(environment.BaseUrl);
-        await lightApps.WaitForAppAsync("web-stack");
-
-        var lightMenu = await lightApps.OpenDashboardMenuAsync();
-        var lightThemeMenu = await lightApps.OpenGroupSubmenuAsync(lightMenu, "Theme");
-        await AppsPage.MenuItem(lightThemeMenu, "System").ClickAsync();
-        (await lightApps.Page.Locator("html[data-theme='light']").CountAsync()).Should().Be(1);
-    }
-
-    [Fact]
-    public async Task Docker_theme_applies_the_gradient_header()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        var themeMenu = await apps.OpenGroupSubmenuAsync(menu, "Theme");
-        await AppsPage.MenuItem(themeMenu, "Docker").ClickAsync();
-
-        (await apps.Page.Locator("html[data-theme='docker']").CountAsync()).Should().Be(1);
-        (await apps.Page
-               .Locator("header")
-               .EvaluateAsync<string>("(el) => getComputedStyle(el).backgroundImage"))
-            .Should()
-            .Contain(
-                "linear-gradient",
-                "because the Docker theme matches the Docker Desktop gradient bar");
-    }
-
-    [Fact]
-    public async Task Docker_theme_search_field_uses_the_docker_blue()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var backgroundColor = await apps.Page.EvaluateAsync<string>(
-            "() => { for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch (e) { continue; } for (const rule of rules) { if (rule.selectorText && rule.selectorText.includes('docker') && rule.selectorText.includes('search')) return rule.style.backgroundColor; } } return ''; }");
-
-        backgroundColor
-            .Should()
-            .Be("rgb(28, 58, 130)", "because the Docker search field matches the Docker Desktop blue");
-    }
-
-    [Fact]
-    public async Task Shows_running_apps_with_running_state()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-        await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
-        await apps.WaitForStateAsync("e2e-standalone", AppsPage.RunningState);
-
-        var allRunning = await Task.WhenAll(
-            apps.CardInState("web-stack", AppsPage.RunningState).IsVisibleAsync(),
-            apps.CardInState("solo-stack", AppsPage.RunningState).IsVisibleAsync(),
-            apps.CardInState("restart-stack", AppsPage.RunningState).IsVisibleAsync(),
-            apps.CardInState("e2e-standalone", AppsPage.RunningState).IsVisibleAsync());
-        allRunning.Should().NotContain(false, "because every started stack's card must carry the running state");
-    }
-
-    [Fact]
-    public async Task Shows_stopped_apps_with_stopped_state()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        await apps.WaitForStateAsync("stopped-stack", AppsPage.StoppedState);
-        await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
-
-        var allStopped = await Task.WhenAll(
-            apps.CardInState("stopped-stack", AppsPage.StoppedState).IsVisibleAsync(),
-            apps.CardInState("start-stack", AppsPage.StoppedState).IsVisibleAsync());
-        allStopped.Should().NotContain(false, "because stacks with no running containers must carry the stopped state");
-    }
-
-    [Fact]
-    public async Task Stack_with_a_stopped_container_shows_as_running()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // partial-stack keeps one of its two containers stopped; the stack still counts as running.
-        await apps.WaitForStateAsync("partial-stack", AppsPage.RunningState);
-        (await apps.CardInState("partial-stack", AppsPage.RunningState).IsVisibleAsync())
-            .Should().BeTrue("because a stack with a running container is shown as running");
-    }
-
-    [Fact]
-    public async Task Stack_with_failing_containers_shows_a_problem_badge_per_service()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // crash-stack has one crashed, one crash-looping and one unhealthy service; the badge
-        // names every failing service, in service-name order.
-        await apps.WaitForProblemBadgeAsync(
-            "crash-stack",
-            "crashed: Crashed (exit code 7); looping: Crash-looping (last exit code 5); sick: Unhealthy (health check failing)");
-
-        // The app counts as running (a container is up), but its icon darkens like a stopped one.
-        var icon = apps.CardIcon("crash-stack");
-        var filter = await icon.EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
-        filter.Should().Contain("brightness", "because an app with a problem shows a darkened icon");
-    }
-
-    [Fact]
-    public async Task Container_with_failed_start_shows_a_problem_badge()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // A failed 'docker run' leaves the container 'created' with the failure exit code.
-        await apps.WaitForProblemBadgeAsync("e2e-failed-start", "Failed to start (exit code 127)");
-
-        var icon = apps.CardIcon("e2e-failed-start");
-        var filter = await icon.EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
-        filter.Should().Contain("brightness", "because a failed start leaves a darkened icon");
-    }
-
-    [Fact]
-    public async Task Never_started_and_paused_containers_are_darkened_without_a_problem()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // A container that was created but never started, and a paused container, are stopped
-        // on purpose: darkened like stopped apps, but without a problem badge.
-        await apps.WaitForAppAsync("e2e-never-started");
-        await apps.WaitForAppAsync("e2e-paused");
-
-        (await apps.CardProblemBadge("e2e-never-started").CountAsync())
-            .Should().Be(0, "because a never-started container has no exit code yet");
-        (await apps.CardProblemBadge("e2e-paused").CountAsync())
-            .Should().Be(0, "because a paused container is stopped on purpose");
-
-        foreach (var name in new[] { "e2e-never-started", "e2e-paused" })
-        {
-            var filter = await apps.CardIcon(name).EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
-            filter.Should().Contain("brightness", "because a stopped app shows a darkened icon");
-        }
-    }
-
-    [Fact]
-    public async Task Healthy_apps_show_no_problem_badge()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        // Running apps without a problem show no badge.
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-        await apps.WaitForStateAsync("e2e-standalone", AppsPage.RunningState);
-
-        (await apps.CardProblemBadge("web-stack").CountAsync())
-            .Should().Be(0, "because a healthy running app has no problem");
-        (await apps.CardProblemBadge("e2e-standalone").CountAsync())
-            .Should().Be(0, "because a healthy running app has no problem");
+        var bar = apps.Header;
+        var barBox = await bar.BoundingBoxAsync();
+        barBox.Should().NotBeNull();
+
+        // Then: the bar is sticky inside the panel it is pinned to
+        // The bar belongs to the panel it is pinned to: that is what puts a scrolled card behind it.
+        (await bar.EvaluateAsync<string>("element => getComputedStyle(element).position")).Should()
+            .Be("sticky", "because the bar stays at the top of the panel it scrolls with");
+
+        // Given
+        var names = await apps.CardNamesAsync();
+        names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
+        var lastCard = apps.Card(names[^1]);
+        var beforeBox = await lastCard.BoundingBoxAsync();
+        beforeBox.Should().NotBeNull();
+        beforeBox.Y.Should().BeGreaterThan(windowHeight, "because this test needs a card that starts below the fold");
+
+        // When: the browser scrolls that card to the top of the panel
+        // The same scroll the browser makes itself when that card is tabbed to or found in-page.
+        await lastCard.EvaluateAsync("element => element.scrollIntoView({ block: 'start' });");
+        // Then: the panel had to scroll for it
+        (await apps.Main.EvaluateAsync<long>("element => element.scrollTop")).Should()
+            .BeGreaterThan(0, "because that card was below the fold, so the panel had to scroll for it");
+
+        // Then: and the card stops below the bar, not behind it
+        var afterBox = await lastCard.BoundingBoxAsync();
+        afterBox.Should().NotBeNull();
+        afterBox.Y.Should()
+            .BeGreaterThanOrEqualTo(barBox.Y + barBox.Height,
+                "because the bar covers the top of the panel, so a card brought to its top must stop below the bar, not behind it");
     }
 
     [Fact]
     public async Task Search_filters_cards_by_name()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: a term that matches one card is typed
         await apps.SearchBox.FillAsync("web");
+        // Then: only that card is left
         (await apps.Card("web-stack").CountAsync()).Should().Be(1);
         (await apps.Card("solo-stack").CountAsync()).Should().Be(0);
 
+        // When: a term that matches nothing is typed
         await apps.SearchBox.FillAsync("zz-no-match");
+        // Then: the page says there are no matches
         await apps.NoMatchesMessage("zz-no-match").WaitForAsync();
 
+        // When: the box is cleared
         await apps.SearchBox.FillAsync(string.Empty);
+        // Then: every card is back
         await apps.WaitForAppAsync("solo-stack");
     }
 
     [Fact]
     public async Task Production_page_emits_no_signalr_traces_to_the_console()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var page = await context.NewPageAsync();
         var apps = new AppsPage(page);
         await apps.LoadAsync(environment.BaseUrl);
         await apps.WaitForAppAsync("web-stack");
 
+        // When: the page is left to finish its SignalR handshake
         // The SignalR handshake happens on page load; give it time to fully complete.
         await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
 
+        // Then: the console holds no SignalR traces
         var consoleTexts = (await page.ConsoleMessagesAsync())
             .Select(message => message.Text)
             .ToList();
@@ -1183,6 +278,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Dragging_a_card_reorders_the_grid_and_persists_it()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -1190,32 +286,33 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
         var cancellationToken = TestContext.Current.CancellationToken;
 
-        using var client = new HttpClient();
+        using var client = new ScenarioApiClient(environment);
 
-        // The order is persisted under the real app names, while the grid shows the display
-        // names; map between them so the assertion holds even when a card's display name
-        // differs from its name (a LAN finding with a discovered title).
-        var realNameOf = (await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
-            .ToDictionary(app => app.DisplayName, app => app.Name, StringComparer.Ordinal);
-
+        // The API lists exactly the cards the grid shows, in the grid's order, so pairing the
+        // two by position gives each slot's card key - the identity the order endpoint and the
+        // settings file use. Pairing by title would be ambiguous: two cards may legitimately
+        // share a title, which is exactly what card keys exist to allow.
+        var listed = await GetApiAppsAsync(client, cancellationToken);
         var names = await apps.CardNamesAsync();
         names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
+        names.Should().Equal(listed.Select(app => app.DisplayName), "because the grid shows the visible list in its order");
 
         var first = names[0];
         var second = names[1];
 
+        // When: the first card is dragged onto the second
         await apps.DragCardAsync(first, second);
 
+        // Then: the grid reorders, with the dragged card in the hovered slot
         // The dragged card takes the hovered card's slot; the rest keep their relative order.
         var expected = new List<string> { second, first };
         expected.AddRange(names.Skip(2));
         await apps.WaitForCardOrderAsync(expected);
 
+        // Then: the new order is written to the settings file
         // The new order is persisted in the scenario's appsettings, which the dashboard bind-mounts.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-        var expectedRealNames = expected
-            .Select(displayName => realNameOf[displayName])
-            .ToList();
+        var expectedKeys = new List<string> { listed[1].Key, listed[0].Key };
+        expectedKeys.AddRange(listed.Skip(2).Select(app => app.Key));
         var deadline = DateTime.UtcNow.AddSeconds(10);
 
         while (true)
@@ -1225,7 +322,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             try
             {
                 using var document = JsonDocument.Parse(
-                    await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                    await environment.ReadSettingsAsync(cancellationToken));
 
                 var order = document.RootElement
                     .GetProperty("DockerUI")
@@ -1233,11 +330,11 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
 
                 if (order.ValueKind == JsonValueKind.Array)
                 {
-                    var storedNames = order.EnumerateArray()
+                    var storedKeys = order.EnumerateArray()
                         .Select(element => element.GetString() ?? string.Empty)
                         .ToList();
 
-                    persisted = storedNames.SequenceEqual(expectedRealNames, StringComparer.Ordinal);
+                    persisted = storedKeys.SequenceEqual(expectedKeys, StringComparer.Ordinal);
                 }
             }
             catch (JsonException)
@@ -1254,6 +351,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
             await Task.Delay(200, cancellationToken);
         }
 
+        // Then: the order survives a reload
         // The order survives a reload.
         await apps.Page.ReloadAsync();
         await apps.WaitForAppAsync("web-stack");
@@ -1264,11 +362,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         await apps.WaitForCardOrderAsync(names);
 
         // Clear the persisted order so the scenario's settings file is left as found.
-        using var content = new StringContent("{\"order\":[]}", Encoding.UTF8, "application/json");
-        var response = await client.PutAsync(
-            new Uri(environment.BaseUrl, "api/apps/order"),
-            content,
-            cancellationToken);
+        using var response = await client.SetAppOrderAsync("""{"order":[]}""", cancellationToken);
         response.IsSuccessStatusCode.Should().BeTrue("because the order endpoint accepts an empty order");
 
         deadline = DateTime.UtcNow.AddSeconds(10);
@@ -1276,7 +370,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         while (true)
         {
             using var document = JsonDocument.Parse(
-                await File.ReadAllTextAsync(appSettingsPath, cancellationToken));
+                await environment.ReadSettingsAsync(cancellationToken));
 
             if (!document.RootElement.GetProperty("DockerUI").TryGetProperty("Order", out _))
                 break;
@@ -1291,6 +385,7 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
     [Fact]
     public async Task Dragging_a_card_shows_the_drop_position_indicator()
     {
+        // Given
         await using var context = await browser.NewContextAsync(environment);
         var apps = new AppsPage(await context.NewPageAsync());
         await apps.LoadAsync(environment.BaseUrl);
@@ -1299,1447 +394,20 @@ public sealed class BasicScenarioTests(BasicEnvironment environment, BrowserFixt
         var names = await apps.CardNamesAsync();
         names.Count.Should().BeGreaterThan(1, "because the scenario runs several demo stacks");
 
+        // When: a card is picked up and the drag held in flight
         // Playwright's DragToAsync runs the whole gesture at once, so the mid-drag
         // indicator is exercised with raw drag events that keep the drag in flight.
         await apps.BeginCardDragAsync(names[0]);
 
+        // Then: the drop-position indicator appears
         await apps.DropIndicator.WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
+        // When: the drag ends
         await apps.EndCardDragAsync(names[0]);
 
+        // Then: the indicator is gone
         await apps.DropIndicator.WaitForAsync(
             new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
-    }
-
-    [Fact]
-    public async Task Context_menu_of_running_app_disables_start()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        var menu = await apps.OpenCardMenuAsync("web-stack");
-        (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeTrue();
-        (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeFalse();
-        (await AppsPage.MenuItem(menu, "Restart").IsDisabledAsync()).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Context_menu_of_stopped_app_disables_stop_and_restart()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("stopped-stack", AppsPage.StoppedState);
-
-        var menu = await apps.OpenCardMenuAsync("stopped-stack");
-        (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
-        (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeTrue();
-        (await AppsPage.MenuItem(menu, "Restart").IsDisabledAsync()).Should().BeTrue("because restarting a stopped app would only start it");
-    }
-
-    [Fact]
-    public async Task Stop_then_start_transitions_state()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-
-        var menu = await apps.OpenCardMenuAsync("solo-stack");
-        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
-        await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
-        // The monitor can push the stopped state before the stop POST's response
-        // settles, and the card keeps its menu items disabled while a start/stop
-        // is in flight - so the card must go idle before its menu is read.
-        await apps.WaitForCardIdleAsync("solo-stack");
-
-        menu = await apps.OpenCardMenuAsync("solo-stack");
-        (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
-        (await AppsPage.MenuItem(menu, "Stop").IsDisabledAsync()).Should().BeTrue();
-        await AppsPage.MenuItem(menu, "Start").ClickAsync();
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-    }
-
-    [Fact]
-    public async Task Restart_restarts_the_app_containers()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var startedAtBefore = await ContainerStartedAtAsync("restart-stack-web-1", cancellationToken);
-
-        var menu = await apps.OpenCardMenuAsync("restart-stack");
-        await AppsPage.MenuItem(menu, "Restart").ClickAsync();
-
-        // The app stays 'running' while its container restarts, so verify against the daemon.
-        var startedAtAfter = startedAtBefore;
-        var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs);
-        while (DateTime.UtcNow < deadline &&
-            string.Equals(startedAtAfter, startedAtBefore, StringComparison.Ordinal))
-        {
-            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-            startedAtAfter = await ContainerStartedAtAsync("restart-stack-web-1", cancellationToken);
-        }
-
-        startedAtAfter.Should().NotBe(startedAtBefore, "because the restart action restarts the app's containers");
-        await apps.WaitForStateAsync("restart-stack", AppsPage.RunningState);
-    }
-
-    [Fact]
-    public async Task Starting_stopped_app_transitions_to_running()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
-
-        var menu = await apps.OpenCardMenuAsync("start-stack");
-        (await AppsPage.MenuItem(menu, "Start").IsDisabledAsync()).Should().BeFalse();
-        await AppsPage.MenuItem(menu, "Start").ClickAsync();
-        await apps.WaitForStateAsync("start-stack", AppsPage.RunningState);
-
-        // Stop the app again so tests that expect its initial (stopped) state pass
-        // regardless of execution order.
-        menu = await apps.OpenCardMenuAsync("start-stack");
-        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
-        await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
-    }
-
-    [Fact]
-    public async Task Progress_bar_shows_while_stopping_app()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-
-        var menu = await apps.OpenCardMenuAsync("solo-stack");
-        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
-
-        // The progress bar is only rendered while the stop call is in flight. The
-        // dashboard state flips on a broadcast that the server sends before it answers
-        // the call, so once the app shows as stopped, allow a grace period for the
-        // in-flight call (and the bar) to finish.
-        var barSeen = false;
-        var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs / 1000);
-        var stoppedAt = DateTime.MinValue;
-        while (DateTime.UtcNow < deadline)
-        {
-            if ((await apps.CardProgressBar("solo-stack").CountAsync()) > 0)
-            {
-                barSeen = true;
-                break;
-            }
-
-            if (stoppedAt == DateTime.MinValue &&
-                (await apps.CardInState("solo-stack", AppsPage.StoppedState).CountAsync()) > 0)
-            {
-                stoppedAt = DateTime.UtcNow;
-            }
-
-            if (stoppedAt != DateTime.MinValue &&
-                DateTime.UtcNow - stoppedAt > TimeSpan.FromSeconds(5))
-            {
-                break;
-            }
-
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-
-        barSeen.Should().BeTrue("because the app icon shows a progress bar while the app stops");
-        await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
-
-        // Start the app again so tests that expect its initial (running) state pass
-        // regardless of execution order.
-        menu = await apps.OpenCardMenuAsync("solo-stack");
-        await AppsPage.MenuItem(menu, "Start").ClickAsync();
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-    }
-
-    [Fact]
-    public async Task Hovering_stopped_app_shows_play_overlay_that_starts_it()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
-
-        await apps.Card("start-stack").HoverAsync();
-
-        var overlay = apps.CardPlayOverlay("start-stack");
-        var opacity = string.Empty;
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
-        {
-            opacity = await overlay.EvaluateAsync<string>("(el) => getComputedStyle(el).opacity");
-            if (opacity == "1")
-                break;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-
-        opacity.Should().Be("1", "because hovering a stopped app's card reveals its play overlay");
-
-        await overlay.ClickAsync();
-        await apps.WaitForStateAsync("start-stack", AppsPage.RunningState);
-        context.Pages.Count.Should().Be(1, "because the app has no url to open");
-
-        // Stop the app again so tests that expect its initial (stopped) state pass
-        // regardless of execution order.
-        var menu = await apps.OpenCardMenuAsync("start-stack");
-        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
-        await apps.WaitForStateAsync("start-stack", AppsPage.StoppedState);
-    }
-
-    [Fact]
-    public async Task Clicking_card_with_url_opens_new_tab()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        // web-stack publishes 8081, so its card url is http://localhost:8081.
-        var openedPage = await apps.Page.RunAndWaitForPopupAsync(() => apps.Card("web-stack").ClickAsync());
-
-        await openedPage.WaitForLoadStateAsync();
-        openedPage.Url.Should().StartWith("http://localhost:8081");
-        await openedPage.GetByText("Welcome to nginx!").WaitForAsync();
-        await openedPage.CloseAsync();
-    }
-
-    [Fact]
-    public async Task Middle_clicking_card_with_url_opens_new_tab()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        // A wheel click on a scrollable page would start the browser's autoscroll
-        // and swallow the click; the card prevents the mousedown default instead.
-        // The window listener runs in the bubble phase, after the card's handler
-        // has had its chance to call preventDefault.
-        await apps.Page.EvaluateAsync(
-            "() => { window.middlePrevented = false; addEventListener('mousedown', " +
-            "(event) => { if (event.button === 1) window.middlePrevented = event.defaultPrevented; }); }");
-
-        // web-stack publishes 8081, so its card url is http://localhost:8081.
-        var openedPage = await apps.Page.RunAndWaitForPopupAsync(
-            () => apps.Card("web-stack").ClickAsync(new LocatorClickOptions { Button = MouseButton.Middle }));
-
-        await openedPage.WaitForLoadStateAsync();
-        openedPage.Url.Should().StartWith("http://localhost:8081", "because the app opens in a new tab");
-        await openedPage.GetByText("Welcome to nginx!").WaitForAsync();
-        await openedPage.CloseAsync();
-
-        (await apps.Page.EvaluateAsync<bool>("() => window.middlePrevented"))
-            .Should().BeTrue("because the wheel click suppresses the browser's autoscroll");
-    }
-
-    [Fact]
-    public async Task Clicking_card_without_url_opens_nothing()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("e2e-standalone", AppsPage.RunningState);
-
-        await apps.Card("e2e-standalone").ClickAsync();
-        await Task.Delay(TimeSpan.FromMilliseconds(1500), TestContext.Current.CancellationToken);
-
-        context.Pages.Count.Should().Be(1, "because the app has no url to open");
-    }
-
-    [Fact]
-    public async Task Add_shortcut_shows_it_as_a_card()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Alpha";
-        await apps.CreateShortcutAsync(name, "https://example.com/alpha");
-        await apps.WaitForAppAsync(name);
-
-        (await apps.CardInState(name, AppsPage.RunningState).CountAsync())
-            .Should().Be(1, "because a shortcut has no containers and always reads as running");
-
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Shortcut_name_suggests_the_matching_icon()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        // 'Radarr' is an app the built-in icon catalog knows, so the picker's 'Auto' button
-        // offers its icon from the typed name alone - nothing is searched or clicked.
-        const string name = "Radarr";
-        await apps.CreateShortcutWithSuggestedIconAsync(name, "https://example.com/suggest", "radarr");
-        await apps.WaitForAppAsync(name);
-
-        (await apps.CardIconImage(name).GetAttributeAsync("src"))
-            .Should().Be("/icons/radarr.svg", "because the suggested icon is the one stored with the shortcut");
-
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Shortcut_with_a_relative_url_is_rejected()
-    {
-        // The UI only offers absolute urls, so the api's own guard is checked against the
-        // endpoint directly: a scheme-less url must be refused, not stored and later 404 on.
-        var cancellationToken = TestContext.Current.CancellationToken;
-
-        using var client = new HttpClient();
-        using var body = new StringContent(
-            """{"name":"E2E Relative Url","url":"example.com/relative"}""",
-            Encoding.UTF8,
-            "application/json");
-
-        using var response = await client.PostAsync(new Uri(environment.BaseUrl, "api/shortcuts"), body, cancellationToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "because a scheme-less url is not an absolute URL");
-        (await response.Content.ReadAsStringAsync(cancellationToken))
-            .Should().Contain("absolute URL", "because the problem details tell the caller what to fix");
-
-        (await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
-            .Should().NotContain(app => app.Name == "E2E Relative Url", "because a rejected shortcut is never stored");
-    }
-
-    [Fact]
-    public async Task Shortcut_is_persisted_to_appsettings()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        // The LAN scan test may have left discovered shortcut cards behind; drop them so
-        // this test starts from a known, shortcut-free state (its end assertion is that
-        // removing the last shortcut prunes the section from the file).
-        var cancellationToken = TestContext.Current.CancellationToken;
-
-        using var client = new HttpClient();
-
-        foreach (var (appName, _, source) in await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken))
-        {
-            if (source is "shortcut" or "lan")
-                await DeleteShortcutViaApiAsync(client, environment.BaseUrl, appName, cancellationToken);
-        }
-
-        const string name = "E2E Zeta";
-        await apps.CreateShortcutAsync(name, "https://example.com/zeta");
-        await apps.WaitForAppAsync(name);
-
-        // Shortcuts live in the scenario's appsettings.json, bind-mounted into the dashboard.
-        var appSettingsPath = Paths.CombineE2e("scenarios/basic/appsettings.json");
-
-        using (var document = JsonDocument.Parse(
-                   await File.ReadAllTextAsync(appSettingsPath, TestContext.Current.CancellationToken)))
-        {
-            var stored = document.RootElement
-                .GetProperty("DockerUI")
-                .GetProperty("Shortcuts")
-                .EnumerateArray()
-                .SingleOrDefault(element =>
-                    element.TryGetProperty("Name", out var shortcutName) &&
-                    string.Equals(shortcutName.GetString(), name, StringComparison.Ordinal));
-
-            stored.ValueKind.Should().Be(JsonValueKind.Object, "because the shortcut is stored in appsettings");
-            stored.GetProperty("Url").GetString().Should().Be("https://example.com/zeta");
-        }
-
-        await apps.DeleteShortcutAsync(name);
-
-        using var after = JsonDocument.Parse(
-            await File.ReadAllTextAsync(appSettingsPath, TestContext.Current.CancellationToken));
-        after.RootElement
-            .GetProperty("DockerUI")
-            .TryGetProperty("Shortcuts", out _)
-            .Should().BeFalse("because the last shortcut was removed from appsettings");
-    }
-
-    [Fact]
-    public async Task Edit_shortcut_updates_its_url()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Beta";
-        await apps.CreateShortcutAsync(name, "https://example.com/beta-1");
-        await apps.WaitForAppAsync(name);
-
-        var menu = await apps.OpenCardMenuAsync(name);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
-
-        var dialog = apps.ShortcutDialog($"Edit {name}");
-        await dialog.WaitForAsync();
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("https://example.com/beta-2");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var updated = await GetShortcutAsync(name, TestContext.Current.CancellationToken);
-        updated.GetProperty("url").GetString().Should().Be("https://example.com/beta-2", "because the edit saved the new url");
-
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Edit_shortcut_renames_it()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Delta";
-        const string renamed = "E2E Delta Renamed";
-        await apps.CreateShortcutAsync(name, "https://example.com/delta");
-        await apps.WaitForAppAsync(name);
-
-        var menu = await apps.OpenCardMenuAsync(name);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
-
-        var dialog = apps.ShortcutDialog($"Edit {name}");
-        await dialog.WaitForAsync();
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(renamed);
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The card is shown under the new name; the old name disappears.
-        await apps.WaitForAppAsync(renamed);
-        (await apps.Card(name).CountAsync()).Should().Be(0, "because the shortcut was renamed");
-
-        var updated = await GetShortcutAsync(renamed, TestContext.Current.CancellationToken);
-        updated.GetProperty("name").GetString().Should().Be(renamed, "because the edit saved the new name");
-
-        await apps.DeleteShortcutAsync(renamed);
-    }
-
-    [Fact]
-    public async Task Delete_shortcut_removes_its_card()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Gamma";
-        await apps.CreateShortcutAsync(name, "https://example.com/gamma");
-        await apps.WaitForAppAsync(name);
-
-        await apps.DeleteShortcutAsync(name);
-        (await apps.Card(name).CountAsync()).Should().Be(0, "because the shortcut was deleted");
-    }
-
-    [Fact]
-    public async Task Shortcut_icon_and_none_render_differently()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        using var client = new HttpClient();
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var iconsJson = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/icons"), cancellationToken);
-        using var iconsDocument = JsonDocument.Parse(iconsJson);
-        var iconPath = iconsDocument.RootElement
-            .EnumerateArray()
-            .Select(element => element.GetString())
-            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-        iconPath.Should().NotBeNull("because the dashboard ships built-in app icons");
-
-        const string withIcon = "E2E Delta";
-        await apps.CreateShortcutAsync(withIcon, "https://example.com/delta", icon: iconPath);
-        await apps.WaitForAppAsync(withIcon);
-        (await apps.CardIconImage(withIcon).CountAsync())
-            .Should().Be(1, "because the shortcut selected an icon");
-
-        const string withoutIcon = "E2E Epsilon";
-        await apps.CreateShortcutAsync(withoutIcon, "https://example.com/epsilon");
-        await apps.WaitForAppAsync(withoutIcon);
-        (await apps.CardIconImage(withoutIcon).CountAsync())
-            .Should().Be(0, "because the shortcut selected no icon, so it falls back to initials");
-
-        await apps.DeleteShortcutAsync(withIcon);
-        await apps.DeleteShortcutAsync(withoutIcon);
-    }
-
-    [Fact]
-    public async Task Add_shortcut_enables_create_for_a_protocolless_url()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Protocolless";
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("example.com/protocolless");
-
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-        (await create.IsEnabledAsync())
-            .Should().BeTrue("because a url without a scheme is completed to https before validation");
-
-        await create.ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.WaitForAppAsync(name);
-
-        var shortcut = await GetShortcutAsync(name, TestContext.Current.CancellationToken);
-        shortcut.GetProperty("url").GetString()
-            .Should().Be("https://example.com/protocolless", "because the url is normalized to an absolute url");
-
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Add_shortcut_keeps_a_protocol_handler_url_as_is()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Protocol";
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("obs://startstream");
-
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-        (await create.IsEnabledAsync())
-            .Should().BeTrue("because a url with an explicit scheme is valid without the https prefix");
-
-        await create.ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.WaitForAppAsync(name);
-
-        var shortcut = await GetShortcutAsync(name, TestContext.Current.CancellationToken);
-        shortcut.GetProperty("url").GetString()
-            .Should().Be("obs://startstream", "because an explicit scheme is kept, not https-prefixed");
-
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Shortcut_dialog_explains_why_create_is_disabled()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-        (await create.IsEnabledAsync())
-            .Should().BeFalse("because the dialog opens with empty fields");
-
-        // No error on first open: a field is only explained once the user has typed in
-        // it or left it, and both fields validate independently.
-        (await dialog.GetByText("Enter a name.", new LocatorGetByTextOptions { Exact = true }).CountAsync())
-            .Should().Be(0, "because an untouched field shows no error");
-
-        var name = dialog.GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true });
-        var url = dialog.GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true });
-
-        // Leaving the empty name field explains why it is required.
-        await name.BlurAsync();
-        await dialog.GetByText("Enter a name.", new LocatorGetByTextOptions { Exact = true }).WaitForAsync(
-            new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Typing a valid name clears that hint.
-        await name.FillAsync("E2E Hint");
-        await dialog.GetByText("Enter a name.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Typing into the empty url field explains why it is required (validate on input).
-        await url.FillAsync("dfdfdf");
-        await dialog
-            .GetByText("Enter a valid URL, e.g. https://example.com or obs://startstream.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await create.IsEnabledAsync()).Should().BeFalse("because the url is still missing");
-
-        // Typing a valid url clears it and enables Create.
-        await url.FillAsync("https://example.com");
-        await dialog
-            .GetByText("Enter a valid URL, e.g. https://example.com or obs://startstream.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        (await create.IsEnabledAsync()).Should().BeTrue("because both fields are valid");
-
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
-    public async Task Shortcut_dialog_rejects_a_word_only_url()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var create = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("Word Only");
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("dfdfdf");
-
-        // A bare word is not a usable url: the field explains why and Create stays disabled.
-        await dialog
-            .GetByText("Enter a valid URL, e.g. https://example.com or obs://startstream.", new LocatorGetByTextOptions { Exact = true })
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await create.IsEnabledAsync()).Should().BeFalse("because 'dfdfdf' has no domain");
-
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
-    public async Task Renaming_a_shortcut_keeps_its_place_in_the_order()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        const string shortcut = "E2E Order";
-        await apps.CreateShortcutAsync(shortcut, "https://example.com/order");
-        await apps.WaitForAppAsync(shortcut);
-
-        using var client = new HttpClient();
-
-        // Pin the shortcut to the front with an explicit order so its position is user-defined.
-        // The order is sent as real app names (the API's identity) while the grid shows the
-        // display names, so an app with a display name different from its name (a LAN finding
-        // with a discovered title) cannot break the assertion.
-        var apiApps = await GetApiAppsAsync(client, environment.BaseUrl, cancellationToken);
-        List<(string Name, string DisplayName, string Source)> orderedApps =
-            [apiApps.First(app => app.Name == shortcut), .. apiApps.Where(app => app.Name != shortcut)];
-        var pinned = orderedApps.Select(app => app.Name).ToList();
-
-        using var content = new StringContent(
-            JsonSerializer.Serialize(new { order = pinned }),
-            Encoding.UTF8,
-            "application/json");
-        var response = await client.PutAsync(
-            new Uri(environment.BaseUrl, "api/apps/order"),
-            content,
-            cancellationToken);
-        response.IsSuccessStatusCode.Should().BeTrue("because the order endpoint accepts the pinned order");
-        var expected = orderedApps.Select(app => app.DisplayName).ToList();
-        await apps.WaitForCardOrderAsync(expected);
-
-        // Rename the shortcut from its card; the pinned position must be preserved.
-        const string renamed = "E2E Renamed";
-        var menu = await apps.OpenCardMenuAsync(shortcut);
-        await AppsPage.MenuItem(menu, "Edit").ClickAsync();
-
-        var dialog = apps.ShortcutDialog($"Edit {shortcut}");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(renamed);
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var expectedAfterRename = new List<string> { renamed };
-        expectedAfterRename.AddRange(expected.Skip(1));
-        await apps.WaitForCardOrderAsync(expectedAfterRename);
-
-        // Restore the scenario's defaults: delete the shortcut and clear the pinned order.
-        await apps.DeleteShortcutAsync(renamed);
-
-        using var clearContent = new StringContent("{\"order\":[]}", Encoding.UTF8, "application/json");
-        var clearResponse = await client.PutAsync(
-            new Uri(environment.BaseUrl, "api/apps/order"),
-            clearContent,
-            cancellationToken);
-        clearResponse.IsSuccessStatusCode.Should().BeTrue("because the order endpoint accepts an empty order");
-    }
-
-    [Fact]
-    public async Task Shortcut_dialog_keeps_unsaved_changes_when_clicking_outside()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Without unsaved changes, clicking outside still closes the dialog.
-        await apps.ClickDialogBackdropAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Once the user has typed a name, clicking outside must not discard it.
-        menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("Outside click");
-
-        await apps.ClickDialogBackdropAsync();
-
-        (await dialog.CountAsync())
-            .Should().Be(1, "because the dialog still holds the unsaved name");
-        (await dialog
-                .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-                .InputValueAsync())
-            .Should().Be("Outside click", "because the field keeps its unsaved value");
-
-        // An explicit close still discards the unsaved changes.
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
-    public async Task Shortcut_dialog_shows_the_error_when_the_name_is_taken()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        const string name = "E2E Duplicate";
-        await apps.CreateShortcutAsync(name, "https://example.com/first");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("https://example.com/second");
-
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true }).ClickAsync();
-
-        // The rejected create keeps the dialog open and shows the API's error message.
-        var error = dialog.GetByRole(AriaRole.Alert);
-        await error.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await error.InnerTextAsync())
-            .Should()
-            .Be($"A shortcut named '{name}' already exists.", "because the API reports the duplicate name");
-
-        // Fixing the input clears the error and lets the user retry.
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("E2E Duplicate 2");
-
-        await error.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true }).ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.WaitForAppAsync("E2E Duplicate 2");
-
-        await apps.DeleteShortcutAsync("E2E Duplicate 2");
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Shortcut_icon_picker_filters_by_name_and_selects_an_icon()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await picker
-            .GetByRole(AriaRole.Searchbox, new LocatorGetByRoleOptions { Name = "Search icons by name", Exact = true })
-            .FillAsync("adguard");
-
-        var icon = picker.Locator("img[src='/icons/adguard-home.svg']");
-        await icon.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        (await icon.CountAsync()).Should().Be(1, "because 'adguard' only matches the adguard-home icon");
-        (await picker.Locator("img").CountAsync()).Should().Be(1, "because the search filters the icon grid");
-
-        await icon.ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        (await dialog.Locator("img[src='/icons/adguard-home.svg']").CountAsync())
-            .Should().Be(1, "because the chosen icon is previewed next to the name and url fields");
-
-        const string name = "E2E Picked Icon";
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync(name);
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "URL", Exact = true })
-            .FillAsync("https://example.com/picked");
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Create", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await apps.WaitForAppAsync(name);
-
-        (await apps.CardIconImage(name).CountAsync())
-            .Should().Be(1, "because the shortcut was created with its picked icon");
-
-        await apps.DeleteShortcutAsync(name);
-    }
-
-    [Fact]
-    public async Task Shortcut_icon_picker_auto_picks_the_icon_matching_the_name()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The picker offers the choice automatically: it asks the api to resolve the
-        // icon from the shortcut's name, exactly as app cards resolve theirs.
-        await dialog
-            .GetByRole(AriaRole.Textbox, new LocatorGetByRoleOptions { Name = "Name", Exact = true })
-            .FillAsync("AdGuard");
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var auto = picker.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Auto", Exact = true });
-        await auto
-            .Locator("img[src='/icons/adguard-home.svg']")
-            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        await auto.ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        (await dialog.Locator("img[src='/icons/adguard-home.svg']").CountAsync())
-            .Should().Be(1, "because the auto pick previews the matched icon in the dialog");
-
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-    }
-
-    [Fact]
-    public async Task App_icon_picker_auto_applies_the_icon_resolved_from_the_apps_images()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("web-stack", AppsPage.RunningState);
-
-        await apps.OpenEditDialogAsync("web-stack");
-        var dialog = apps.EditAppDialog("web-stack");
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // web-stack matches the built-in catalog through its images, so the Auto
-        // button previews an icon; picking it pins that icon as the app's override.
-        var auto = picker.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Auto", Exact = true });
-        var suggestion = auto.Locator("img");
-        await suggestion.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        var suggestedIcon = await suggestion.GetAttributeAsync("src");
-        suggestedIcon.Should().NotBeNull("because web-stack's images have built-in icons");
-
-        await auto.ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        (await dialog.Locator($"img[src='{suggestedIcon}']").CountAsync())
-            .Should().Be(1, "because the auto pick previews the resolved icon in the dialog");
-
-        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true }).ClickAsync();
-    }
-
-    [Fact]
-    public async Task Icon_picker_keeps_its_size_while_the_search_filters_icons()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForAppAsync("web-stack");
-
-        var menu = await apps.OpenDashboardMenuAsync();
-        await AppsPage.MenuItem(menu, "Add shortcut").ClickAsync();
-
-        var dialog = apps.ShortcutDialog("Add shortcut");
-        await dialog.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Choose icon", Exact = true })
-            .ClickAsync();
-
-        var picker = apps.Page.GetByRole(AriaRole.Dialog, new PageGetByRoleOptions { Name = "Choose an icon", Exact = true });
-        await picker.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // The picker opens with the full icon grid; the search filtering it down must not
-        // make the dialog shrink.
-        var heightBefore = await DialogHeightAsync(picker);
-
-        await picker
-            .GetByRole(AriaRole.Searchbox, new LocatorGetByRoleOptions { Name = "Search icons by name", Exact = true })
-            .FillAsync("adguard");
-
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var deadline = DateTime.UtcNow.AddMilliseconds(AppsPage.StateChangeTimeoutMs);
-        while (await picker.Locator("img").CountAsync() != 1)
-        {
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException("The icon picker did not filter to a single icon.");
-            await Task.Delay(100, cancellationToken);
-        }
-
-        (await DialogHeightAsync(picker)).Should()
-            .Be(heightBefore, "because the icon picker keeps the size it opened with");
-
-        await picker
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "None", Exact = true })
-            .ClickAsync();
-        await picker.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Cancel", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
-    public async Task Hidden_apps_dialog_keeps_its_size_when_an_app_is_reshown()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-
-        // Hide an app so the dialog has a card that can disappear.
-        await apps.HideAppAsync("solo-stack");
-
-        var dialog = await apps.OpenHiddenAppsDialogAsync();
-        var showButton = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Show solo-stack", Exact = true });
-        await showButton.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Reshowing the app empties the list, but the dialog must keep the size it opened with.
-        var heightBefore = await DialogHeightAsync(dialog);
-        await AppsPage.ShowHiddenAppAsync(dialog, "solo-stack");
-        await showButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        (await DialogHeightAsync(dialog)).Should()
-            .Be(heightBefore, "because the hidden apps dialog keeps the size it opened with");
-
-        await dialog
-            .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Close", Exact = true })
-            .ClickAsync();
-        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-    }
-
-    [Fact]
-    public async Task Reshowing_a_hidden_app_does_not_flash_the_cards()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-
-        await apps.HideAppAsync("solo-stack");
-
-        var dialog = await apps.OpenHiddenAppsDialogAsync();
-        var showButton = dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Show solo-stack", Exact = true });
-        await showButton.WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
-
-        // Stretch the visibility round-trip so the in-flight window is wide enough to
-        // observe: while it is pending, the card must stay at full opacity instead of
-        // dimming and snapping back (the reported "flash" when reshowing).
-        var cancellationToken = TestContext.Current.CancellationToken;
-        await apps.Page.RouteAsync("**/apps/*/visibility", async route =>
-        {
-            await Task.Delay(1_000, cancellationToken);
-            await route.ContinueAsync();
-        });
-
-        await showButton.ClickAsync();
-
-        // Sample the card's computed opacity while it is still on screen.
-        var opacities = new List<string>();
-        var deadline = DateTime.UtcNow.AddMilliseconds(AppsPage.StateChangeTimeoutMs);
-        while (DateTime.UtcNow < deadline)
-        {
-            var opacity = await apps.Page.EvaluateAsync<string?>(
-                """
-                () => {
-                    const button = document.querySelector('button[aria-label="Show solo-stack"]');
-                    return button === null ? null : getComputedStyle(button).opacity;
-                }
-                """);
-
-            if (opacity is null)
-                break;
-
-            opacities.Add(opacity);
-            await Task.Delay(16, cancellationToken);
-        }
-
-        await showButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = AppsPage.StateChangeTimeoutMs });
-
-        opacities.Should().NotBeEmpty(
-            "because the card stays on screen while the show request is in flight");
-        opacities.Should().OnlyContain(
-            opacity => opacity == "1",
-            "because reshowing a hidden app must not dim the cards while the request is in flight");
-    }
-
-    [Fact]
-    public async Task Stack_names_resolve_icons_from_the_catalog()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-
-        await apps.WaitForAppAsync("wavelog");
-        await apps.WaitForAppAsync("adguard");
-
-        // 'wavelog' matches its icon file name exactly.
-        (await apps.CardIconImage("wavelog").GetAttributeAsync("src"))
-            .Should().Be("/icons/wavelog.svg");
-
-        // 'adguard' has no icon of its own, so it fuzzy-matches the 'adguard-home' icon.
-        (await apps.CardIconImage("adguard").GetAttributeAsync("src"))
-            .Should().Be("/icons/adguard-home.svg");
-    }
-
-    [Fact]
-    public async Task Stopped_app_icon_is_darkened_with_a_stop_glyph_that_becomes_play_on_hover()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("adguard", AppsPage.RunningState);
-
-        var icon = apps.CardIconImage("adguard");
-        var menu = await apps.OpenCardMenuAsync("adguard");
-        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
-
-        // The progress bar is only rendered while the stop call is in flight, and the icon
-        // darkens as soon as the stop is initiated — before the daemon reports the state.
-        var barSeen = false;
-        var iconDarkened = false;
-        var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs / 1000);
-        while (DateTime.UtcNow < deadline && (!barSeen || !iconDarkened))
-        {
-            if (!barSeen && (await apps.CardProgressBar("adguard").CountAsync()) > 0)
-                barSeen = true;
-
-            if (!iconDarkened)
-            {
-                var filter = await icon.EvaluateAsync<string>("(el) => getComputedStyle(el).filter");
-                iconDarkened = filter.Contains("brightness", StringComparison.Ordinal);
-            }
-
-            if (!barSeen || !iconDarkened)
-                await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-
-        barSeen.Should().BeTrue("because the app icon shows a progress bar while the app stops");
-        iconDarkened.Should().BeTrue("because a stopping app's icon darkens immediately");
-
-        await apps.WaitForStateAsync("adguard", AppsPage.StoppedState);
-
-        // A stop glyph sits on the darkened icon while the card is not hovered. The pointer
-        // is still over the card from opening its context menu, so move it away first.
-        var overlay = apps.CardPlayOverlay("adguard");
-        var stopGlyph = overlay.Locator("span").Nth(0);
-        var playGlyph = overlay.Locator("span").Nth(1);
-        await stopGlyph.WaitForAsync(new LocatorWaitForOptions { Timeout = 10_000 });
-
-        await apps.Page.Mouse.MoveAsync(0, 0);
-        var stopOpacity = string.Empty;
-        deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
-        {
-            stopOpacity = await stopGlyph.EvaluateAsync<string>("(el) => getComputedStyle(el).opacity");
-            if (stopOpacity == "1")
-                break;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-        stopOpacity.Should().Be("1", "because a stopped app shows its stop glyph while idle");
-
-        // Hovering swaps the stop glyph for a play glyph.
-        await apps.Card("adguard").HoverAsync();
-        var playOpacity = string.Empty;
-        deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
-        {
-            playOpacity = await playGlyph.EvaluateAsync<string>("(el) => getComputedStyle(el).opacity");
-            if (playOpacity == "1")
-                break;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-
-        playOpacity.Should().Be("1", "because hovering a stopped app's card reveals its play glyph");
-        (await stopGlyph.EvaluateAsync<string>("(el) => getComputedStyle(el).opacity"))
-            .Should().Be("0", "because the stop glyph is hidden while the play glyph is shown");
-
-        await overlay.ClickAsync();
-        await apps.WaitForStateAsync("adguard", AppsPage.RunningState);
-        context.Pages.Count.Should().Be(1, "because the app has no url to open");
-    }
-
-    [Fact]
-    public async Task Progress_bar_is_red_while_stopping_and_green_while_starting()
-    {
-        await using var context = await browser.NewContextAsync(environment);
-        var apps = new AppsPage(await context.NewPageAsync());
-        await apps.LoadAsync(environment.BaseUrl);
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-
-        var menu = await apps.OpenCardMenuAsync("solo-stack");
-        await AppsPage.MenuItem(menu, "Stop").ClickAsync();
-        var stopColor = await CaptureProgressColorAsync(apps, "solo-stack", AppsPage.StoppedState);
-        stopColor.Should().Be("rgb(239, 68, 68)", "because the progress bar is red while the app stops");
-        await apps.WaitForStateAsync("solo-stack", AppsPage.StoppedState);
-
-        menu = await apps.OpenCardMenuAsync("solo-stack");
-        await AppsPage.MenuItem(menu, "Start").ClickAsync();
-        var startColor = await CaptureProgressColorAsync(apps, "solo-stack", AppsPage.RunningState);
-        startColor.Should().Be("rgb(34, 197, 94)", "because the progress bar is green while the app starts");
-        await apps.WaitForStateAsync("solo-stack", AppsPage.RunningState);
-    }
-
-    /// <summary>
-    /// Waits for the app's in-flight progress bar and returns the computed background color of
-    /// its fill. The bar is only rendered while the start/stop/restart call is in flight, so
-    /// once the app reaches <paramref name="terminalState"/>, allow a grace period for the
-    /// in-flight call (and the bar) to finish.
-    /// </summary>
-    static async Task<string> CaptureProgressColorAsync(AppsPage apps, string appName, string terminalState)
-    {
-        var bar = apps.CardProgressBar(appName);
-        var deadline = DateTime.UtcNow.AddSeconds(AppsPage.StateChangeTimeoutMs / 1000);
-        var terminalAt = DateTime.MinValue;
-
-        while (DateTime.UtcNow < deadline)
-        {
-            if ((await bar.CountAsync()) > 0)
-                return await bar.Locator("span").EvaluateAsync<string>("(el) => getComputedStyle(el).backgroundColor");
-
-            if (terminalAt == DateTime.MinValue &&
-                (await apps.CardInState(appName, terminalState).CountAsync()) > 0)
-            {
-                terminalAt = DateTime.UtcNow;
-            }
-
-            if (terminalAt != DateTime.MinValue &&
-                DateTime.UtcNow - terminalAt > TimeSpan.FromSeconds(5))
-            {
-                break;
-            }
-
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-
-        return string.Empty;
-    }
-
-    async Task<string> GetDashboardNameAsync(CancellationToken cancellationToken)
-    {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/settings"), cancellationToken);
-
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("name").GetString() ?? string.Empty;
-    }
-
-    /// <summary>
-    /// Waits for the settings api to report <paramref name="name"/>: a settings-file edit
-    /// only takes effect once the app-state monitor reloads it, one poll cycle later.
-    /// </summary>
-    async Task WaitForDashboardNameAsync(string name, string waitedFor, CancellationToken cancellationToken)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-
-        while (true)
-        {
-            var current = await GetDashboardNameAsync(cancellationToken);
-            if (current == name)
-                return;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"{waitedFor}; the name is still '{current}'.");
-
-            await Task.Delay(500, cancellationToken);
-        }
-    }
-
-    async Task<JsonElement> GetShortcutAsync(string name, CancellationToken cancellationToken)
-    {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/shortcuts"), cancellationToken);
-
-        using var document = JsonDocument.Parse(json);
-
-        foreach (var element in document.RootElement.EnumerateArray())
-        {
-            if (string.Equals(element.GetProperty("name").GetString(), name, StringComparison.Ordinal))
-                return element.Clone();
-        }
-
-        throw new InvalidOperationException($"Shortcut '{name}' was not returned by the API.");
-    }
-
-    /// <summary>The icon the API reports for the given app, or null when it has none.</summary>
-    async Task<string?> GetAppIconAsync(string name, CancellationToken cancellationToken)
-    {
-        using var client = new HttpClient();
-        var json = await client.GetStringAsync(new Uri(environment.BaseUrl, "api/apps"), cancellationToken);
-
-        using var document = JsonDocument.Parse(json);
-
-        foreach (var element in document.RootElement.EnumerateArray())
-        {
-            if (string.Equals(element.GetProperty("name").GetString(), name, StringComparison.Ordinal))
-                return element.GetProperty("icon").GetString();
-        }
-
-        throw new InvalidOperationException($"App '{name}' was not returned by the API.");
-    }
-
-    /// <summary>Fetches the given favicon from the dashboard and returns its SVG content.</summary>
-    static async Task<string> FetchFaviconAsync(HttpClient client, Uri baseUrl, string path, CancellationToken cancellationToken)
-    {
-        using var response = await client.GetAsync(new Uri(baseUrl, path), cancellationToken);
-        response.IsSuccessStatusCode.Should().BeTrue("because the favicon is served by the dashboard");
-
-        var content = await response.Content.ReadAsStringAsync(cancellationToken);
-        content.Should().StartWith("<svg", "because the favicon is an SVG, not a raster image");
-        return content;
-    }
-
-    static async Task<string> ContainerStartedAtAsync(string containerName, CancellationToken cancellationToken)
-    {
-        var result = await DockerCli.EnsureSucceededAsync(
-            Paths.RepoRoot,
-            ["inspect", "-f", "{{.State.StartedAt}}", containerName],
-            cancellationToken);
-        return result.StandardOutput.Trim();
-    }
-
-    static async Task WaitForDashboardApiAsync(Uri baseUrl, CancellationToken cancellationToken)
-    {
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        var settingsUrl = new Uri(baseUrl, "api/settings");
-        var deadline = DateTime.UtcNow.AddSeconds(SelfActionTimeoutSeconds);
-
-        while (true)
-        {
-            try
-            {
-                using var response = await client.GetAsync(settingsUrl, cancellationToken);
-                if (response.IsSuccessStatusCode)
-                    return;
-            }
-            catch (HttpRequestException)
-            {
-                // The dashboard is still down; keep waiting.
-            }
-            catch (TaskCanceledException)
-            {
-                // The request timed out; the dashboard is probably still starting up.
-            }
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"The dashboard at {baseUrl} did not come back within {SelfActionTimeoutSeconds}s.");
-
-            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-        }
-    }
-
-    static async Task<string> WaitUntilContainerStartedAtChangesAsync(
-        string containerName,
-        string previousStartedAt,
-        CancellationToken cancellationToken)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(SelfActionTimeoutSeconds);
-
-        while (true)
-        {
-            var startedAt = await ContainerStartedAtAsync(containerName, cancellationToken);
-
-            if (startedAt != previousStartedAt)
-                return startedAt;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"Container {containerName} was not restarted within {SelfActionTimeoutSeconds}s.");
-
-            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-        }
-    }
-
-    /// <summary>The dialog panel's current height in pixels.</summary>
-    static async Task<double> DialogHeightAsync(ILocator dialog)
-    {
-        var box = await dialog.BoundingBoxAsync()
-            ?? throw new InvalidOperationException("The dialog has no bounding box.");
-        return box.Height;
-    }
-
-    /// <summary>
-    /// The apps the dashboard currently lists, straight from the API: each app's real name
-    /// (what the order endpoint and the settings file use) next to the display name the grid
-    /// shows, so an order assertion stays correct when a card's display name differs from
-    /// its name (a LAN finding with a discovered title).
-    /// </summary>
-    static async Task<IReadOnlyList<(string Name, string DisplayName, string Source)>> GetApiAppsAsync(
-        HttpClient client, Uri baseUrl, CancellationToken cancellationToken)
-    {
-        var response = await client.GetAsync(new Uri(baseUrl, "api/apps"), cancellationToken);
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.EnumerateArray()
-            .Select(element => (
-                element.GetProperty("name").GetString() ?? string.Empty,
-                element.GetProperty("displayName").GetString() ?? string.Empty,
-                element.GetProperty("source").GetString() ?? string.Empty))
-            .ToList();
-    }
-
-    /// <summary>Deletes a shortcut through the API (the same endpoint the card's menu uses).</summary>
-    static async Task DeleteShortcutViaApiAsync(HttpClient client, Uri baseUrl, string name, CancellationToken cancellationToken)
-    {
-        var response = await client.DeleteAsync(
-            new Uri(baseUrl, $"api/shortcuts/{Uri.EscapeDataString(name)}"), cancellationToken);
-        response.EnsureSuccessStatusCode();
-    }
-}
-
-/// <summary>
-/// Records the urls the page requests and lets callers wait until a specific one is made.
-/// Attach to the page's <c>Request</c> event before navigating so no request is missed.
-/// </summary>
-sealed class RequestRecorder
-{
-    readonly Lock gate = new();
-
-    readonly List<string> urls = [];
-
-    public IReadOnlyList<string> Urls
-    {
-        get
-        {
-            lock (gate)
-                return [.. urls];
-        }
-    }
-
-    public void Record(string url)
-    {
-        lock (gate)
-            urls.Add(url);
-    }
-
-    /// <summary>Waits until a request to the given path is recorded, or the timeout elapses.</summary>
-    public async Task WaitForAsync(string path, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-
-        while (true)
-        {
-            if (Contains(path))
-                return;
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException($"No request to '{path}' was made. Requested urls: {string.Join(", ", Urls)}");
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await Task.Delay(100, cancellationToken);
-        }
-    }
-
-    bool Contains(string path)
-    {
-        lock (gate)
-            return urls.Any(url => url.Contains(path, StringComparison.Ordinal));
     }
 }

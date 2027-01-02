@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Api.Settings;
+using DockerUI.Api.Settings;
 
-namespace Api.Features.Apps.Icons
+namespace DockerUI.Api.Features.Apps.Icons
 {
     /// <summary>Loads the built-in icon catalog embedded in the assembly.</summary>
     internal static class IconMappingLoader

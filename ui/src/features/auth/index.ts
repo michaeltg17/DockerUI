@@ -1,4 +1,4 @@
+export { AuthStatusDialog } from './auth-status-dialog';
+export { PasswordSourceDialog } from './password-source-dialog';
 export { LoginPage } from './login-page';
-export { PasswordDialog } from './password-dialog';
-export { PasswordResetDialog } from './password-reset-dialog';
 export { useAuth } from './use-auth';

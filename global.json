@@ -1,0 +1,22 @@
+{
+  // The SDK every build of this repository uses, written once. The SDK finds this file by walking up from
+  // the current working directory - not from the folder of the project file - so it belongs where the builds
+  // are invoked: the checkout root, which is where ci.sh runs and where the image's api-build stage copies
+  // it to its stage root (Dockerfile, stage "api-build").
+  //
+  // 11.0.100 is the floor, not the compiler: rollForward is latestFeature because every leg that compiles C#
+  // runs on the floating mcr.microsoft.com/dotnet/sdk:11.0 tag - that image held 11.0.100 and this machine
+  // held 11.0.101 when this was written, so one exact number could not name both, and it would have to be
+  // edited the day that tag moves. What the pin does guarantee is the loud refusal: a machine or an image
+  // with no 11.0 SDK stops here instead of compiling with a compiler no other leg of the build uses.
+  "sdk": {
+    "version": "11.0.100",
+    "rollForward": "latestFeature"
+  },
+  // This member used to live in api/global.json and moved here, because one file decides both and the only
+  // test project in the repository (e2e/) sits under this directory: the SDK reads this setting by the same
+  // walk-up lookup.
+  "test": {
+    "runner": "Microsoft.Testing.Platform"
+  }
+}

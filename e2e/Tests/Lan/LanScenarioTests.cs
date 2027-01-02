@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using E2E.Environments;
 using E2E.Playwright;
 using Microsoft.Playwright;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Xunit;
@@ -809,6 +810,51 @@ public sealed class LanScenarioTests(LanEnvironment environment, BrowserFixture 
             .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
         (await scan.SubnetField.GetAttributeAsync("aria-invalid"))
             .Should().NotBe("true", "because the subnet field is not the one being refused");
+
+        await scan.CloseAsync();
+    }
+
+    [Fact]
+    public async Task The_dialog_refuses_a_half_filled_port_range()
+    {
+        // Given
+        await using var context = await browser.NewContextAsync(environment);
+        var apps = new AppsPage(await context.NewPageAsync());
+        await apps.LoadAsync(environment.BaseUrl);
+        await ResetDiscoveryAsync();
+
+        var scan = await apps.OpenLanScannerAsync();
+
+        // When: the first port is typed and the last one is left empty
+        await scan.SubnetField.FillAsync(Subnet);
+        await scan.PortsFromField.FillAsync(WebPort.ToString(CultureInfo.InvariantCulture));
+        await scan.PortsToField.FillAsync(string.Empty);
+
+        // Then: the pair is refused rather than read as every port or as that one port
+        await scan.FieldError(LanScanDialog.HalfFilledPortsError)
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.StartScanButton.IsDisabledAsync())
+            .Should().BeTrue("because leaving one port field empty is not a range the dialog can start");
+        (await scan.PortsFromField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
+        (await scan.PortsToField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
+        (await scan.SubnetField.GetAttributeAsync("aria-invalid"))
+            .Should().NotBe("true", "because the subnet field is not the one being refused");
+
+        // When: the first port is cleared and the last one is typed
+        await scan.PortsFromField.FillAsync(string.Empty);
+        await scan.PortsToField.FillAsync(WebPort.ToString(CultureInfo.InvariantCulture));
+
+        // Then: the other half-filled orientation is refused in the same way
+        await scan.FieldError(LanScanDialog.HalfFilledPortsError)
+            .WaitForAsync(new LocatorWaitForOptions { Timeout = AppsPage.StateChangeTimeoutMs });
+        (await scan.StartScanButton.IsDisabledAsync())
+            .Should().BeTrue("because filling only the last port is not a range the dialog can start");
+        (await scan.PortsFromField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
+        (await scan.PortsToField.GetAttributeAsync("aria-invalid"))
+            .Should().Be("true", "because the pair is what is wrong, and each field of it says so");
 
         await scan.CloseAsync();
     }

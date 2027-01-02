@@ -625,8 +625,11 @@ const validateSubnet = (value: string): string | null => {
 const validatePorts = (from: string, to: string): string | null => {
   if (from.length === 0 && to.length === 0) return null;
 
-  const first = parsePort(from, MIN_PORT);
-  const last = parsePort(to, MAX_PORT);
+  if (from.length === 0 || to.length === 0)
+    return 'Enter both ports, or leave both fields empty to sweep every port.';
+
+  const first = parsePort(from);
+  const last = parsePort(to);
 
   if (first === null || last === null)
     return `Ports must be between ${MIN_PORT} and ${MAX_PORT}.`;
@@ -637,14 +640,16 @@ const validatePorts = (from: string, to: string): string | null => {
 const portsOf = (from: string, to: string) => {
   if (from.length === 0 && to.length === 0) return null;
 
-  return {
-    from: parsePort(from, MIN_PORT) ?? MIN_PORT,
-    to: parsePort(to, MAX_PORT) ?? MAX_PORT,
-  };
+  const first = parsePort(from);
+  const last = parsePort(to);
+
+  if (first === null || last === null) return null;
+
+  return { from: first, to: last };
 };
 
-const parsePort = (value: string, fallback: number) => {
-  if (value.length === 0) return fallback;
+const parsePort = (value: string) => {
+  if (value.length === 0) return null;
 
   const parsed = Number(value);
 

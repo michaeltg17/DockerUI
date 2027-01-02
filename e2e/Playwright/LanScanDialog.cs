@@ -33,6 +33,10 @@ public sealed class LanScanDialog(ILocator root) : DialogObject(root)
     /// </summary>
     public const string BadPrefixError = "The prefix length must be between 0 and 32.";
 
+    /// <summary>What the dialog answers for one port field filled while the other is left empty.</summary>
+    public const string HalfFilledPortsError =
+        "Enter both ports, or leave both fields empty to sweep every port.";
+
     /// <summary>What the dialog answers for a port range that starts above where it ends.</summary>
     public const string ReversedPortsError = "The first port cannot be above the last.";
 

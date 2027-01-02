@@ -14,6 +14,9 @@ public sealed class PasswordSourceDialog(ILocator root) : DialogObject(root)
     /// <summary>The login-page button that opens it.</summary>
     public const string SourceLinkLabel = "What is the password?";
 
+    /// <summary>The credential setting the card names when pointing it at another file.</summary>
+    public const string CredentialSettingLabel = "DockerUI:Auth:PasswordHashFile";
+
     /// <summary>The panel, addressed by its accessible name.</summary>
     public static ILocator Of(IPage page) => PanelOf(page, Title);
 }

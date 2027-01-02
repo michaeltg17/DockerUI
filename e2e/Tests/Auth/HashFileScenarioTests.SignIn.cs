@@ -128,9 +128,13 @@ public sealed partial class HashFileScenarioTests
         // A user who cannot get in is not offered a reset: the card says the password is the
         // deployment's file, which is the honest answer and the one that leads to the operator.
         var source = await page.OpenPasswordSourceDialogAsync();
-        // Then: the card says the credential is the deployment's file
-        (await source.TextAsync())
+        // Then: the card says the credential is the deployment's file and names the setting to point at another
+        var sourceText = await source.TextAsync();
+        sourceText
             .Should().Contain("file", "because the credential is the deployment's file, not a value to recover");
+        sourceText
+            .Should().Contain(PasswordSourceDialog.CredentialSettingLabel,
+                "because the dialog names Auth:PasswordHashFile rather than the Auth section, so a reader can change the path");
     }
 
     [Fact]

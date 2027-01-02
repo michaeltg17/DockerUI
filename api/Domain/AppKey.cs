@@ -158,8 +158,23 @@ namespace DockerUI.Api.Domain
             return true;
         }
 
-        /// <summary>Whether the value carries a known source segment, i.e. whether it is a key at all.</summary>
+        /// <summary>Whether the value carries a known source segment, i.e. whether it is qualified at all.</summary>
         public static bool IsQualified(string? value) => TrySource(value, out _);
+
+        /// <summary>
+        /// Whether the value follows the complete key grammar: a qualified Docker, Kubernetes or LAN key
+        /// through its source-specific parser, or a shortcut whose name after the source colon is verbatim.
+        /// </summary>
+        public static bool IsCardKey(string? value) =>
+            value is not null && TrySource(value, out var source) &&
+            source switch
+            {
+                AppSource.Docker => TryDockerTarget(value, out _),
+                AppSource.Kubernetes => TryKubernetesTarget(value, out _),
+                AppSource.Shortcut => true,
+                AppSource.Lan => TryLanEndpoint(value, out _),
+                _ => false,
+            };
 
         /// <summary>
         /// The source segment of a key, without interpreting what follows it. A value with no

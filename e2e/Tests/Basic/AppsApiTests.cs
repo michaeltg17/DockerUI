@@ -88,6 +88,10 @@ public sealed class AppsApiTests(BasicEnvironment environment) : IAsyncLifetime
     [InlineData("", null)]
     [InlineData("..", "Invalid app '..'.")]
     [InlineData("web-stack", "is an app name, not a card key")]
+    [InlineData("Docker:a:b:c", "Invalid card key")]
+    [InlineData("Docker:Container:a:b", "Invalid card key")]
+    [InlineData("Kubernetes:default:Deployment:", "Invalid card key")]
+    [InlineData("Lan:192.168.1.5:not-a-port", "Invalid card key")]
     public async Task A_value_that_cannot_be_a_card_key_is_refused_with_the_grammar(string appValue, string? expectedDetail)
     {
         // Given

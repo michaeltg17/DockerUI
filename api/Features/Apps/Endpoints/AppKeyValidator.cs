@@ -24,6 +24,10 @@ namespace DockerUI.Api.Features.Apps.Endpoints
                     $"'{AppKey.DockerContainer("<container>")}' for a container with no project, " +
                     $"'{AppKey.Kubernetes("<namespace>", "<kind>", "<name>")}' for a workload or pod, " +
                     $"'{AppKey.Shortcut("<name>")}' or '{AppKey.Lan("<host>", 80)}' for a saved or discovered service.");
+
+            if (!AppKey.IsCardKey(appKey))
+                throw new BadHttpRequestException(
+                    $"Invalid card key '{appKey}'. A card key must follow: {AppKey.Grammar}.");
         }
     }
 }

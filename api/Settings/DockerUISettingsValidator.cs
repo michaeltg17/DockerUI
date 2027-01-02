@@ -144,6 +144,8 @@ namespace DockerUI.Api.Settings
                         validationErrors.Add(UnkeyedEntryMessage(nameof(DockerUISettings.Apps), nameof(AppUserSettings.Key)));
                     else if (!AppKey.IsQualified(appKey))
                         validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.Apps), appKey));
+                    else if (!AppKey.IsCardKey(appKey))
+                        validationErrors.Add(MalformedKeyMessage(nameof(DockerUISettings.Apps), appKey));
 
                     if (!IsValidIconHue(appSettings.Color))
                         validationErrors.Add($"The '{nameof(DockerUISettings.Apps)}:{appKey}:{nameof(AppUserSettings.Color)}' setting must be between 0 and {AppUserSettings.MaxIconHue}");
@@ -166,6 +168,8 @@ namespace DockerUI.Api.Settings
                 {
                     if (!AppKey.IsQualified(entry))
                         validationErrors.Add(UnqualifiedKeyMessage(nameof(DockerUISettings.Order), entry));
+                    else if (!AppKey.IsCardKey(entry))
+                        validationErrors.Add(MalformedKeyMessage(nameof(DockerUISettings.Order), entry));
                 }
             }
 
@@ -196,6 +200,17 @@ namespace DockerUI.Api.Settings
         /// </summary>
         static string UnqualifiedKeyMessage(string section, string entry) =>
             $"The '{DockerUISettings.Section}:{section}' entry '{entry}' is an app name, not a card key. Cards are keyed by " +
+            $"their source and what makes them unique within it: {AppKey.Grammar}. Re-create " +
+            "the section with the current keys (the dashboard writes them itself), or delete it and let the dashboard " +
+            "rewrite it.";
+
+        /// <summary>
+        /// The message for a qualified entry whose source-specific parts do not follow the card-key
+        /// grammar: a Docker key with too many colon segments, a Kubernetes key with an empty part,
+        /// or a LAN key whose port is not a positive number. Naming the grammar makes the file fixable.
+        /// </summary>
+        static string MalformedKeyMessage(string section, string entry) =>
+            $"The '{DockerUISettings.Section}:{section}' entry '{entry}' is not a valid card key. Cards are keyed by " +
             $"their source and what makes them unique within it: {AppKey.Grammar}. Re-create " +
             "the section with the current keys (the dashboard writes them itself), or delete it and let the dashboard " +
             "rewrite it.";

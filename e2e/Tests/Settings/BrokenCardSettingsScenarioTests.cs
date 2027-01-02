@@ -42,6 +42,15 @@ public sealed class BrokenCardSettingsScenarioTests(BrokenCardSettingsEnvironmen
             .And.Contain("'DockerUI:Order' entry 'solo-stack' is an app name, not a card key",
                 "because a pinned order of names cannot be matched to a card");
 
+        // Then: qualified entries with a malformed source-specific shape are refused in both lists
+        // A Docker key with three colon segments names no stack or service, and a Kubernetes key
+        // with an empty workload name names no workload; both lists reject them rather than persisting
+        // a key no card can ever match.
+        logs.Should().Contain("'DockerUI:Apps' entry 'Docker:a:b:c' is not a valid card key",
+                "because a qualified Docker key with too many parts names no card")
+            .And.Contain("'DockerUI:Order' entry 'Kubernetes:default:Deployment:' is not a valid card key",
+                "because a Kubernetes key with an empty name part names no workload");
+
         // Then: a card named twice is named
         // Two entries for one card make that card's settings depend on the order of the file.
         logs.Should().Contain("names the card 'Docker:web-stack' more than once",

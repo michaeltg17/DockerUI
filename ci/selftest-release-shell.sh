@@ -49,12 +49,13 @@ check "reserve: 9 after 09 (numeric, not lexical, and not octal)" 10 \
   "$(printf 'v0.1.0-beta.09\n' | next_from_tags)"
 
 # ---- the beta CI gate: the build job must have succeeded AND no check may be red ----
-# Exactly the two jq selections in beta.yml, over the check-runs array GitHub returns for a
-# commit (a null conclusion is an in-progress job and maps to "pending"). The answer names WHY
-# it refused, because the workflow's message has to be actionable.
-gate() { # gate <check-runs json>
+# Exactly the gate beta.yml applies: gh api --paginate emits one check-runs array per page,
+# and jq -s 'add' merges those pages into one array before the two selections (a null
+# conclusion is an in-progress job and maps to "pending"). The answer names WHY it refused,
+# because the workflow's message has to be actionable.
+gate() { # gate <concatenated check-runs page arrays>
   local checks build failed
-  checks=$(jq -c '[.[] | {name: .name, conclusion: (.conclusion // "pending")}]' <<<"$1")
+  checks=$(jq -s 'add | [.[] | {name: .name, conclusion: (.conclusion // "pending")}]' <<<"$1")
   build=$(jq -r '[.[] | select(.name == "build") | .conclusion] as $b
     | if ($b | length) == 0 then ""
       elif ($b | all(. == "success")) then "success"
@@ -79,6 +80,13 @@ check "gate: two build runs (push + PR), one red -> refuse" refuse:build=failure
   "$(gate '[{"name":"build","conclusion":"success"},{"name":"build","conclusion":"failure"}]')"
 check "gate: two build runs, both green -> allow" allow \
   "$(gate '[{"name":"build","conclusion":"success"},{"name":"build","conclusion":"success"}]')"
+check "gate: build appears on a later paginated page -> allow" allow \
+  "$(gate '[{"name":"GitGuardian Security Checks","conclusion":"skipped"}] [{"name":"build","conclusion":"success"},{"name":"SonarCodeQuality","conclusion":"neutral"}]')"
+check "gate: the two build checks are on different pages, one red -> refuse" refuse:build=failure \
+  "$(gate '[{"name":"build","conclusion":"success"}] [{"name":"build","conclusion":"failure"}]')"
+check "gate: a red check on the later page still refuses and names it" \
+  "refuse:failed=GitGuardian Security Checks" \
+  "$(gate '[{"name":"build","conclusion":"success"}] [{"name":"GitGuardian Security Checks","conclusion":"failure"}]')"
 
 # ---- the release version grep ----
 check "release: version read from the csproj" "0.1.0" \

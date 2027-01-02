@@ -93,8 +93,11 @@ jobs:
           #
           # A still-running job surfaces as "pending" and fails condition 1, which is the right
           # answer: do not publish a build nobody has tested yet.
+          # --jq emits one array per page, so jq -s 'add' concatenates those arrays into
+          # the one check-runs array both selections below read.
           CHECKS=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
-            --paginate --jq '[.check_runs[] | {name: .name, conclusion: (.conclusion // "pending")}]')
+            --paginate --jq '[.check_runs[] | {name: .name, conclusion: (.conclusion // "pending")}]' \
+            | jq -s 'add')
           # One answer for the build job even if two runs report a "build" check (a push run and
           # a PR run on the same commit): success only when every one of them succeeded, and the
           # first non-success name otherwise, so the message says what is still wrong.
